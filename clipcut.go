@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shtmthw/clipcut/ffmpeg"
+	"github.com/shtmthw/Iris/ffmpeg"
 )
 
 // Timeouts are per-call limits for each kind of ffmpeg run.

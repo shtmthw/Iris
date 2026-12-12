@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shtmthw/clipcut"
+	"github.com/shtmthw/Iris"
 )
 
 func TestSchemasMatchDispatcher(t *testing.T) {

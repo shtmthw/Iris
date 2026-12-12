@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
-	"github.com/shtmthw/clipcut"
+	"github.com/shtmthw/Iris"
 )
 
 // AnthropicTools returns the "tools" array for the Claude Messages API.

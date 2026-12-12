@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shtmthw/clipcut/credits"
-	"github.com/shtmthw/clipcut/ffmpeg"
+	"github.com/shtmthw/Iris/credits"
+	"github.com/shtmthw/Iris/ffmpeg"
 )
 
 // CutRequest is a validated-by-type cut_clip call.

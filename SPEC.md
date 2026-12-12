@@ -241,7 +241,7 @@ type ToolResult struct {
 
 ## 4. Go package layout
 
-Module path **[DEFAULT]**: `github.com/shtmthw/clipcut`. Go 1.22+. Standard library only, apart from test helpers. No ffmpeg Go bindings: shell out to the `ffmpeg` and `ffprobe` binaries.
+Module path: `github.com/shtmthw/Iris` (chosen by Matt; package name `clipcut`). Go 1.22+. Standard library only, apart from test helpers. No ffmpeg Go bindings: shell out to the `ffmpeg` and `ffprobe` binaries.
 
 ```
 clipcut/

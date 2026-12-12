@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shtmthw/clipcut/ffmpeg"
+	"github.com/shtmthw/Iris/ffmpeg"
 )
 
 // ProbeResult is what probe_asset returns to the model.

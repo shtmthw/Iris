@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shtmthw/clipcut/ffmpeg"
+	"github.com/shtmthw/Iris/ffmpeg"
 )
 
 // Frame is one sampled frame in a FramesResult.

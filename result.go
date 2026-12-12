@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shtmthw/clipcut/credits"
-	"github.com/shtmthw/clipcut/internal/atomicfile"
+	"github.com/shtmthw/Iris/credits"
+	"github.com/shtmthw/Iris/internal/atomicfile"
 )
 
 // ClipResult describes one written clip. It is appended to the request's

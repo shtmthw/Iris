@@ -22,8 +22,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shtmthw/clipcut"
-	"github.com/shtmthw/clipcut/tools"
+	"github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/tools"
 )
 
 // fileStore is an AssetStore backed by a JSON file.

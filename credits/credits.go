@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/shtmthw/clipcut/internal/atomicfile"
+	"github.com/shtmthw/Iris/internal/atomicfile"
 )
 
 // License is the part of an asset's licence that credits need.

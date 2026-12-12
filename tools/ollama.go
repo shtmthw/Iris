@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/shtmthw/clipcut"
+	"github.com/shtmthw/Iris"
 )
 
 // OllamaTools returns the "tools" array for Ollama's /api/chat.
