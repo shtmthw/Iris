@@ -1,0 +1,121 @@
+[
+  {
+    "name": "probe_asset",
+    "description": "Get duration, resolution, frame rate and whether audio exists for a downloaded asset. Call this before choosing times.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "detect_scenes",
+    "description": "List shot boundaries (hard cuts) in an asset, in seconds. Good start and end points usually sit on or between these.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Lower finds more cuts. Default 10."
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "sample_frames",
+    "description": "Return still frames from an asset so you can see what is on screen. Give exact timestamps, or a start, end and count to spread frames evenly.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "timestamps": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cut_clip",
+    "description": "Cut a clip from an asset. Use mode 'fast' for a quick preview (may start up to a few seconds early) and 'exact' for the final clip.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "fast",
+            "exact"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional short note shown on the dashboard."
+        }
+      },
+      "required": [
+        "asset_id",
+        "start",
+        "end",
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
