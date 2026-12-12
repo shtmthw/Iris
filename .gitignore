@@ -1,0 +1,7 @@
+# generated test fixtures
+testdata/fixtures/
+# build output
+/clipcut
+/bin/
+*.test
+*.out
