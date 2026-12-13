@@ -2,7 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/shtmthw/Iris/releases/latest/download/install.ps1))) 'KEY-SERVER-URL'"
 #
-# Downloads Iris and ffmpeg/ffprobe 6.1.1, writes the config, and starts
+# Downloads Iris and ffmpeg/ffprobe (6 or newer), writes the config, and starts
 # the dashboard on localhost now and at every logon. Running it again updates
 # everything in place and keeps your clips. Pass -Uninstall instead of the URL
 # to remove it (your clips in %USERPROFILE%\Iris are kept).
@@ -81,14 +81,14 @@ Fetch "$Download/iris-windows-amd64.exe" $Exe
 
 foreach ($tool in 'ffmpeg', 'ffprobe') {
     $path = Join-Path $Bin "$tool.exe"
-    $ok = $false
-    if (Test-Path $path) {
-        try { $ok = ((& $path -version 2>$null | Select-Object -First 1) -match 'version 6\.1\.1') } catch { }
-    }
-    if (-not $ok) {
-        Say "Downloading $tool 6.1.1"
-        Fetch "$FfmpegRelease/$tool-win32-x64.gz" "$path.gz"
+    # A marker records which download is installed, so an update skips it.
+    $src = "$FfmpegRelease/$tool-win32-x64.gz"
+    $marker = "$path.source"
+    if (-not ((Test-Path $path) -and (Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $src))) {
+        Say "Downloading $tool"
+        Fetch $src "$path.gz"
         Gunzip "$path.gz" $path
+        Set-Content -Path $marker -Value $src
     }
 }
 

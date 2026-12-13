@@ -3,7 +3,7 @@
 # installer-e2e: builds Iris and the key server on each VM, serves fake keys
 #   through a Cloudflare quick tunnel (real https), runs the real installer and
 #   checks it acts as promised (install/test/e2e.sh and e2e.ps1).
-# unit-tests: every Go and Rust test suite, with ffmpeg 6.1.1 (the version the
+# unit-tests: every Go and Rust test suite, with the ffmpeg builds the
 #   installers bundle).
 #
 # macOS must be Tahoe 26.7.3 (Matt, 2026-12-13). GitHub's macos-26 image may
@@ -125,7 +125,7 @@ jobs:
           go-version-file: iris/go.mod
           cache-dependency-path: iris/go.sum
 
-      - name: ffmpeg 6.1.1
+      - name: ffmpeg (the builds the installers use)
         shell: bash
         run: |
           d="$RUNNER_TEMP/ffmpeg"; mkdir -p "$d"

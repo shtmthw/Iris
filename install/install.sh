@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://github.com/shtmthw/Iris/releases/latest/download/install.sh | sh -s -- '<key server URL>'
 #
-# Downloads Iris and ffmpeg/ffprobe 6.1.1, writes the config, and starts
+# Downloads Iris and ffmpeg/ffprobe (6 or newer), writes the config, and starts
 # the dashboard on localhost now and at every login/boot. Running it again
 # updates everything in place and keeps your clips. Matt gives the team the
 # key server URL; it is never stored in the repo.
@@ -87,14 +87,19 @@ say "Downloading iris ($goos/$goarch)"
 fetch "$DOWNLOAD/iris-$goos-$goarch" "$BIN/iris"
 chmod 755 "$BIN/iris"
 
+# ffmpeg-static's b6.1.1 release ships ffmpeg 6.1.1 on Windows, 7.0.2 on Linux
+# and 6.0 on macOS; clipcut needs 6 or newer. A marker records which download
+# is installed, so an update doesn't fetch 60 MB again.
 for tool in ffmpeg ffprobe; do
-  if [ -x "$BIN/$tool" ] && "$BIN/$tool" -version 2>/dev/null | head -1 | grep -q 'version 6\.1\.1'; then
+  src="$FFMPEG_RELEASE/$tool-$goos-$ffarch.gz"
+  if [ -x "$BIN/$tool" ] && [ "$(cat "$BIN/$tool.source" 2>/dev/null)" = "$src" ]; then
     continue
   fi
-  say "Downloading $tool 6.1.1"
-  fetch "$FFMPEG_RELEASE/$tool-$goos-$ffarch.gz" "$BIN/$tool.gz"
+  say "Downloading $tool"
+  fetch "$src" "$BIN/$tool.gz"
   gunzip -f "$BIN/$tool.gz"
   chmod 755 "$BIN/$tool"
+  printf '%s\n' "$src" > "$BIN/$tool.source"
 done
 
 port_busy() {

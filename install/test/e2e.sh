@@ -96,7 +96,19 @@ for _ in $(seq 90); do
   sleep 1
 done
 [ -n "$TUNNEL" ] || fail "no quick tunnel URL"
-wait_for 120 "quick tunnel answering /healthz" sh -c "[ \"\$(curl -s --max-time 5 $TUNNEL/healthz)\" = ok ]"
+# Ask public DNS until the new name exists before the system resolver looks it
+# up: macOS caches "no such name" for a long time.
+host=${TUNNEL#https://}
+wait_for 180 "quick tunnel name in public DNS" sh -c "dig +short @1.1.1.1 $host | grep -q ."
+flush_dns() { [ "$OS" = Darwin ] && { sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; } 2>/dev/null || true; }
+flush_dns
+ok=""
+for i in $(seq 60); do
+  [ "$(curl -s --max-time 5 "$TUNNEL/healthz")" = ok ] && { ok=1; break; }
+  [ $((i % 10)) -eq 0 ] && flush_dns
+  sleep 3
+done
+[ -n "$ok" ] || fail "quick tunnel answering /healthz (waited 180s)"
 SERVER="$TUNNEL/k-e2e-test"
 curl -fs "$SERVER" | grep -q "$OR_KEY" || fail "key document not served through the tunnel"
 pass "key server with fake keys at $TUNNEL (https)"
@@ -115,9 +127,11 @@ pass "installed; dashboard on 127.0.0.1:$PORT (47812 was busy)"
 
 step "Install result"
 for f in "$APP/bin/iris" "$APP/bin/ffmpeg" "$APP/bin/ffprobe" "$APP/iris.json"; do [ -x "$f" ] || [ -f "$f" ] || fail "missing $f"; done
-"$APP/bin/ffmpeg" -hide_banner -version | head -1 | grep -q 'version 6\.1\.1' || fail "bundled ffmpeg is not 6.1.1"
+ffv=$("$APP/bin/ffmpeg" -hide_banner -version | head -1)
+echo "  $ffv"
+echo "$ffv" | grep -qE 'version (N-|([6-9]|[1-9][0-9])\.)' || fail "bundled ffmpeg is older than 6"
 [ "$(mode_of "$APP/iris.json")" = 600 ] || fail "config is not mode 600"
-pass "program, ffmpeg 6.1.1 and ffprobe in place; config mode 600"
+pass "program, ffmpeg (6 or newer) and ffprobe in place; config mode 600"
 origin=$(status_field $PORT 'r["origin"]')
 case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come from the server: $origin" ;; esac
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="openrouter"][0]["slots"][0]["state"]')" = in_use ] || fail "openrouter slot 1 not in use"

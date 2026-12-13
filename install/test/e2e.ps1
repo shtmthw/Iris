@@ -82,13 +82,18 @@ for ($i = 0; $i -lt 90 -and -not $tunnel; $i++) {
     if ($m) { $tunnel = $m.Matches[0].Value }
 }
 if (-not $tunnel) { Fail 'no quick tunnel URL' }
-WaitFor 120 'quick tunnel answering /healthz' { (Invoke-WebRequest -UseBasicParsing "$tunnel/healthz" -TimeoutSec 5).Content -eq 'ok' }
+$tunnelHost = $tunnel -replace '^https://', ''
+WaitFor 180 'quick tunnel name in public DNS' { [bool](Resolve-DnsName -Name $tunnelHost -Server 1.1.1.1 -Type A -DnsOnly -ErrorAction Stop) }
+Clear-DnsClientCache -ErrorAction SilentlyContinue
+WaitFor 180 'quick tunnel answering /healthz' { (Invoke-WebRequest -UseBasicParsing "$tunnel/healthz" -TimeoutSec 5).Content -eq 'ok' }
 $Server = "$tunnel/k-e2e-test"
 if (-not ((Invoke-WebRequest -UseBasicParsing $Server).Content -match $OrKey)) { Fail 'key document not served through the tunnel' }
 Pass "key server with fake keys at $tunnel (https)"
 
 Step 'Port fallback: 47812 is taken before installing'
-Bg blocker python @('-c', 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",47812)); s.listen(); time.sleep(10**6)') | Out-Null
+$blockerPy = Join-Path $Work 'blocker.py'
+[IO.File]::WriteAllText($blockerPy, "import socket, time`ns = socket.socket()`ns.bind(('127.0.0.1', 47812))`ns.listen()`ntime.sleep(10**6)`n")
+Bg blocker python @($blockerPy) | Out-Null
 WaitFor 10 'port blocker listening' { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', 47812); $c.Close(); $true }
 Pass '47812 is in use'
 
@@ -104,10 +109,12 @@ Step 'Install result'
 foreach ($f in 'bin\iris.exe', 'bin\ffmpeg.exe', 'bin\ffprobe.exe', 'iris.json') {
     if (-not (Test-Path (Join-Path $App $f))) { Fail "missing $f" }
 }
-if (-not ((& (Join-Path $App 'bin\ffmpeg.exe') -hide_banner -version | Select-Object -First 1) -match 'version 6\.1\.1')) { Fail 'bundled ffmpeg is not 6.1.1' }
+$ffv = (& (Join-Path $App 'bin\ffmpeg.exe') -hide_banner -version | Select-Object -First 1)
+Write-Host "  $ffv"
+if ($ffv -notmatch 'version (N-|([6-9]|[1-9][0-9])\.)') { Fail 'bundled ffmpeg is older than 6' }
 $cfgBytes = [IO.File]::ReadAllBytes((Join-Path $App 'iris.json'))
 if ($cfgBytes[0] -eq 0xEF) { Fail 'config has a UTF-8 byte-order mark' }
-Pass 'program, ffmpeg 6.1.1 and ffprobe in place; config is plain UTF-8'
+Pass 'program, ffmpeg (6 or newer) and ffprobe in place; config is plain UTF-8'
 $st = Status $Port
 if ($st.origin -notlike 'Keys from the key server*') { Fail "keys did not come from the server: $($st.origin)" }
 if ((Slot $st 'openrouter' 0) -ne 'in_use') { Fail 'openrouter slot 1 not in use' }

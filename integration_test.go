@@ -160,7 +160,8 @@ func countFrames(t *testing.T, path string) int {
 }
 
 func streamTypes(t *testing.T, path string) string {
-	return strings.ReplaceAll(ffprobeField(t, path, "-show_entries", "stream=codec_type", "-of", "csv=p=0"), "\n", ",")
+	out := ffprobeField(t, path, "-show_entries", "stream=codec_type", "-of", "csv=p=0")
+	return strings.ReplaceAll(strings.ReplaceAll(out, "\r\n", "\n"), "\n", ",") // Windows ffprobe ends lines with \r\n
 }
 
 func lastClip(t *testing.T, s *Service) ClipResult {
