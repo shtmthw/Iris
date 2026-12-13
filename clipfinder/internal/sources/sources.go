@@ -164,4 +164,5 @@ const (
 	FlagBrandCheck       = "brand_check"
 	FlagWatermark        = "watermark"
 	FlagDiscoveryOnly    = "discovery_only"
+	FlagLicenceUnknown   = "licence_unknown" // kept by keep_unknown_licence_videos; verify before use
 )

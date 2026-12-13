@@ -8,6 +8,7 @@
   "contact_email": "replace-me@example.org",
 
   "client_mode": true,
+  "keep_unknown_licence_videos": false,
   "disabled_sources": ["europeana"],
 
   "llm": {

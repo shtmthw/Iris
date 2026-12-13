@@ -154,7 +154,7 @@ func (r *run) stages() error {
 
 	// Licence filter and deterministic filters, per media type.
 	r.setState(request.Filtering)
-	kept, drops := filter.Licences(cands, cfg.ClientMode)
+	kept, drops := filter.Licences(cands, cfg.ClientMode, cfg.KeepUnknownLicenceVideos)
 	if err := r.addDrops(drops...); err != nil {
 		return err
 	}

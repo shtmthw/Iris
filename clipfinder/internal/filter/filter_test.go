@@ -107,11 +107,58 @@ func TestCapRoundRobin(t *testing.T) {
 func TestLicences(t *testing.T) {
 	a := sources.Candidate{ID: "a", Source: "wikimedia_commons", LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/"}}
 	b := sources.Candidate{ID: "b", Source: "internet_archive", LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-nc/4.0/"}}
-	kept, drops := Licences([]sources.Candidate{a, b}, true)
+	kept, drops := Licences([]sources.Candidate{a, b}, true, false)
 	if len(kept) != 1 || !kept[0].HasFlag("share_alike") || kept[0].License.ID != "CC-BY-SA-4.0" {
 		t.Fatal(kept)
 	}
 	if len(drops) != 1 || drops[0].Reason != "nc_nd_client_mode" || drops[0].LicenceRaw.URL == "" {
 		t.Fatal(drops)
+	}
+}
+
+// keep_unknown_licence_videos (Matt, 2026-12-13): only videos whose licence is
+// merely unknown are kept; NC/ND, rights statements, images and YouTube are not.
+func TestLicencesKeepUnknownVideos(t *testing.T) {
+	v := func(id, src, u string) sources.Candidate {
+		return sources.Candidate{ID: id, Source: src, MediaType: sources.Video, LicenseRaw: sources.LicenseRaw{URL: u}}
+	}
+	none := v("none", "internet_archive", "")
+	odd := v("odd", "wikimedia_commons", "https://example.org/some-licence")
+	nc := v("nc", "internet_archive", "https://creativecommons.org/licenses/by-nc/4.0/")
+	inc := v("inc", "europeana", "http://rightsstatements.org/vocab/InC/1.0/")
+	yt := v("yt", "youtube", "")
+	img := none
+	img.ID, img.MediaType = "img", sources.Image
+	in := []sources.Candidate{none, odd, nc, inc, yt, img}
+
+	kept, drops := Licences(in, true, true)
+	got := map[string]sources.Candidate{}
+	for _, c := range kept {
+		got[c.ID] = c
+	}
+	if len(kept) != 2 || got["none"].ID == "" || got["odd"].ID == "" {
+		t.Fatalf("kept %v", kept)
+	}
+	for _, c := range kept {
+		if !c.HasFlag(sources.FlagLicenceUnknown) || c.License.ID != "UNKNOWN" || !c.License.AttributionRequired {
+			t.Errorf("%s: %+v", c.ID, c)
+		}
+	}
+	if got["odd"].License.URL != "https://example.org/some-licence" || got["none"].License.URL != "" {
+		t.Errorf("licence urls: %q %q", got["odd"].License.URL, got["none"].License.URL)
+	}
+	reasons := map[string]string{}
+	for _, d := range drops {
+		reasons[d.ID] = d.Reason
+	}
+	want := map[string]string{"nc": "nc_nd_client_mode", "inc": "rights_statement", "yt": "unknown_licence", "img": "unknown_licence"}
+	for id, r := range want {
+		if reasons[id] != r {
+			t.Errorf("%s dropped as %q, want %q", id, reasons[id], r)
+		}
+	}
+	// Off: every unknown is dropped, as before.
+	if kept, _ := Licences(in, true, false); len(kept) != 0 {
+		t.Fatalf("option off kept %v", kept)
 	}
 }

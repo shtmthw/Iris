@@ -101,3 +101,16 @@ func TestCCNamesAndURLs(t *testing.T) {
 		t.Fatalf("%+v", d.License)
 	}
 }
+
+// The retired CC Public Domain Dedication URL (Internet Archive), added 2026-12-13.
+func TestClassifyRetiredCCPublicDomain(t *testing.T) {
+	for _, u := range []string{"http://creativecommons.org/licenses/publicdomain/", "https://creativecommons.org/licenses/publicdomain"} {
+		d := Classify(sources.InternetArchive, sources.LicenseRaw{URL: u}, nil, true)
+		if !d.Keep || d.License.ID != "PD" || d.License.URL != "https://creativecommons.org/licenses/publicdomain/" || len(d.Flags) != 0 {
+			t.Errorf("%s: %+v", u, d)
+		}
+	}
+	if d := Classify(sources.InternetArchive, sources.LicenseRaw{URL: "https://creativecommons.org/licenses/publicdomain/2.0/"}, nil, true); d.Keep {
+		t.Errorf("unexpected keep for a versioned variant: %+v", d)
+	}
+}

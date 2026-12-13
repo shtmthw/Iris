@@ -96,13 +96,16 @@ type Config struct {
 	ContactURL   string `json:"contact_url"`
 	ContactEmail string `json:"contact_email"`
 
-	ClientMode             bool                           `json:"client_mode"`
-	DefaultSources         map[sources.MediaType][]string `json:"default_sources"`
-	DisabledSources        []string                       `json:"disabled_sources"`
-	SourcePriority         []string                       `json:"source_priority"`
-	PageSize               int                            `json:"page_size"`
-	CommonsFiletypeKeyword bool                           `json:"commons_filetype_keyword"`
-	Form                   FormDefaults                   `json:"form"`
+	ClientMode bool `json:"client_mode"`
+	// KeepUnknownLicenceVideos keeps videos whose licence is unknown (Matt,
+	// 2026-12-13), flagged licence_unknown. Off by default (PIPELINE.md 4.3).
+	KeepUnknownLicenceVideos bool                           `json:"keep_unknown_licence_videos"`
+	DefaultSources           map[sources.MediaType][]string `json:"default_sources"`
+	DisabledSources          []string                       `json:"disabled_sources"`
+	SourcePriority           []string                       `json:"source_priority"`
+	PageSize                 int                            `json:"page_size"`
+	CommonsFiletypeKeyword   bool                           `json:"commons_filetype_keyword"`
+	Form                     FormDefaults                   `json:"form"`
 
 	MaxConcurrentRequests int     `json:"max_concurrent_requests"`
 	MaxSourceDuration     float64 `json:"max_source_duration"`
@@ -265,6 +268,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.ContactURL == "" && c.ContactEmail == "" {
 		warnings = append(warnings, "contact_url and contact_email are empty; Wikimedia and the Internet Archive ask for contact details in the User-Agent")
+	}
+	if c.KeepUnknownLicenceVideos {
+		warnings = append(warnings, "keep_unknown_licence_videos is on: videos with no recognised licence are kept and flagged licence_unknown; check each before use")
 	}
 	if !c.ClientMode {
 		warnings = append(warnings, "client_mode is off: NonCommercial and NoDerivatives licences will be kept")

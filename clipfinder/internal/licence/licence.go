@@ -94,6 +94,10 @@ func Classify(source string, raw sources.LicenseRaw, flags []string, clientMode 
 		return keep(clipcut.License{ID: "CC0-1.0", Name: "CC0 1.0", URL: "https://creativecommons.org/publicdomain/zero/1.0/"})
 	case n == "creativecommons.org/publicdomain/mark/1.0":
 		return keep(clipcut.License{ID: "PDM", Name: "Public Domain Mark 1.0", URL: "https://creativecommons.org/publicdomain/mark/1.0/"})
+	case n == "creativecommons.org/licenses/publicdomain":
+		// The retired CC Public Domain Dedication (common on the Internet
+		// Archive). Added 2026-12-13 at Matt's request; see README.
+		return keep(clipcut.License{ID: "PD", Name: "Public domain (CC Public Domain Dedication)", URL: "https://creativecommons.org/licenses/publicdomain/"})
 	case n == "rightsstatements.org/vocab/noc-us/1.0":
 		return keep(clipcut.License{ID: "NoC-US", Name: "No Copyright - United States", URL: NoCUSURL})
 	case strings.HasPrefix(n, "rightsstatements.org/"):
@@ -133,6 +137,17 @@ func ccDecision(kind, version, jur string, clientMode bool) Decision {
 		d.Flags = []string{sources.FlagShareAlike}
 	}
 	return d
+}
+
+// Unknown is the licence given to a video kept by keep_unknown_licence_videos:
+// the source said nothing that maps onto the allowlist. The name says so in
+// every credit line; the source's own licence URL, if any, is kept for checking.
+func Unknown(raw sources.LicenseRaw) clipcut.License {
+	l := clipcut.License{ID: "UNKNOWN", Name: "Licence unknown - verify before use", AttributionRequired: true}
+	if Normalize(raw.URL) != "" {
+		l.URL = strings.TrimSpace(raw.URL)
+	}
+	return l
 }
 
 func keep(l clipcut.License) Decision { return Decision{Keep: true, License: l} }

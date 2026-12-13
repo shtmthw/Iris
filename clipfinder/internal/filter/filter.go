@@ -53,10 +53,16 @@ func Dedupe(cs []sources.Candidate) (kept []sources.Candidate, drops []Drop) {
 	return kept, drops
 }
 
-// Licences applies the allowlist, filling License and adding flags.
-func Licences(cs []sources.Candidate, clientMode bool) (kept []sources.Candidate, drops []Drop) {
+// Licences applies the allowlist, filling License and adding flags. With
+// keepUnknownVideos, a video whose licence is merely unknown (not NC/ND, not
+// a rights statement, not a third-party item) is kept, flagged licence_unknown.
+// YouTube is excluded: its standard licence is all rights reserved, not unknown.
+func Licences(cs []sources.Candidate, clientMode, keepUnknownVideos bool) (kept []sources.Candidate, drops []Drop) {
 	for _, c := range cs {
 		d := licence.Classify(c.Source, c.LicenseRaw, c.Flags, clientMode)
+		if !d.Keep && d.Reason == licence.ReasonUnknown && keepUnknownVideos && c.MediaType == sources.Video && c.Source != sources.YouTube {
+			d = licence.Decision{Keep: true, License: licence.Unknown(c.LicenseRaw), Flags: []string{sources.FlagLicenceUnknown}}
+		}
 		if !d.Keep {
 			drops = append(drops, NewDrop(c, d.Reason, ""))
 			continue
