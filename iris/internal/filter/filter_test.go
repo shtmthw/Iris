@@ -64,9 +64,9 @@ func TestApply(t *testing.T) {
 
 func TestPixabayRenditionResolution(t *testing.T) {
 	// Pixabay largeImageURL is 1280 on the long side, so a 1280x853 landscape
-	// fails the image default of 1000 even though the original is larger.
+	// fails the image default of 1280 even though the original is larger.
 	c := sources.Candidate{ID: "p", Source: "pixabay", MediaType: sources.Image, Width: 1280, Height: 853}
-	_, drops := Apply([]sources.Candidate{c}, Params{MediaType: sources.Image, Orientation: "any", MinShortSide: 1000})
+	_, drops := Apply([]sources.Candidate{c}, Params{MediaType: sources.Image, Orientation: "any", MinShortSide: 1280})
 	if len(drops) != 1 || drops[0].Reason != ReasonResolution {
 		t.Fatal(drops)
 	}

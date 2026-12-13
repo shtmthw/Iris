@@ -111,7 +111,7 @@ Unknown keys in the config file are errors. Every default lives in `internal/con
 **For the first manual run, lower the defaults.** Out of the box, a video request downloads up to 10 videos, each up to 2 GiB, and makes 2 exact clips per video, about 40 cuts in all. Lower the counts in the form, or in the config:
 
 ```json
-"form": {"orientation":"any","video_min_short_side":720,"image_min_short_side":1000,
+"form": {"orientation":"any","video_min_short_side":720,"image_min_short_side":1280,
          "clip_min":3,"clip_max":15,"video_max_results":2,"image_max_results":5,"clips_per_asset":1}
 ```
 
@@ -126,7 +126,7 @@ Open **http://127.0.0.1:8787**. Use exactly `127.0.0.1` or `localhost` and the c
 
 Then go through these steps:
 
-1. **Form.** Sources without a key are greyed out with "needs an API key". Europeana shows "off until a Europeana project key exists". Untick Video and tick Images: YouTube and the Internet Archive grey out. With Pixabay and Images both ticked, a note explains why Pixabay images rarely reach 1000 px.
+1. **Form.** Sources without a key are greyed out with "needs an API key". Europeana shows "off until a Europeana project key exists". Untick Video and tick Images: YouTube and the Internet Archive grey out. With Pixabay and Images both ticked, a note explains why Pixabay images rarely reach 1280 px.
 2. **Video request.** Use the PIPELINE.md 15.1 walkthrough: "drone shot over rice fields at sunrise", Video, Landscape, clip length 3–10 s. You land on `/requests/<id>`, which polls every 3 s and reloads on progress. The state moves `searching → filtering → scoring → fetching → cutting → done`.
 3. **Image request.** Use 15.2: "red bicycle leaning against a painted wall", Images.
 4. **Both media types at once.** The page should show separate Video and Images sections.

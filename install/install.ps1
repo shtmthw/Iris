@@ -112,7 +112,7 @@ $config = [ordered]@{
     keep_unknown_licence_images = $true
     disabled_sources            = @()
     form                        = [ordered]@{
-        orientation = 'any'; video_min_short_side = 720; image_min_short_side = 1000
+        orientation = 'any'; video_min_short_side = 720; image_min_short_side = 1280
         clip_min = 3; clip_max = 15; video_max_results = 2; image_max_results = 5; clips_per_asset = 1
     }
     llm                         = [ordered]@{

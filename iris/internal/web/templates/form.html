@@ -26,7 +26,7 @@
     <label class="check" for="src-{{.Name}}">{{.Display}} <span class="muted why">{{if not .Enabled}}{{.Reason}}{{end}}</span></label>
   </div>
   {{end}}
-  <p class="hint" id="pixabay-hint" hidden>Pixabay images come at most 1280 px on the long side, so with a 1000 px minimum most landscape Pixabay images are filtered out. Lower the image minimum to include them.</p>
+  <p class="hint" id="pixabay-hint" hidden>Pixabay images come at most 1280 px on the long side, so with the default 1280 px minimum short side only square Pixabay images get through. Lower the image minimum to include them.</p>
   <div class="err" data-for="sources"></div>
   <div class="err" data-for="include_discovery"></div>
 

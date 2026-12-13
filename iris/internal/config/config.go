@@ -169,7 +169,7 @@ func Default() Config {
 		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Coverr, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.InternetArchive, sources.Openverse},
 		PageSize:               30,
 		CommonsFiletypeKeyword: true,
-		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1000, ClipMin: 3, ClipMax: 15,
+		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1280, ClipMin: 3, ClipMax: 15,
 			VideoMaxResults: 10, ImageMaxResults: 20, ClipsPerAsset: 2},
 		MaxConcurrentRequests: 1,
 		MaxSourceDuration:     1800,

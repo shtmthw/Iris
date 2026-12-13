@@ -80,7 +80,7 @@ type Request struct {
     MediaTypes   []MediaType // one or both; at least one; no duplicates
     Sources      []string    // adapter names; empty -> Config.DefaultSources for each media type
     Orientation  string      // "any" | "landscape" | "portrait" | "square"            [DEFAULT "any"]
-    MinShortSide int         // pixels; 0 = no minimum             [DEFAULT video 720, image 1000]
+    MinShortSide int         // pixels; 0 = no minimum             [DEFAULT video 720, image 1280]
     ClipLength   struct{ Min, Max float64 } // seconds, video only  [DEFAULT 3 to 15]
     MaxResults   map[MediaType]int // top N kept per media type    [DEFAULT video 10, image 20]
     ClipsPerAsset int        // exact clips the cutter aims for per source video [DEFAULT 2]
@@ -459,7 +459,7 @@ A source whose key is missing is disabled and shown greyed out in the form with 
 
 - Search: `GET https://pixabay.com/api/` (images, `image_type=photo` **[DEFAULT]**) and `GET https://pixabay.com/api/videos/`, params `key`, `q` (≤100 characters, URL-encoded), `per_page` **[DEFAULT 30]** (3..200), `orientation` (`horizontal`/`vertical`) when landscape or portrait, `safesearch=true` **[DEFAULT]**.
 - Video fields: `id`, `pageURL`, `duration`, `tags`, `user`, `user_id`, `videos{large, medium, small, tiny}{url, width, height, size, thumbnail}`. Renditions = those four (MP4).
-- Image fields: `id`, `pageURL`, `tags`, `user`, `imageWidth`, `imageHeight`, `largeImageURL` (longest side 1280 px), `webformatURL` (640 px, valid 24 hours). Rendition = `largeImageURL` with **its own** size: scale `imageWidth`/`imageHeight` so the longest side is 1280. Full-size image URLs need approved full API access, so they are not used. This is why the resolution filter uses rendition sizes (4.4): with the default `MinShortSide` of 1000 for images, most landscape Pixabay images are filtered out unless the user lowers it. The form shows that hint when Pixabay is selected.
+- Image fields: `id`, `pageURL`, `tags`, `user`, `imageWidth`, `imageHeight`, `largeImageURL` (longest side 1280 px), `webformatURL` (640 px, valid 24 hours). Rendition = `largeImageURL` with **its own** size: scale `imageWidth`/`imageHeight` so the longest side is 1280. Full-size image URLs need approved full API access, so they are not used. This is why the resolution filter uses rendition sizes (4.4): with the default `MinShortSide` of 1280 for images, every Pixabay image except square ones is filtered out unless the user lowers it. The form shows that hint when Pixabay is selected.
 - Creator URL: `https://pixabay.com/users/<user>-<user_id>/` [CONFIRM format].
 - Download hosts: `cdn.pixabay.com`, `pixabay.com`.
 - Limits and rules: 100 requests per 60 seconds; responses MUST be cached for 24 hours (section 8.3); no permanent hotlinking (we download kept items); show where the content comes from; requests must be real human-triggered searches, no automated bulk queries or systematic mass downloads. The pipeline only searches when a person submits the form, and downloads only the selected top N.
@@ -985,13 +985,13 @@ Form: description "drone shot over rice fields at sunrise", search terms empty, 
 
 ### 15.2 Image request
 
-Form: description "red bicycle leaning against a painted wall", media type Images, sources default, orientation any, minimum short side 1000, 20 results.
+Form: description "red bicycle leaning against a painted wall", media type Images, sources default, orientation any, minimum short side 1280, 20 results.
 
 1. **Submit.** Valid. YouTube and Internet Archive aren't offered for images; Europeana is greyed out (no key). Image sources in use: Pexels, Pixabay, Commons, NASA.
 2. **Search.** Pexels `/v1/search`, Pixabay `/api/?image_type=photo`, Commons (JPEG/PNG/WebP/TIFF), NASA `media_type=image`.
 3. **Normalise.** Pixabay items get a rendition sized from `largeImageURL` (longest side 1280).
 4. **Licence filter.** A Commons item with only GFDL is dropped (`unknown_licence`). A Commons item marked public domain with `Copyrighted = False` is kept as `PD` with no flag (US users). NASA images kept as `NASA-Media`.
-5. **Filters.** Landscape Pixabay images at 1280x853 are dropped (853 < 1000); the form shows the Pixabay size hint (5.2).
+5. **Filters.** Landscape Pixabay images at 1280x853 are dropped (853 < 1280); the form shows the Pixabay size hint (5.2).
 6. **Score, select.** Text scoring in batches of 10 image candidates via OpenRouter; 23 kept; the top 20 fetched in rank order. **Gap checked:** with Openverse gone there is no downloader path for arbitrary hosts except Europeana; every image here comes from an allowlisted host.
 7. **Fetch.** Pexels `src.original` from `images.pexels.com`; a Commons TIFF uses its 3840 px `thumburl` (JPEG) from `upload.wikimedia.org`; NASA `~orig.jpg` from `images-assets.nasa.gov`. All sniffed and saved under `OutputRoot/req_y/images/`. Images are never registered in `clipcut`'s `AssetStore`.
 8. **Finish.** `DecodeConfig` checks sizes (a NASA image turns out 900x700 and is replaced by the 21st), thumbnails written, credit lines built in `clipcut`'s format without "Trimmed", `image_credits.json` and `IMAGE_CREDITS.md` written.

@@ -97,8 +97,8 @@ func newMediaServer(t *testing.T) *mediaServer {
 	read := func(n string) []byte { b, _ := os.ReadFile(filepath.Join(fixtures, n)); return b }
 	files := map[string][]byte{
 		"/v/fix.mp4": read("fix.mp4"), "/v/clip.webm": read("clip.webm"), "/v/fix2.mp4": read("fix.mp4"),
-		"/i/bike.jpg": jpegOf(1600, 1200), "/i/small.png": pngOf(900, 700), "/i/wall.jpg": jpegOf(1200, 1100),
-		"/i/pd.jpg": jpegOf(1300, 1000),
+		"/i/bike.jpg": jpegOf(2048, 1536), "/i/small.png": pngOf(1152, 896), "/i/wall.jpg": jpegOf(1536, 1408),
+		"/i/pd.jpg": jpegOf(1664, 1280),
 	}
 	ms := &mediaServer{slow: make(chan struct{})}
 	ms.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -304,8 +304,8 @@ func newEnv(t *testing.T) *env {
 			sources.Video: {{Source: sources.Commons, SourceID: "File:Short.webm", SourceURL: "https://commons.wikimedia.org/wiki/File:Short.webm", Title: "Rice field short", Downloadable: true,
 				LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/"}, Renditions: []sources.Rendition{{URL: m + "/v/clip.webm", MIME: "video/webm"}}}},
 			sources.Image: {
-				{Source: sources.Commons, SourceID: "File:Bike.jpg", SourceURL: "https://commons.wikimedia.org/wiki/File:Bike.jpg", Title: "Red bicycle", Creator: "Foo", Downloadable: true, Width: 1600, Height: 1200,
-					LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/deed.fr"}, Renditions: []sources.Rendition{{URL: m + "/i/bike.jpg", MIME: "image/jpeg", Width: 1600, Height: 1200}}},
+				{Source: sources.Commons, SourceID: "File:Bike.jpg", SourceURL: "https://commons.wikimedia.org/wiki/File:Bike.jpg", Title: "Red bicycle", Creator: "Foo", Downloadable: true, Width: 2048, Height: 1536,
+					LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/deed.fr"}, Renditions: []sources.Rendition{{URL: m + "/i/bike.jpg", MIME: "image/jpeg", Width: 2048, Height: 1536}}},
 				{Source: sources.Commons, SourceID: "File:Small.png", SourceURL: "https://commons.wikimedia.org/wiki/File:Small.png", Title: "Red bicycle small", Downloadable: true,
 					LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/publicdomain/zero/1.0/"}, Renditions: []sources.Rendition{{URL: m + "/i/small.png", MIME: "image/png"}}},
 				{Source: sources.Commons, SourceID: "File:GFDL.jpg", SourceURL: "https://commons.wikimedia.org/wiki/File:GFDL.jpg", Title: "Bicycle GFDL", Downloadable: true,
