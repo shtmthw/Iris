@@ -182,7 +182,7 @@ func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	n := nonce()
 	data["Nonce"] = n
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; img-src 'self' https://i.ytimg.com; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; img-src 'self' data: https://i.ytimg.com; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		s.log.Error("template failed", "page", name, "err", err)
 	}

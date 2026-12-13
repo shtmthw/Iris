@@ -94,6 +94,10 @@ func TestResultsPageEscapesAndCredits(t *testing.T) {
 	if f := do(h, "GET", "/", nil); f.Code != 200 || !strings.Contains(f.Body.String(), "needs an API key") || strings.Contains(f.Body.String(), "<script>alert(1)") {
 		t.Fatal("form page", f.Code)
 	}
+	// Both pages carry the inline tab icon, which the CSP must allow.
+	if !strings.Contains(body, `rel="icon" type="image/svg+xml" href="data:image/svg+xml,`) || !strings.Contains(csp, "img-src 'self' data: ") {
+		t.Fatal("tab icon or its CSP source missing")
+	}
 }
 
 func TestOnlyListedRoutes(t *testing.T) {
