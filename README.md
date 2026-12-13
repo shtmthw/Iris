@@ -1,4 +1,4 @@
-# clipcut
+# Iris
 
 Go library (plus a small CLI) that lets an LLM cut clips from already-downloaded
 videos through four typed tools: `probe_asset`, `detect_scenes`,
