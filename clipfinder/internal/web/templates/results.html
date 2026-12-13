@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Results {{.R.RequestID}}</title>{{template "style" .}}</head>
+<body><main data-id="{{.R.RequestID}}" data-state="{{.R.State}}" data-terminal="{{.Terminal}}">
+<p><a href="/">New request</a></p>
+<h1>{{.R.Request.Description}}</h1>
+<p class="muted">Search terms: {{.R.Request.SearchTerms}}{{if .R.Request.SearchTermsDerived}} (derived; give your own next time to change them){{end}}
+ · State: <strong id="state">{{.R.State}}</strong></p>
+{{if not .Terminal}}<p><button class="secondary" id="cancel">Cancel</button></p>{{end}}
+
+{{if .R.Notes}}<h2>Notes</h2><ul>{{range .R.Notes}}<li class="note-{{.Level}}">{{.Message}}</li>{{end}}</ul>{{end}}
+
+{{with .R.Video}}
+<h2>Video clips</h2>
+<p>{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}
+ · <button class="secondary copy" data-url="{{.CreditsMD}}">Copy all credits</button></p>
+<div class="grid">
+{{range .Clips}}{{if eq .Mode "exact"}}<div class="card">
+  {{if .File}}<video controls preload="metadata" src="{{.File}}" {{if .Thumbnail}}poster="{{.Thumbnail}}"{{end}}></video>{{end}}
+  <p><span class="badge">{{.License.Name}}</span>{{if .License.ShareAlike}}<span class="badge warn">share-alike</span>{{end}}
+  {{sec .OutputDuration}} s{{if .Label}} · {{.Label}}{{end}}</p>
+  <p class="credit">{{.Credit}}</p>
+</div>{{end}}{{else}}<p class="muted">No clips yet.</p>{{end}}
+</div>
+<details><summary>Previews (fast cuts)</summary><div class="grid">
+{{range .Clips}}{{if ne .Mode "exact"}}<div class="card">{{if .File}}<video controls preload="none" src="{{.File}}"></video>{{end}}<p class="credit">{{sec .RequestedStart}}–{{sec .RequestedEnd}} s · {{.Title}}</p></div>{{end}}{{end}}
+</div></details>
+<h2>Source videos</h2>
+<table>{{range .Sources}}<tr><td><a href="{{.SourceURL}}" rel="noopener noreferrer">{{.Title}}</a></td><td>{{display .Source}}</td><td>{{.License.Name}}</td><td>score {{.Score}}</td><td>{{.ClipCount}} clip(s)</td><td>{{.Outcome}}</td>
+<td>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</td></tr>{{end}}</table>
+{{end}}
+
+{{with .R.Discovery}}
+<h2>YouTube Creative Commons videos (links only)</h2>
+<p class="muted">These videos can't be downloaded or cut here. Using one needs the creator's permission or another source.
+See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">Terms of Service</a>.</p>
+<div class="grid">{{range .}}<div class="card">
+  {{if .ThumbnailURL}}<img src="{{.ThumbnailURL}}" alt="" loading="lazy">{{end}}
+  <p><a href="{{.URL}}" rel="noopener noreferrer">{{.Title}}</a></p>
+  <p class="muted">{{.Channel}} · {{.License}} · score {{.Score}}{{with .Chapter}} · chapter “{{.Title}}”{{end}}</p>
+  <p class="credit">{{.Reason}}</p>
+  <p class="hint">Can't be downloaded or cut here.</p>
+</div>{{end}}</div>
+{{end}}
+
+{{with .R.Image}}
+<h2>Images</h2>
+<p>{{with index $.R.Counts (mt "image")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}
+ · <button class="secondary copy" data-url="{{.CreditsMD}}">Copy all credits</button></p>
+<div class="grid">{{range .Images}}<div class="card">
+  {{if .Thumbnail}}<a href="{{.File}}"><img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy"></a>{{end}}
+  <p><a href="{{.File}}">Open original</a> · {{.Width}}×{{.Height}}</p>
+  <p><span class="badge">{{.License.Name}}</span>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</p>
+  <p class="credit">{{.Credit}}</p>
+</div>{{else}}<p class="muted">No images yet.</p>{{end}}</div>
+{{end}}
+
+{{if .Pexels}}<p><a href="https://www.pexels.com" rel="noopener noreferrer">Photos and videos provided by Pexels</a></p>{{end}}
+
+{{if .R.DroppedByReason}}<details><summary>Dropped items by reason</summary><table>
+{{range $k, $v := .R.DroppedByReason}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</table></details>{{end}}
+</main>
+<script nonce="{{.Nonce}}">
+(function(){
+  const m = document.querySelector('main');
+  const id = m.dataset.id;
+  document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', async () => {
+    const r = await fetch(b.dataset.url); if (!r.ok) { b.textContent = 'No credits yet'; return; }
+    await navigator.clipboard.writeText(await r.text()); b.textContent = 'Copied';
+  }));
+  const c = document.getElementById('cancel');
+  if (c) c.addEventListener('click', async () => { await fetch('/api/requests/'+encodeURIComponent(id)+'/cancel', {method:'POST'}); c.disabled = true; });
+  if (m.dataset.terminal === 'true') return;
+  const fp = j => [j.state, j.updated_at, j.video ? j.video.clips.length : 0, j.image ? j.image.images.length : 0,
+    j.video ? j.video.sources.map(s => s.outcome).join(',') : '', (j.notes || []).length].join('|');
+  let last = null;
+  const poll = async () => {
+    const r = await fetch('/api/requests/'+encodeURIComponent(id)+'/results'); if (!r.ok) return;
+    const f = fp(await r.json());
+    if (last !== null && f !== last) location.reload();
+    last = f;
+  };
+  poll(); setInterval(poll, 3000);
+})();
+</script>
+</body></html>

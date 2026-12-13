@@ -1,0 +1,147 @@
+// Package licence maps what a source says about a licence onto the allowlist
+// in PIPELINE.md section 4.3. Anything not on the list is dropped; the pipeline
+// never guesses a licence from free text.
+package licence
+
+import (
+	"regexp"
+	"strings"
+
+	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/clipfinder/internal/sources"
+)
+
+// Drop reasons.
+const (
+	ReasonUnknown         = "unknown_licence"
+	ReasonNCND            = "nc_nd_client_mode"
+	ReasonRightsStatement = "rights_statement"
+	ReasonThirdParty      = "third_party_check"
+)
+
+// Fixed licence URLs.
+const (
+	PexelsURL  = "https://www.pexels.com/license/" // [CONFIRM] PIPELINE.md 4.3
+	PixabayURL = "https://pixabay.com/service/terms/"
+	NASAURL    = "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+	NoCUSURL   = "https://rightsstatements.org/vocab/NoC-US/1.0/"
+)
+
+// Decision is the outcome of classifying one candidate's licence.
+type Decision struct {
+	Keep    bool
+	Reason  string // drop reason when !Keep
+	License clipcut.License
+	Flags   []string // flags to add to the candidate
+}
+
+var (
+	trailingLang = regexp.MustCompile(`/(deed\.[a-z]{2,3}(?:[-_][a-z0-9]+)*|legalcode(?:\.[a-z]{2,3}(?:[-_][a-z0-9]+)*)?)$`)
+	ccLicense    = regexp.MustCompile(`^creativecommons\.org/licenses/(by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)/(1\.0|2\.0|2\.5|3\.0|4\.0)(?:/([a-z]{2}))?$`)
+)
+
+// Normalize lowercases a licence URL, maps http to https, strips "www.", a
+// trailing slash and a trailing deed.<lang>, legalcode or legalcode.<lang>.
+// The result has no scheme, for matching: "creativecommons.org/licenses/by/4.0".
+func Normalize(u string) string {
+	u = strings.ToLower(strings.TrimSpace(u))
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	switch {
+	case strings.HasPrefix(u, "https://"):
+		u = u[len("https://"):]
+	case strings.HasPrefix(u, "http://"):
+		u = u[len("http://"):]
+	case strings.HasPrefix(u, "//"):
+		u = u[2:]
+	default:
+		return ""
+	}
+	u = strings.TrimPrefix(u, "www.")
+	u = strings.TrimRight(u, "/")
+	u = trailingLang.ReplaceAllString(u, "")
+	return strings.TrimRight(u, "/")
+}
+
+// Classify applies the allowlist to one candidate. source is the adapter name,
+// flags the candidate's existing flags (adapters set third_party_check).
+func Classify(source string, raw sources.LicenseRaw, flags []string, clientMode bool) Decision {
+	switch source {
+	case sources.Pexels:
+		return keep(clipcut.License{ID: "Pexels", Name: "Pexels License", URL: PexelsURL})
+	case sources.Pixabay:
+		return keep(clipcut.License{ID: "Pixabay", Name: "Pixabay Content License", URL: PixabayURL})
+	case sources.NASA:
+		d := keep(clipcut.License{ID: "NASA-Media", Name: "NASA Images and Media Guidelines", URL: NASAURL})
+		if has(flags, sources.FlagThirdPartyCheck) && clientMode {
+			return Decision{Reason: ReasonThirdParty}
+		}
+		return d
+	case sources.YouTube:
+		// YouTube's only Creative Commons option is CC BY 3.0.
+		if raw.Text != "creativeCommon" {
+			return Decision{Reason: ReasonUnknown}
+		}
+		d := keep(clipcut.License{ID: "CC-BY-3.0", Name: "CC BY 3.0", URL: "https://creativecommons.org/licenses/by/3.0/", AttributionRequired: true})
+		d.Flags = []string{sources.FlagDiscoveryOnly}
+		return d
+	}
+
+	n := Normalize(raw.URL)
+	switch {
+	case n == "creativecommons.org/publicdomain/zero/1.0":
+		return keep(clipcut.License{ID: "CC0-1.0", Name: "CC0 1.0", URL: "https://creativecommons.org/publicdomain/zero/1.0/"})
+	case n == "creativecommons.org/publicdomain/mark/1.0":
+		return keep(clipcut.License{ID: "PDM", Name: "Public Domain Mark 1.0", URL: "https://creativecommons.org/publicdomain/mark/1.0/"})
+	case n == "rightsstatements.org/vocab/noc-us/1.0":
+		return keep(clipcut.License{ID: "NoC-US", Name: "No Copyright - United States", URL: NoCUSURL})
+	case strings.HasPrefix(n, "rightsstatements.org/"):
+		return Decision{Reason: ReasonRightsStatement}
+	}
+	if m := ccLicense.FindStringSubmatch(n); m != nil {
+		return ccDecision(m[1], m[2], m[3], clientMode)
+	}
+	if n == "" && source == sources.Commons && strings.EqualFold(strings.TrimSpace(raw.Copyrighted), "false") &&
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw.Text)), "public domain") {
+		return keep(clipcut.License{ID: "PD", Name: "Public domain"})
+	}
+	return Decision{Reason: ReasonUnknown}
+}
+
+func ccDecision(kind, version, jur string, clientMode bool) Decision {
+	l := clipcut.License{
+		AttributionRequired: true,
+		ShareAlike:          strings.HasSuffix(kind, "-sa"),
+		NonCommercial:       strings.Contains(kind, "-nc"),
+		NoDerivatives:       strings.HasSuffix(kind, "-nd"),
+	}
+	upper := strings.ToUpper(kind)
+	l.ID = "CC-" + upper + "-" + version
+	l.Name = "CC " + upper + " " + version
+	l.URL = "https://creativecommons.org/licenses/" + kind + "/" + version + "/"
+	if jur != "" {
+		l.ID += "-" + strings.ToUpper(jur)
+		l.Name += " " + strings.ToUpper(jur)
+		l.URL += jur + "/"
+	}
+	if clientMode && (l.NonCommercial || l.NoDerivatives) {
+		return Decision{Reason: ReasonNCND, License: l}
+	}
+	d := keep(l)
+	if l.ShareAlike {
+		d.Flags = []string{sources.FlagShareAlike}
+	}
+	return d
+}
+
+func keep(l clipcut.License) Decision { return Decision{Keep: true, License: l} }
+
+func has(flags []string, f string) bool {
+	for _, x := range flags {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}

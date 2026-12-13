@@ -69,3 +69,16 @@ These are security and licensing rules from SPEC.md section 7. Tests guard most 
 ## Status
 
 Acceptance criteria 1–12 pass as tests (`TestAccept01`…`TestAccept11`, plus vet and race). Criterion 13 is pending a tool-capable Ollama model. No known bugs.
+
+## clipfinder (the pipeline around clipcut)
+
+`clipfinder/` is a separate Go module (`github.com/shtmthw/clipfinder`) that builds PIPELINE.md (`clipfinder/PIPELINE.md`): request form, source adapters, licence filter, LLM scoring, downloads, the cutter loop that drives clipcut through `Service.Dispatch`, results and dashboard. It uses clipcut through `replace github.com/shtmthw/Iris => ../` and only its public API. Unlike clipcut it has dependencies (`x/time`, `x/image`, `x/net`, `anthropic-sdk-go/v2`). Read `clipfinder/README.md` first; it lists every difference from PIPELINE.md.
+
+**Cap memory for every Go command in `clipfinder/`.** The Anthropic SDK is huge, and an uncapped build exhausted RAM (15 GiB, no swap) and crashed the machine:
+
+```sh
+systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 \
+  env GOMEMLIMIT=2GiB GOMAXPROCS=2 GOFLAGS="-p=1 -gcflags=all=-c=1" go test -race ./...
+```
+
+Status: all unit, integration and dashboard tests pass with `-race`. First live run 2026-12-13 on an OpenRouter free-tier key (`CLIPFINDER_LIVE_MODEL=meta/muse-ember-1.1:free`) plus Pixabay, YouTube and Europeana keys: `TestLiveSmoke` passes, and the dashboard walkthrough passed. Pexels and the non-OpenRouter backends are still untested live. Findings and the remaining `[CONFIRM]` items are in `clipfinder/README.md` ("Not done or not checked"). **To run it live or as a user, follow `clipfinder/LIVE_TESTING.md`.**

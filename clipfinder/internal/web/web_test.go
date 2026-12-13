@@ -1,0 +1,135 @@
+package web
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/clipfinder/internal/config"
+	"github.com/shtmthw/clipfinder/internal/llm/fake"
+	"github.com/shtmthw/clipfinder/internal/pipeline"
+	"github.com/shtmthw/clipfinder/internal/request"
+	"github.com/shtmthw/clipfinder/internal/sources"
+	"github.com/shtmthw/clipfinder/internal/store"
+)
+
+const id = "req_aaaaaaaaaaaaaaaa"
+
+func setup(t *testing.T) (http.Handler, string) {
+	root := t.TempDir()
+	cfg := config.Default()
+	cfg.OutputRoot = filepath.Join(root, "out")
+	dir := filepath.Join(cfg.OutputRoot, id)
+	os.MkdirAll(filepath.Join(dir, "clips"), 0o755)
+	os.WriteFile(filepath.Join(dir, "clips", "clp_1.mp4"), []byte("\x00\x00\x00\x20ftypisom"), 0o644)
+	os.WriteFile(filepath.Join(dir, "CREDITS.md"), []byte("# Credits"), 0o644)
+	os.WriteFile(filepath.Join(root, "secret.mp4"), []byte("secret"), 0o644)
+	os.Symlink(filepath.Join(root, "secret.mp4"), filepath.Join(dir, "clips", "evil.mp4"))
+	evil := `<script>alert(1)</script>`
+	res := store.Results{RequestID: id, State: request.Done,
+		Request: store.RequestSummary{Description: "rice " + evil, MediaTypes: []sources.MediaType{sources.Video}},
+		Video: &store.VideoSection{CreditsMD: "/files/" + id + "/credits/CREDITS.md",
+			Clips:   []clipcut.ClipResult{{ClipID: "clp_1", Mode: "exact", File: "/files/" + id + "/clips/clp_1.mp4", Source: "pexels", Credit: `"` + evil + `" by x`, License: clipcut.License{Name: "Pexels License"}}},
+			Sources: []store.VideoSource{{AssetID: "a_1", Title: evil, Source: "pexels", SourceURL: "javascript:alert(1)", Flags: []string{"share_alike"}}}},
+		Discovery: &[]store.Discovery{{Source: "youtube", URL: "https://www.youtube.com/watch?v=aaaaaaaaaaa&t=65s", Title: evil, ThumbnailURL: "https://i.ytimg.com/vi/x/hq.jpg"}},
+		Notes:     []request.Note{{Level: "info", Code: "x", Message: evil}}, DroppedByReason: map[string]int{"unknown_licence": 2}}
+	store.Write(dir, store.ResultsFile, res)
+	store.Write(dir, store.RequestFile, request.Request{ID: id, Description: evil, MediaTypes: []sources.MediaType{sources.Video}})
+	request.WriteStatus(dir, request.Status{RequestID: id, State: request.Done})
+	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Model: &fake.Model{}, Sources: []request.SourceInfo{
+		{Name: "pexels", Display: "Pexels", Supports: []sources.MediaType{sources.Video, sources.Image}, Enabled: true},
+		{Name: "europeana", Display: "Europeana", Supports: []sources.MediaType{sources.Video, sources.Image}, Reason: "needs an API key"}}})
+	return New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).Handler(), root
+}
+
+func do(h http.Handler, method, path string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://127.0.0.1:8787"+path, strings.NewReader("{}"))
+	r.Host = "127.0.0.1:8787"
+	for k, v := range hdr {
+		if k == "Host" {
+			r.Host = v
+		} else {
+			r.Header.Set(k, v)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestResultsPageEscapesAndCredits(t *testing.T) {
+	h, _ := setup(t)
+	w := do(h, "GET", "/requests/"+id, nil)
+	body := w.Body.String()
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if strings.Contains(body, "<script>alert(1)") {
+		t.Fatal("third-party text not escaped")
+	}
+	if strings.Contains(body, `href="javascript:`) {
+		t.Fatal("javascript: URL rendered")
+	}
+	for _, want := range []string{"https://www.youtube.com/t/terms", "can't be downloaded or cut here", "Photos and videos provided by Pexels", "share_alike", "Copy all credits", "unknown_licence"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'nonce-") || !strings.Contains(csp, "frame-ancestors 'none'") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(w.Header())
+	}
+	if f := do(h, "GET", "/", nil); f.Code != 200 || !strings.Contains(f.Body.String(), "needs an API key") || strings.Contains(f.Body.String(), "<script>alert(1)") {
+		t.Fatal("form page", f.Code)
+	}
+}
+
+func TestOnlyListedRoutes(t *testing.T) {
+	h, _ := setup(t)
+	for _, p := range []string{"/static/app.js", "/files/" + id + "/frames/0.jpg", "/files/" + id + "/clips/x.mov", "/files/" + id + "/credits/manifest.json",
+		"/files/" + id + "/credits/assets.json", "/files/..%2f/clips/clp_1.mp4", "/files/" + id + "/clips/evil.mp4", "/requests/" + id + "/../x", "/api/requests/bad!id/status",
+		"/files/" + id + "/request.json", "/favicon.ico"} {
+		if w := do(h, "GET", p, nil); w.Code != 404 && w.Code != 301 && w.Code != 307 && w.Code != 400 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	w := do(h, "GET", "/files/"+id+"/clips/clp_1.mp4", nil)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "video/mp4" || w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "media-src 'self'") {
+		t.Fatal(w.Code, w.Header())
+	}
+	if w := do(h, "GET", "/files/"+id+"/credits/CREDITS.md", nil); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/markdown") {
+		t.Fatal(w.Code)
+	}
+	if w := do(h, "GET", "/api/requests/"+id+"/results", nil); w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
+		t.Fatal(w.Code)
+	}
+	if w := do(h, "GET", "/api/requests", nil); w.Code != 200 || !strings.Contains(w.Body.String(), id) {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestOriginAndHost(t *testing.T) {
+	h, _ := setup(t)
+	if w := do(h, "POST", "/api/requests", nil); w.Code != 403 {
+		t.Fatalf("no Origin: %d", w.Code)
+	}
+	if w := do(h, "POST", "/api/requests", map[string]string{"Origin": "http://evil.example"}); w.Code != 403 {
+		t.Fatalf("bad Origin: %d", w.Code)
+	}
+	if w := do(h, "DELETE", "/api/requests/"+id, map[string]string{"Origin": "http://evil.example"}); w.Code != 403 {
+		t.Fatalf("bad Origin delete: %d", w.Code)
+	}
+	if w := do(h, "GET", "/", map[string]string{"Host": "evil.example:8787"}); w.Code != http.StatusMisdirectedRequest {
+		t.Fatalf("rebinding host: %d", w.Code)
+	}
+	w := do(h, "POST", "/api/requests", map[string]string{"Origin": "http://127.0.0.1:8787", "Content-Type": "application/json"})
+	body, _ := io.ReadAll(w.Body)
+	if w.Code != 400 || !strings.Contains(string(body), "description") {
+		t.Fatalf("same-origin submit: %d %s", w.Code, body)
+	}
+}

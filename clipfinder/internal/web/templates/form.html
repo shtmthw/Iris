@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>clipfinder</title>{{template "style" .}}</head>
+<body><main>
+<h1>clipfinder</h1>
+<p class="muted">Find openly licensed video clips and images. Everything is checked against an allowlist of licences, and every result carries a credit line.</p>
+{{if not .Available}}<p class="note-error card">{{.Why}}</p>{{end}}
+<form id="f" class="card" novalidate>
+  <label for="description">What do you need?</label>
+  <textarea id="description" name="description" maxlength="1000" placeholder="drone shot over rice fields at sunrise"></textarea>
+  <div class="err" data-for="description"></div>
+
+  <label for="search_terms">Search terms <span class="muted">(optional; derived from the description if empty)</span></label>
+  <input type="text" id="search_terms" name="search_terms" maxlength="200">
+  <div class="err" data-for="search_terms"></div>
+
+  <label>Media type</label>
+  <div class="check"><input type="checkbox" id="mt-video" name="media_types" value="video" checked><label class="check" for="mt-video">Video</label></div>
+  <div class="check"><input type="checkbox" id="mt-image" name="media_types" value="image"><label class="check" for="mt-image">Images</label></div>
+  <div class="err" data-for="media_types"></div>
+
+  <label>Sources</label>
+  {{range .Sources}}
+  <div class="check {{if not .Enabled}}off{{end}}" data-source="{{.Name}}" data-video="{{.Video}}" data-image="{{.Image}}" data-enabled="{{.Enabled}}">
+    <input type="checkbox" id="src-{{.Name}}" name="sources" value="{{.Name}}" {{if .Enabled}}checked{{else}}disabled{{end}}>
+    <label class="check" for="src-{{.Name}}">{{.Display}} <span class="muted why">{{if not .Enabled}}{{.Reason}}{{end}}</span></label>
+  </div>
+  {{end}}
+  <p class="hint" id="pixabay-hint" hidden>Pixabay images come at most 1280 px on the long side, so with a 1000 px minimum most landscape Pixabay images are filtered out. Lower the image minimum to include them.</p>
+  <div class="err" data-for="sources"></div>
+  <div class="err" data-for="include_discovery"></div>
+
+  <div class="row">
+    <div><label for="orientation">Orientation</label>
+      <select id="orientation" name="orientation">
+        {{$o := .Defaults.Orientation}}
+        <option value="any" {{if eq $o "any"}}selected{{end}}>Any</option>
+        <option value="landscape" {{if eq $o "landscape"}}selected{{end}}>Landscape</option>
+        <option value="portrait" {{if eq $o "portrait"}}selected{{end}}>Portrait</option>
+        <option value="square" {{if eq $o "square"}}selected{{end}}>Square</option>
+      </select><div class="err" data-for="orientation"></div></div>
+    <div><label for="min-video">Video minimum short side (px)</label><input type="number" id="min-video" min="0" value="{{index .Defaults.MinShortSide (mt "video")}}"></div>
+    <div><label for="min-image">Image minimum short side (px)</label><input type="number" id="min-image" min="0" value="{{index .Defaults.MinShortSide (mt "image")}}"></div>
+  </div>
+  <div class="err" data-for="min_short_side"></div>
+  <div class="row">
+    <div><label for="clip-min">Shortest clip (s)</label><input type="number" id="clip-min" step="0.5" value="{{.Defaults.ClipLength.Min}}"></div>
+    <div><label for="clip-max">Longest clip (s)</label><input type="number" id="clip-max" step="0.5" value="{{.Defaults.ClipLength.Max}}"></div>
+    <div><label for="clips-per">Clips per source video</label><input type="number" id="clips-per" min="1" max="5" value="{{.Defaults.ClipsPerAsset}}"></div>
+  </div>
+  <div class="err" data-for="clip_length"></div><div class="err" data-for="clips_per_asset"></div>
+  <div class="row">
+    <div><label for="max-video">Video results</label><input type="number" id="max-video" min="1" max="50" value="{{index .Defaults.MaxResults (mt "video")}}"></div>
+    <div><label for="max-image">Image results</label><input type="number" id="max-image" min="1" max="50" value="{{index .Defaults.MaxResults (mt "image")}}"></div>
+  </div>
+  <div class="err" data-for="max_results"></div>
+  <p><button type="submit" {{if not .Available}}disabled{{end}}>Find media</button></p>
+  <div class="err" data-for="form"></div>
+</form>
+
+<h2>Requests</h2>
+{{if .Requests}}<table>
+<tr><th>Created</th><th>Description</th><th>Media</th><th>State</th></tr>
+{{range .Requests}}<tr><td class="muted">{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td><a href="/requests/{{.ID}}">{{.Description}}</a></td><td>{{range .MediaTypes}}{{mtword .}} {{end}}</td><td>{{.State}}</td></tr>{{end}}
+</table>{{else}}<p class="muted">No requests yet.</p>{{end}}
+</main>
+<script nonce="{{.Nonce}}">
+(function(){
+  const f = document.getElementById('f');
+  const $ = id => document.getElementById(id);
+  function chosen(){ return [...f.querySelectorAll('input[name=media_types]:checked')].map(i=>i.value); }
+  function refresh(){
+    const mts = chosen();
+    f.querySelectorAll('[data-source]').forEach(row=>{
+      const input = row.querySelector('input'); const why = row.querySelector('.why');
+      if (row.dataset.enabled !== 'true') return;
+      const ok = mts.some(m => row.dataset[m] === 'true');
+      input.disabled = !ok; row.classList.toggle('off', !ok);
+      why.textContent = ok ? '' : (mts.includes('image') && row.dataset.image !== 'true' ? 'has no images' : 'not for this media type');
+    });
+    $('pixabay-hint').hidden = !(mts.includes('image') && $('src-pixabay') && $('src-pixabay').checked && !$('src-pixabay').disabled);
+  }
+  f.addEventListener('change', refresh); refresh();
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    f.querySelectorAll('.err').forEach(x=>x.textContent='');
+    const mts = chosen();
+    const num = id => Number($(id).value);
+    const body = {
+      description: $('description').value, search_terms: $('search_terms').value, media_types: mts,
+      sources: [...f.querySelectorAll('input[name=sources]:checked:not(:disabled)')].map(i=>i.value),
+      orientation: $('orientation').value, min_short_side: {}, max_results: {}
+    };
+    if (mts.includes('video')) {
+      body.min_short_side.video = num('min-video'); body.max_results.video = num('max-video');
+      body.clip_length = {min: num('clip-min'), max: num('clip-max')}; body.clips_per_asset = num('clips-per');
+    }
+    if (mts.includes('image')) { body.min_short_side.image = num('min-image'); body.max_results.image = num('max-image'); }
+    const r = await fetch('/api/requests', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json().catch(()=>({}));
+    if (r.ok && j.request_id) { location.href = '/requests/' + encodeURIComponent(j.request_id); return; }
+    const errs = j.errors || {form: 'Request failed.'};
+    for (const k in errs) { const el = f.querySelector('.err[data-for="'+k+'"]') || f.querySelector('.err[data-for=form]'); el.textContent = errs[k]; }
+  });
+})();
+</script>
+</body></html>

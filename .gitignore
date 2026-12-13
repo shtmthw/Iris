@@ -5,3 +5,4 @@ testdata/fixtures/
 /bin/
 *.test
 *.out
+/clipfinder/clipfinder

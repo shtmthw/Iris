@@ -1,0 +1,18 @@
+{{define "style"}}<style nonce="{{.Nonce}}">
+:root{--bg:#f7f7f5;--fg:#1d1d1b;--muted:#6b6b66;--card:#fff;--line:#e2e1dc;--accent:#2f5d8a;--warn:#9a5b00;--err:#a12a2a;--ok:#2d6a3e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#eceae4;--muted:#9c9a93;--card:#1f1f1d;--line:#34332f;--accent:#7fb0e0;--warn:#e0a650;--err:#ef7a7a;--ok:#7fc795}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px}
+a{color:var(--accent)}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+label{display:block;font-weight:600;margin:14px 0 4px}input[type=text],input[type=number],textarea,select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);font:inherit}
+textarea{min-height:80px}.row{display:flex;gap:16px;flex-wrap:wrap}.row>div{flex:1;min-width:160px}
+.check{font-weight:400;display:flex;gap:8px;align-items:baseline;margin:4px 0}.check.off{color:var(--muted)}
+.err{color:var(--err);font-size:13px;min-height:1em}button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:9px 18px;font:inherit;cursor:pointer}
+button.secondary{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.grid img,.grid video{width:100%;border-radius:6px;background:#000;display:block}
+.badge{display:inline-block;font-size:12px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);margin:2px 4px 2px 0}
+.badge.warn{border-color:var(--warn);color:var(--warn)}.credit{font-size:13px;word-break:break-word}
+.note-warn{color:var(--warn)}.note-error{color:var(--err)}table{border-collapse:collapse}td,th{padding:4px 12px 4px 0;text-align:left}
+.hint{font-size:13px;color:var(--warn)}details{margin-top:10px}
+</style>{{end}}

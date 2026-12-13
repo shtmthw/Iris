@@ -1,0 +1,213 @@
+{
+  "request_id": "req_test0000000000",
+  "state": "done",
+  "updated_at": "2026-12-12T18:00:00Z",
+  "request": {
+    "description": "drone shot over rice fields at sunrise",
+    "search_terms": "drone rice fields sunrise",
+    "search_terms_derived": true,
+    "media_types": [
+      "video",
+      "image"
+    ],
+    "clip_length": {
+      "min": 3,
+      "max": 10
+    }
+  },
+  "counts": {
+    "image": {
+      "candidates": 1,
+      "dropped": 0,
+      "scored": 1,
+      "kept": 1,
+      "downloaded": 1
+    },
+    "video": {
+      "candidates": 2,
+      "dropped": 1,
+      "scored": 1,
+      "kept": 1,
+      "downloaded": 1,
+      "clips": 2
+    }
+  },
+  "video": {
+    "clips": [
+      {
+        "clip_id": "clp_ex1",
+        "asset_id": "a_v1",
+        "request_id": "req_test0000000000",
+        "mode": "exact",
+        "accurate": false,
+        "requested_start": 0,
+        "requested_end": 0,
+        "output_duration": 0,
+        "file": "/files/req_test0000000000/clips/clp_ex1.mp4",
+        "thumbnail": "/files/req_test0000000000/thumbs/clp_ex1.jpg",
+        "size_bytes": 0,
+        "sha256": "",
+        "source": "",
+        "source_url": "",
+        "title": "",
+        "creator": "",
+        "license": {
+          "id": "",
+          "name": "",
+          "url": "",
+          "attribution_required": false,
+          "share_alike": false,
+          "non_commercial": false,
+          "no_derivatives": false
+        },
+        "credit": "credit",
+        "created_at": "2026-12-12T18:00:00Z"
+      },
+      {
+        "clip_id": "clp_bad",
+        "asset_id": "a_v1",
+        "request_id": "req_test0000000000",
+        "mode": "exact",
+        "accurate": false,
+        "requested_start": 0,
+        "requested_end": 0,
+        "output_duration": 0,
+        "file": "",
+        "thumbnail": "",
+        "size_bytes": 0,
+        "sha256": "",
+        "source": "",
+        "source_url": "",
+        "title": "",
+        "creator": "",
+        "license": {
+          "id": "",
+          "name": "",
+          "url": "",
+          "attribution_required": false,
+          "share_alike": false,
+          "non_commercial": false,
+          "no_derivatives": false
+        },
+        "credit": "",
+        "created_at": "2026-12-12T18:00:00Z"
+      },
+      {
+        "clip_id": "clp_fast",
+        "asset_id": "a_v1",
+        "request_id": "req_test0000000000",
+        "mode": "fast",
+        "accurate": false,
+        "requested_start": 0,
+        "requested_end": 0,
+        "output_duration": 0,
+        "file": "/files/req_test0000000000/previews/clp_fast.mp4",
+        "thumbnail": "/files/req_test0000000000/thumbs/clp_fast.jpg",
+        "size_bytes": 0,
+        "sha256": "",
+        "source": "",
+        "source_url": "",
+        "title": "",
+        "creator": "",
+        "license": {
+          "id": "",
+          "name": "",
+          "url": "",
+          "attribution_required": false,
+          "share_alike": false,
+          "non_commercial": false,
+          "no_derivatives": false
+        },
+        "credit": "",
+        "created_at": "2026-12-12T18:00:00Z"
+      }
+    ],
+    "sources": [
+      {
+        "asset_id": "a_v1",
+        "title": "drone shot",
+        "source": "pexels",
+        "source_url": "https://www.pexels.com/video/x-1/",
+        "creator": "",
+        "license": {
+          "id": "Pexels",
+          "name": "Pexels License",
+          "url": "https://www.pexels.com/license/",
+          "attribution_required": false,
+          "share_alike": false,
+          "non_commercial": false,
+          "no_derivatives": false
+        },
+        "flags": [],
+        "score": 87,
+        "reason": "Aerial rice.",
+        "clip_count": 2,
+        "outcome": "cut"
+      }
+    ],
+    "credits_md": "/files/req_test0000000000/credits/CREDITS.md"
+  },
+  "image": {
+    "images": [
+      {
+        "asset_id": "a_i1",
+        "request_id": "req_test0000000000",
+        "file": "/files/req_test0000000000/images/a_i1.jpg",
+        "thumbnail": "/files/req_test0000000000/image_thumbs/a_i1.jpg",
+        "width": 0,
+        "height": 0,
+        "mime": "",
+        "size_bytes": 0,
+        "sha256": "",
+        "source": "pexels",
+        "source_url": "",
+        "title": "",
+        "creator": "",
+        "license": {
+          "id": "Pexels",
+          "name": "Pexels License",
+          "url": "https://www.pexels.com/license/",
+          "attribution_required": false,
+          "share_alike": false,
+          "non_commercial": false,
+          "no_derivatives": false
+        },
+        "flags": [],
+        "score": 0,
+        "reason": "",
+        "credit": "c"
+      }
+    ],
+    "credits_md": "/files/req_test0000000000/credits/IMAGE_CREDITS.md"
+  },
+  "discovery": [
+    {
+      "source": "youtube",
+      "video_id": "aaaaaaaaaaa",
+      "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa\u0026t=65s",
+      "title": "Rice",
+      "channel": "",
+      "license": "CC BY 3.0",
+      "score": 80,
+      "reason": "",
+      "chapter": {
+        "start": 65,
+        "title": "Rice"
+      },
+      "fetched_at": "2026-12-12T18:00:00Z",
+      "flags": [
+        "discovery_only"
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "level": "info",
+      "code": "source_skipped",
+      "message": "Europeana needs an API key."
+    }
+  ],
+  "dropped_by_reason": {
+    "unknown_licence": 1
+  }
+}

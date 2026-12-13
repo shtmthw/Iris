@@ -1,0 +1,284 @@
+// Package cutter is LLM step 2: one steering loop per downloaded asset that
+// drives clipcut's four tools through Service.Dispatch only (PIPELINE.md 4.8, 7.5).
+package cutter
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"text/template"
+
+	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/tools"
+	"github.com/shtmthw/clipfinder/internal/llm"
+	"github.com/shtmthw/clipfinder/internal/textx"
+)
+
+//go:embed prompts/cut_system.tmpl
+var promptFS embed.FS
+
+var systemTmpl = template.Must(template.ParseFS(promptFS, "prompts/cut_system.tmpl"))
+
+// Tools is the llm.ToolSet around clipcut's tools package.
+type Tools struct{}
+
+// OpenAIJSON returns tools.OllamaTools(): its {"type":"function"} wrapper is
+// the OpenAI function format, used by OpenRouter, OpenAI and DeepSeek.
+func (Tools) OpenAIJSON() []byte    { return tools.OllamaTools() }
+func (Tools) AnthropicJSON() []byte { return tools.AnthropicTools() }
+
+// Dispatcher is clipcut's Service.Dispatch.
+type Dispatcher interface {
+	Dispatch(ctx context.Context, requestID, name string, args json.RawMessage) (clipcut.ToolResult, error)
+}
+
+// ErrInternal wraps a Go error from Dispatch: the request fails
+// (cutter_internal_error).
+var ErrInternal = errors.New("cutter_internal_error")
+
+// FrameBudgetNote is added to sample_frames results once the budget is used.
+const FrameBudgetNote = `{"note":"frame budget used; choose times from what you have seen"}`
+
+// Asset is what the steering model is told about the video.
+type Asset struct {
+	ID     string
+	Title  string
+	Source string
+	Probe  clipcut.ProbeResult
+	Score  int
+	Reason string // the scorer's sanitised reason
+}
+
+// Shared is per-request state shared by all loops of the request.
+type Shared struct {
+	limit      atomic.Bool
+	ExactClips func(assetID string) int // counted in clipcut's OnClip
+}
+
+// LimitReached reports whether clipcut returned LIMIT_REACHED to any loop.
+func (s *Shared) LimitReached() bool { return s.limit.Load() }
+
+// SetLimit marks the request as out of cuts.
+func (s *Shared) SetLimit() { s.limit.Store(true) }
+
+// Loop is one configured steering loop.
+type Loop struct {
+	Model         llm.Model
+	Clipcut       Dispatcher
+	MaxRounds     int // [DEFAULT 15]
+	MaxFrames     int // [DEFAULT 32]
+	ClipsPerAsset int
+	ClipMin       float64
+	ClipMax       float64
+	MaxTokens     int
+	Log           *slog.Logger
+}
+
+// Stop reasons.
+const (
+	StopNoToolCalls = "no_tool_calls"
+	StopClipTarget  = "clip_target"
+	StopRoundCap    = "round_cap"
+	StopLimit       = "limit_reached"
+	StopRefusal     = "refusal"
+	StopLLMError    = "llm_error"
+	StopMaxTokens   = "max_tokens"
+)
+
+// Outcome summarises one loop.
+type Outcome struct {
+	Rounds     int
+	Stop       string
+	FramesSent int
+	Summary    string // the model's last text, cleaned
+}
+
+func fmtSec(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+// System renders the steering system prompt.
+func System(description string, a Asset, clipsPerAsset int, clipMin, clipMax float64) (string, error) {
+	aj, err := json.Marshal(struct {
+		AssetID      string  `json:"asset_id"`
+		Title        string  `json:"title"`
+		Source       string  `json:"source"`
+		Duration     float64 `json:"duration"`
+		Width        int     `json:"width"`
+		Height       int     `json:"height"`
+		FPS          float64 `json:"fps"`
+		HasAudio     bool    `json:"has_audio"`
+		Score        int     `json:"score"`
+		WhyItMatched string  `json:"why_it_matched"`
+	}{a.ID, textx.NoAngles(textx.Plain(a.Title, 200)), a.Source, a.Probe.Duration, a.Probe.Width, a.Probe.Height,
+		a.Probe.FPS, a.Probe.HasAudio, a.Score, textx.NoAngles(textx.Plain(a.Reason, 200))})
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	err = systemTmpl.Execute(&b, map[string]any{
+		"Description": textx.NoAngles(description), "AssetJSON": string(aj),
+		"ClipsPerAsset": clipsPerAsset, "ClipMin": fmtSec(clipMin), "ClipMax": fmtSec(clipMax),
+	})
+	return b.String(), err
+}
+
+func errJSON(code, msg string) string {
+	b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": msg, "retryable": true}})
+	return string(b)
+}
+
+// precheck answers a call without Dispatch when it names another asset, asks
+// for an exact clip outside the request's clip length, or has malformed
+// arguments. ok is false when the call should go to clipcut.
+func (l *Loop) precheck(call llm.ToolCall, assetID string) (string, bool) {
+	if call.Args == nil {
+		return errJSON(clipcut.CodeBadArgument, "arguments were not valid JSON"), true
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(call.Args, &fields) != nil {
+		return errJSON(clipcut.CodeBadArgument, "arguments were not valid JSON"), true
+	}
+	if raw, ok := fields["asset_id"]; ok {
+		var id string
+		if json.Unmarshal(raw, &id) == nil && id != assetID {
+			return errJSON(clipcut.CodeBadArgument, "use asset_id "+assetID), true
+		}
+	}
+	if call.Name == clipcut.ToolCutClip {
+		var mode string
+		var start, end float64
+		if json.Unmarshal(fields["mode"], &mode) == nil && mode == "exact" &&
+			json.Unmarshal(fields["start"], &start) == nil && json.Unmarshal(fields["end"], &end) == nil && end > start {
+			rng := fmt.Sprintf("clips must be %s to %s s", fmtSec(l.ClipMin), fmtSec(l.ClipMax))
+			switch d := end - start; {
+			case d < l.ClipMin:
+				return errJSON(clipcut.CodeClipTooShort, rng), true
+			case d > l.ClipMax:
+				return errJSON(clipcut.CodeClipTooLong, rng), true
+			}
+		}
+	}
+	return "", false
+}
+
+// Run steers clipcut for one asset. It returns an error only for a fatal LLM
+// error (bad key, no credits), an internal Dispatch failure (ErrInternal) or
+// cancellation; everything else ends the loop with an Outcome.
+func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, sh *Shared) (Outcome, error) {
+	log := l.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	sys, err := System(description, a, l.ClipsPerAsset, l.ClipMin, l.ClipMax)
+	if err != nil {
+		return Outcome{}, err
+	}
+	msgs := []llm.Message{{Role: llm.User, Text: "Start."}}
+	var out Outcome
+	for out.Rounds < l.MaxRounds {
+		if sh.LimitReached() {
+			out.Stop = StopLimit
+			return out, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		out.Rounds++
+		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: msgs, Tools: Tools{}, MaxTokens: l.MaxTokens})
+		if err != nil {
+			if llm.IsFatal(err) || ctx.Err() != nil {
+				return out, err
+			}
+			log.Warn("cutter: model call failed", "request", requestID, "asset", a.ID, "err", err)
+			out.Stop = StopLLMError
+			return out, nil
+		}
+		msgs = append(msgs, resp.Message)
+		if t := textx.Plain(resp.Message.Text, 300); t != "" {
+			out.Summary = t
+		}
+		switch resp.StopReason {
+		case llm.StopRefusal:
+			out.Stop = StopRefusal
+			return out, nil
+		case llm.StopError:
+			out.Stop = StopLLMError
+			return out, nil
+		case llm.StopMaxTokens:
+			// A truncated reply's tool calls may be incomplete: don't run them.
+			out.Stop = StopMaxTokens
+			return out, nil
+		}
+		if len(resp.Message.ToolCalls) == 0 {
+			out.Stop = StopNoToolCalls
+			return out, nil
+		}
+		results := make([]llm.ToolResult, 0, len(resp.Message.ToolCalls))
+		limitHit := false
+		for _, call := range resp.Message.ToolCalls {
+			tr := llm.ToolResult{CallID: call.ID, Name: call.Name}
+			if js, answered := l.precheck(call, a.ID); answered {
+				tr.JSON, tr.IsError = js, true
+				results = append(results, tr)
+				continue
+			}
+			if limitHit || sh.LimitReached() {
+				tr.JSON, tr.IsError = errJSON(clipcut.CodeLimitReached, "this request has reached its cut limit"), true
+				results = append(results, tr)
+				continue
+			}
+			res, err := l.Clipcut.Dispatch(ctx, requestID, call.Name, call.Args)
+			if err != nil {
+				if ctx.Err() != nil {
+					return out, ctx.Err()
+				}
+				return out, fmt.Errorf("%w: %v", ErrInternal, err)
+			}
+			tr.JSON, tr.IsError = res.JSON, res.IsError
+			if res.IsError && errorCode(res.JSON) == clipcut.CodeLimitReached {
+				sh.SetLimit()
+				limitHit = true
+			}
+			if len(res.Images) > 0 {
+				left := l.MaxFrames - out.FramesSent
+				switch {
+				case left <= 0:
+					tr.JSON += "\n" + FrameBudgetNote
+				case len(res.Images) > left:
+					tr.Images = res.Images[:left]
+					tr.JSON += "\n" + FrameBudgetNote
+				default:
+					tr.Images = res.Images
+				}
+				out.FramesSent += len(tr.Images)
+			}
+			results = append(results, tr)
+		}
+		msgs = append(msgs, llm.Message{Role: llm.Tool, ToolResults: results})
+		if limitHit {
+			out.Stop = StopLimit
+			return out, nil
+		}
+		if sh.ExactClips != nil && sh.ExactClips(a.ID) >= l.ClipsPerAsset {
+			out.Stop = StopClipTarget
+			return out, nil
+		}
+	}
+	out.Stop = StopRoundCap
+	return out, nil
+}
+
+func errorCode(js string) string {
+	var e struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	json.Unmarshal([]byte(js), &e)
+	return e.Error.Code
+}

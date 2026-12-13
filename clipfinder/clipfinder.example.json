@@ -1,0 +1,22 @@
+{
+  "input_root": "/srv/clipfinder/in",
+  "output_root": "/srv/clipfinder/out",
+  "data_root": "/srv/clipfinder/data",
+  "listen": "127.0.0.1:8787",
+
+  "contact_url": "https://example.org/replace-with-a-contact-page",
+  "contact_email": "replace-me@example.org",
+
+  "client_mode": true,
+  "disabled_sources": ["europeana"],
+
+  "llm": {
+    "backend": "openrouter",
+    "score_model": "anthropic/claude-opus-5.5",
+    "steer_model": "anthropic/claude-opus-5.5",
+    "score_effort": "low",
+    "steer_effort": "medium",
+    "max_tokens": 16000,
+    "openrouter": { "app_title": "clipfinder", "referer": "", "data_collection": "deny" }
+  }
+}
