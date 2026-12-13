@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/shtmthw/Iris/credits"
 	"github.com/shtmthw/clipfinder/internal/cutter"
@@ -12,6 +14,7 @@ import (
 	"github.com/shtmthw/clipfinder/internal/filter"
 	"github.com/shtmthw/clipfinder/internal/httpx"
 	"github.com/shtmthw/clipfinder/internal/images"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/quota"
 	"github.com/shtmthw/clipfinder/internal/request"
@@ -19,6 +22,7 @@ import (
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/youtube"
 	"github.com/shtmthw/clipfinder/internal/store"
+	"github.com/shtmthw/clipfinder/internal/textx"
 )
 
 // run is one request in flight.
@@ -116,9 +120,13 @@ func classify(err error) (string, string) {
 	var le *llm.Error
 	switch {
 	case errors.As(err, &le) && le.Code == llm.CodeAuth:
-		return request.CodeLLMAuth, "The LLM backend rejected the API key."
+		return request.CodeLLMAuth, "The LLM backend rejected every API key."
 	case errors.As(err, &le) && le.Code == llm.CodeNoCredits:
-		return request.CodeLLMNoCredits, "The LLM account is out of credits."
+		return request.CodeLLMNoCredits, "Every LLM API key is out of credits."
+	case errors.As(err, &le) && le.Code == llm.CodeModelCheck:
+		return request.CodeLLMUnavailable, "The LLM model check failed: " + le.Message
+	case errors.As(err, &le) && le.Code == llm.CodeRateLimited:
+		return request.CodeLLMRateLimited, capFirst(le.Message) + "; the request was stopped."
 	case errors.As(err, &le) && le.Code == llm.CodeForbidden:
 		return request.CodeLLMForbidden, "The LLM backend refused the request."
 	case errors.Is(err, score.ErrUnavailable):
@@ -179,7 +187,15 @@ func (r *run) stages() error {
 	}
 	r.rebuild()
 
-	// Score.
+	// Score. A backend whose check waited for a key runs it now.
+	if pr, ok := r.p.d.Model.(llm.Preparer); ok {
+		if err := pr.Prepare(ctx); err != nil {
+			if le := llm.FromKeys(err); le != nil {
+				return le
+			}
+			return &llm.Error{Code: llm.CodeModelCheck, Message: textx.Plain(err.Error(), 300)}
+		}
+	}
 	r.setState(request.Scoring)
 	scorer := &score.Scorer{Model: r.p.d.Model, BatchSize: cfg.ScoreBatchSize, Concurrency: cfg.ScoreConcurrency, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log}
 	if cfg.ScoreWithThumbnails && r.p.d.Model.Vision(llm.PurposeScore) {
@@ -338,9 +354,16 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 		failed++
 		name := j.adapter.Name()
 		r.p.log.Warn("search failed", "request", r.req.ID, "source", name, "media_type", j.mt, "err", errs[i])
+		var al *keys.AllLimitedError
 		switch {
 		case errors.Is(errs[i], youtube.ErrQuota):
-			r.note(request.Warn, request.CodeYouTubeQuota, "YouTube's daily quota is used up; YouTube was skipped.")
+			r.note(request.Warn, request.CodeSourceQuota, "YouTube's daily quota is used up; YouTube was skipped.")
+		case name == sources.YouTube && errors.As(errs[i], &al):
+			r.note(request.Warn, request.CodeSourceQuota, "YouTube's daily quota is used up until midnight Pacific time; YouTube was skipped.")
+		case errors.As(errs[i], &al):
+			r.note(request.Warn, request.CodeSourceRateLimited, "%s; %s was skipped.", capFirst(al.Error()), display[name])
+		case errors.Is(errs[i], keys.ErrNoKeys):
+			r.note(request.Info, request.CodeSourceSkipped, "%s is off: no usable API key (empty, out of credits or rejected).", display[name])
 		case name == sources.Pexels && errors.Is(errs[i], quota.ErrExhausted):
 			r.note(request.Warn, request.CodePexelsQuota, "Pexels' monthly request quota is used up; Pexels was skipped.")
 		default:
@@ -531,7 +554,8 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 	go func() { fetchers.Wait(); close(readyCh) }()
 
 	loop := &cutter.Loop{Model: r.p.d.Model, Clipcut: r.p.clip, MaxRounds: cfg.CutMaxRounds, MaxFrames: cfg.CutMaxFrames,
-		ClipsPerAsset: r.req.ClipsPerAsset, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log}
+		ClipsPerAsset: r.req.ClipsPerAsset, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log,
+		KeyPinWait: time.Duration(cfg.Keys.SteerPinWait)}
 	var cutters sync.WaitGroup
 	var cutOnce sync.Once
 	var limitOnce sync.Once
@@ -555,9 +579,15 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 				outcome := store.OutcomeCut
 				if r.exactClips(a.ID) == 0 {
 					outcome = store.OutcomeNoClips
-					if out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens {
+					if out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens || out.Stop == cutter.StopKeySwitchFailed {
 						outcome = store.OutcomeLoopFailed
 					}
+				}
+				switch {
+				case out.Stop == cutter.StopKeySwitchFailed:
+					r.note(request.Warn, request.CodeCutKeySwitchFailed, "Cutting stopped for one video: its conversation moved to another API key, which the LLM backend refused. Clips made so far were kept.")
+				case out.KeySwitched:
+					r.note(request.Info, request.CodeCutKeySwitched, "Cutting one video moved to another API key while its key was rate limited.")
 				}
 				if out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens {
 					r.note(request.Warn, request.CodeCutLoopStopped, "Cutting stopped early for one video (%s).", out.Stop)
@@ -657,3 +687,11 @@ func (r *run) imageBranch(ctx context.Context, ranked []score.Ranked) error {
 
 // SourceDisplay returns clipcut's display name for a source.
 func SourceDisplay(source string) string { return credits.SourceName(source) }
+
+// capFirst upper-cases the first letter of s.
+func capFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

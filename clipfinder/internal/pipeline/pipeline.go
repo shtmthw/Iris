@@ -21,6 +21,7 @@ import (
 	"github.com/shtmthw/clipfinder/internal/config"
 	"github.com/shtmthw/clipfinder/internal/fetch"
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/request"
 	"github.com/shtmthw/clipfinder/internal/sources"
@@ -35,11 +36,15 @@ type Clipcut interface {
 
 // Deps are the pipeline's collaborators, built by main (or a test).
 type Deps struct {
-	Cfg        *config.Config
-	Adapters   map[string]sources.Adapter // enabled adapters only
-	Sources    []request.SourceInfo       // every known source, for the form and validation
-	Model      llm.Model                  // nil when the backend's key is missing
-	ModelErr   string                     // why Model is nil, shown to users
+	Cfg      *config.Config
+	Adapters map[string]sources.Adapter // adapters not switched off in the configuration
+	Sources  []request.SourceInfo       // every known source, for the form and validation
+	// Keys, when set, decides at each call which keyed sources and which
+	// LLM backend have a usable key, so keys loaded later take effect
+	// without a restart.
+	Keys       *keys.Registry
+	Model      llm.Model // nil when the backend's key is missing
+	ModelErr   string    // why Model is nil, shown to users
 	Assets     *store.AssetStore
 	Downloader *httpx.Downloader
 	Log        *slog.Logger
@@ -122,13 +127,37 @@ func (p *Pipeline) Shutdown() {
 func (p *Pipeline) ValidateOptions() request.Options {
 	cc := p.d.Cfg.ClipcutConfig()
 	return request.Options{
-		Sources: p.d.Sources, DefaultSources: p.d.Cfg.DefaultSources,
+		Sources: p.Sources(), DefaultSources: p.d.Cfg.DefaultSources,
 		ClipMin: cc.MinClip, ClipMax: cc.MaxClip, Defaults: p.d.Cfg.RequestDefaults(),
 	}
 }
 
-// Sources returns the known sources (for the form).
-func (p *Pipeline) Sources() []request.SourceInfo { return p.d.Sources }
+// NeedsKeyReason is the form's reason for a keyed source with no usable key.
+const NeedsKeyReason = "needs an API key"
+
+// Sources returns the known sources (for the form). A keyed source is
+// enabled while its ring holds a usable key.
+func (p *Pipeline) Sources() []request.SourceInfo {
+	out := append([]request.SourceInfo(nil), p.d.Sources...)
+	if p.d.Keys == nil {
+		return out
+	}
+	for i, s := range out {
+		svc := keys.Service(s.Name)
+		if !keys.Known(svc) || p.d.Adapters[s.Name] == nil {
+			continue // not keyed, or switched off in the configuration
+		}
+		if p.d.Keys.HasUsable(svc) {
+			out[i].Enabled, out[i].Reason = true, ""
+		} else {
+			out[i].Enabled, out[i].Reason = false, NeedsKeyReason
+		}
+	}
+	return out
+}
+
+// Keys returns the key registry, or nil.
+func (p *Pipeline) Keys() *keys.Registry { return p.d.Keys }
 
 // Available reports whether new requests are accepted, and why not.
 func (p *Pipeline) Available() (bool, string) {
@@ -138,6 +167,15 @@ func (p *Pipeline) Available() (bool, string) {
 			msg = "The LLM backend is not configured."
 		}
 		return false, msg
+	}
+	if p.d.Keys != nil {
+		svc := keys.Service(p.d.Cfg.LLM.Backend)
+		if keys.Known(svc) && !p.d.Keys.HasUsable(svc) {
+			if p.d.Keys.Configured(svc) == 0 {
+				return false, fmt.Sprintf("No %s API key yet. Fill in the keys file or set keys.server_url; new requests are accepted as soon as a key loads, with no restart.", keys.Display[svc])
+			}
+			return false, fmt.Sprintf("No usable %s API key: every key is out of credits or rejected. Fix the keys and new requests are accepted again.", keys.Display[svc])
+		}
 	}
 	return true, ""
 }
@@ -158,7 +196,7 @@ func (p *Pipeline) Submit(f request.Form) (string, request.FieldErrors, error) {
 	if len(f.Sources) == 0 {
 		// Default sources that are switched off, e.g. Europeana without a key.
 		info := map[string]request.SourceInfo{}
-		for _, s := range p.d.Sources {
+		for _, s := range p.Sources() {
 			info[s.Name] = s
 		}
 		seen := map[string]bool{}

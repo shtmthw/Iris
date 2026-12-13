@@ -13,9 +13,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"text/template"
+	"time"
 
 	clipcut "github.com/shtmthw/Iris"
 	"github.com/shtmthw/Iris/tools"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/textx"
 )
@@ -78,7 +80,13 @@ type Loop struct {
 	ClipMax       float64
 	MaxTokens     int
 	Log           *slog.Logger
+	// KeyPinWait is how long a steering conversation waits for its own key
+	// to cool down before moving to another key [DEFAULT 60 s].
+	KeyPinWait time.Duration
 }
+
+// DefaultKeyPinWait is KeyPinWait's default [DEFAULT].
+const DefaultKeyPinWait = 60 * time.Second
 
 // Stop reasons.
 const (
@@ -89,6 +97,9 @@ const (
 	StopRefusal     = "refusal"
 	StopLLMError    = "llm_error"
 	StopMaxTokens   = "max_tokens"
+	// StopKeySwitchFailed: the API refused the conversation after it moved
+	// to another key (KEY-ROUTING.md 5.5).
+	StopKeySwitchFailed = "key_switch_failed"
 )
 
 // Outcome summarises one loop.
@@ -97,6 +108,8 @@ type Outcome struct {
 	Stop       string
 	FramesSent int
 	Summary    string // the model's last text, cleaned
+	// KeySwitched: the conversation moved to another API key.
+	KeySwitched bool
 }
 
 func fmtSec(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
@@ -180,6 +193,11 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 	}
 	msgs := []llm.Message{{Role: llm.User, Text: "Start."}}
 	var out Outcome
+	wait := l.KeyPinWait
+	if wait <= 0 {
+		wait = DefaultKeyPinWait
+	}
+	pin := keys.NewPin(wait)
 	for out.Rounds < l.MaxRounds {
 		if sh.LimitReached() {
 			out.Stop = StopLimit
@@ -189,8 +207,18 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			return out, err
 		}
 		out.Rounds++
-		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: msgs, Tools: Tools{}, MaxTokens: l.MaxTokens})
+		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: msgs, Tools: Tools{}, MaxTokens: l.MaxTokens, Pin: pin})
+		switched := pin.SwitchedInLastCall()
+		out.KeySwitched = out.KeySwitched || switched
 		if err != nil {
+			var le *llm.Error
+			if switched && errors.As(err, &le) && le.Status == 400 {
+				// The new key's account can't read this conversation (for
+				// example another account's reasoning): end this asset.
+				log.Warn("cutter: conversation refused after a key switch", "request", requestID, "asset", a.ID, "err", err)
+				out.Stop = StopKeySwitchFailed
+				return out, nil
+			}
 			if llm.IsFatal(err) || ctx.Err() != nil {
 				return out, err
 			}

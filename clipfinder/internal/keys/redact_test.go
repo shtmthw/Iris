@@ -1,25 +1,12 @@
-package secrets
+package keys
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 )
-
-func TestEnvProvider(t *testing.T) {
-	t.Setenv("CLIPFINDER_PEXELS", "  pk_123456 ")
-	v, err := EnvProvider{}.Get(context.Background(), Pexels)
-	if err != nil || v != "pk_123456" {
-		t.Fatal(v, err)
-	}
-	if _, err := (EnvProvider{}).Get(context.Background(), Europeana); !errors.Is(err, ErrNotConfigured) {
-		t.Fatal(err)
-	}
-}
 
 func TestRedactingHandler(t *testing.T) {
 	const secret = "sk-or-SECRET-VALUE-42"
@@ -52,5 +39,15 @@ func TestRedactParams(t *testing.T) {
 		if got := RedactParams(in); got != want {
 			t.Errorf("RedactParams(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRedactorSetReplacesKeys(t *testing.T) {
+	r := NewRedactor([]string{"old-key-1"})
+	reg := NewRegistry(Options{Logger: quiet()})
+	reg.OnReload(r.Set)
+	reg.Load(Doc{Keys: map[Service][]string{Pexels: {"new-key-22"}}}, Origin{Kind: OriginServer})
+	if got := r.Redact("a new-key-22 b"); got != "a [REDACTED] b" {
+		t.Fatalf("reloaded key not redacted: %q", got)
 	}
 }

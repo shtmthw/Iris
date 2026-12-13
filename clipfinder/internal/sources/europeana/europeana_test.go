@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
 )
@@ -14,7 +15,7 @@ const searchJSON = `{"success":true,"itemsCount":2,"items":[
 
 func TestSearch(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/": searchJSON})
-	a := New(sourcetest.Client(), "WSKEY", Options{BaseURL: srv.URL + "/search.json"})
+	a := New(sourcetest.KeyedClient(keys.Europeana, "WSKEY"), Options{BaseURL: srv.URL + "/search.json"})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "bicycle", MediaType: sources.Image, ClientMode: true, Limit: 30})
 	if err != nil || len(cs) != 2 {
 		t.Fatal(cs, err)

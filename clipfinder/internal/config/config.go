@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/request"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
@@ -86,6 +88,20 @@ type FormDefaults struct {
 	ClipsPerAsset     int     `json:"clips_per_asset"`
 }
 
+// Keys configures where API keys come from and how long calls wait for a
+// rate-limited key (KEY-ROUTING.md section 4). The server URL is not a key
+// and may live here; the keys themselves never do.
+type Keys struct {
+	ServerURL     string              `json:"server_url"`      // e.g. "https://keys.example.com/keys"; "" = no key server
+	File          string              `json:"file"`            // "" = os.UserConfigDir()/clipfinder/keys.json
+	CacheFetched  bool                `json:"cache_fetched"`   // save fetched keys to File [DEFAULT true]
+	Refresh       Duration            `json:"refresh"`         // re-fetch interval [DEFAULT 10m]
+	SourceMaxWait Duration            `json:"source_max_wait"` // [DEFAULT 30s]
+	LLMMaxWait    Duration            `json:"llm_max_wait"`    // [DEFAULT 60s]
+	SteerPinWait  Duration            `json:"steer_pin_wait"`  // [DEFAULT 60s]
+	Cooldown      map[string]Duration `json:"cooldown"`        // per service, when the API gives no hint
+}
+
 // Config is the whole configuration.
 type Config struct {
 	InputRoot  string `json:"input_root"`
@@ -126,6 +142,7 @@ type Config struct {
 	FetchConcurrency      int     `json:"fetch_concurrency"`
 
 	LLM     LLM                  `json:"llm"`
+	Keys    Keys                 `json:"keys"`
 	Clipcut ClipcutOptions       `json:"clipcut"`
 	Limits  map[string]RateLimit `json:"limits"`
 }
@@ -170,6 +187,8 @@ func Default() Config {
 		FetchConcurrency:      2,
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", MaxTokens: 16000,
 			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
+		Keys: Keys{CacheFetched: true, Refresh: Duration(10 * time.Minute), SourceMaxWait: Duration(30 * time.Second),
+			LLMMaxWait: Duration(60 * time.Second), SteerPinWait: Duration(60 * time.Second)},
 		Limits: map[string]RateLimit{
 			sources.Pexels:            {Every: Duration(18 * time.Second), Burst: 10, Concurrency: 2},
 			sources.Pixabay:           {Every: Duration(600 * time.Millisecond), Burst: 5, Concurrency: 2},
@@ -271,6 +290,25 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if c.Form.ClipMin < 0.5 || c.Form.ClipMax > 120 || c.Form.ClipMin >= c.Form.ClipMax {
 		problems = append(problems, "form clip lengths must be within clipcut's 0.5 to 120 s, min < max")
 	}
+	if u := c.Keys.ServerURL; u != "" {
+		pu, err := url.Parse(u)
+		if err != nil || pu.Scheme != "https" || pu.Host == "" {
+			problems = append(problems, "keys.server_url must be an https URL")
+		}
+	}
+	for name, d := range c.Keys.Cooldown {
+		if !keys.Known(keys.Service(name)) {
+			problems = append(problems, fmt.Sprintf("keys.cooldown: unknown service %q", name))
+		} else if d <= 0 {
+			problems = append(problems, fmt.Sprintf("keys.cooldown.%s must be positive", name))
+		}
+	}
+	for name, d := range map[string]Duration{"refresh": c.Keys.Refresh, "source_max_wait": c.Keys.SourceMaxWait,
+		"llm_max_wait": c.Keys.LLMMaxWait, "steer_pin_wait": c.Keys.SteerPinWait} {
+		if d < 0 {
+			problems = append(problems, "keys."+name+" must not be negative")
+		}
+	}
 	if c.ContactURL == "" && c.ContactEmail == "" {
 		warnings = append(warnings, "contact_url and contact_email are empty; Wikimedia and the Internet Archive ask for contact details in the User-Agent")
 	}
@@ -342,4 +380,13 @@ func (c *Config) RequestDefaults() request.Defaults {
 // VideoBytesCap is min(MaxVideoBytes, clipcut MaxInputBytes).
 func (c *Config) VideoBytesCap() int64 {
 	return min(c.MaxVideoBytes, c.ClipcutConfig().MaxInputBytes)
+}
+
+// KeyCooldowns returns Keys.Cooldown as the key registry wants it.
+func (c *Config) KeyCooldowns() map[keys.Service]time.Duration {
+	out := map[keys.Service]time.Duration{}
+	for k, v := range c.Keys.Cooldown {
+		out[keys.Service(k)] = time.Duration(v)
+	}
+	return out
 }

@@ -29,10 +29,10 @@ import (
 	"github.com/shtmthw/clipfinder/internal/config"
 	"github.com/shtmthw/clipfinder/internal/filter"
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/llm/fake"
 	"github.com/shtmthw/clipfinder/internal/request"
-	"github.com/shtmthw/clipfinder/internal/secrets"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/pexels"
 	"github.com/shtmthw/clipfinder/internal/store"
@@ -281,7 +281,11 @@ func newEnv(t *testing.T) *env {
 
 	media := newMediaServer(t)
 	logBuf := &syncBuf{}
-	log := slog.New(secrets.NewRedactingHandler(slog.NewJSONHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}), secrets.NewRedactor([]string{fakeKey})))
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.Pexels: {fakeKey}}}, keys.Origin{Kind: keys.OriginFile})
+	red := keys.NewRedactor(nil)
+	reg.OnReload(red.Set)
+	log := slog.New(keys.NewRedactingHandler(slog.NewJSONHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}), red))
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != fakeKey {
@@ -291,11 +295,11 @@ func newEnv(t *testing.T) *env {
 		io.WriteString(w, pexelsAPI)
 	}))
 	t.Cleanup(api.Close)
-	client := httpx.New(httpx.Options{ContactEmail: "team@example.org", Logger: log})
+	client := httpx.New(httpx.Options{ContactEmail: "team@example.org", Logger: log, Keys: reg})
 	h := []string{media.host()}
 	m := media.URL
 	adapters := map[string]sources.Adapter{
-		sources.Pexels: pexelsRewrite{pexels.New(client, fakeKey, pexels.Options{BaseURL: api.URL}), media},
+		sources.Pexels: pexelsRewrite{pexels.New(client, pexels.Options{BaseURL: api.URL}), media},
 		sources.Commons: &fakeAdapter{name: sources.Commons, types: []sources.MediaType{sources.Video, sources.Image}, hosts: h, items: map[sources.MediaType][]sources.Candidate{
 			sources.Video: {{Source: sources.Commons, SourceID: "File:Short.webm", SourceURL: "https://commons.wikimedia.org/wiki/File:Short.webm", Title: "Rice field short", Downloadable: true,
 				LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/"}, Renditions: []sources.Rendition{{URL: m + "/v/clip.webm", MIME: "video/webm"}}}},

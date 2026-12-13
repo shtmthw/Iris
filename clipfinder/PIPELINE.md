@@ -2,6 +2,8 @@
 
 Build spec for Claude Code. Written 2026-12-12, revised the same day with Matt's decisions on the LLM backend, US users and Openverse. Read this together with `SPEC.md` in the same folder.
 
+**Addenda:** `KEY-ROUTING.md` (API key routing; replaces section 9 and decides 16, item 1) and `KEY-SERVER.md` (the key server it fetches from), both 2026-12-13, in this folder.
+
 **The clip-cutting tool already exists as a spec: `clipcut`, in `SPEC.md`.** Build `clipcut` from that file first (or use it if it is already built). This document specifies everything around it: the request form, search, licence filter, scoring, download, the image path, the cutter loop that drives `clipcut`, results and the dashboard. Do not change `clipcut`'s behaviour from here. Section 14 lists the few optional changes to `clipcut` that would make things tidier; v1 works without them.
 
 Conventions in this file (same as `SPEC.md`):
@@ -702,7 +704,9 @@ Also keep a monthly counter for Pexels in `DataRoot/quota/`, so a busy month dis
 
 ---
 
-## 9. API keys and credentials [OPEN]
+## 9. API keys and credentials (decided: see KEY-ROUTING.md)
+
+**Superseded by `KEY-ROUTING.md` (2026-12-13).** The text below is the original seam, kept for reference; the `secrets` package it describes was folded into `internal/keys`.
 
 Matt's decision is to leave this for later. Build only the seam:
 
@@ -1003,7 +1007,7 @@ With both media types ticked, steps 2 to 8 run per media type with separate batc
 
 Answered on 2026-12-12 and built into this spec: LLM backend (OpenRouter now; Anthropic, OpenAI, DeepSeek as options; no local inference), US users (NASA and US public domain used normally), Openverse left out, contact details kept as a plain setting.
 
-1. **API key handling** (section 9): shared server, per-user keys, or a mix. Nothing is picked.
+1. **API key handling** (section 9): **decided 2026-12-13**, see `KEY-ROUTING.md`: up to 3 keys per service with rotation on rate limits, fetched by plain GET from Matt's key server (`KEY-SERVER.md`), with a local keys file as fallback.
 2. **Dashboard on the network:** needs an auth method (and HTTPS) before it binds anything but localhost.
 3. **Client mode per request** instead of one setting for the whole service (needs the `clipcut` change in section 14, item 2).
 4. **Query planner:** a third LLM step that turns the description into per-source keywords.

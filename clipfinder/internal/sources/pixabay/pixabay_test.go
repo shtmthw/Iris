@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
 )
@@ -25,7 +26,7 @@ const videosJSON = `{"hits":[{"id":125,"pageURL":"https://pixabay.com/videos/id-
 
 func TestSearchImages(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/api/videos/": videosJSON, "/api/": imagesJSON})
-	a := New(sourcetest.Client(), "PIXKEY", Options{BaseURL: srv.URL + "/api/", SafeSearch: true})
+	a := New(sourcetest.KeyedClient(keys.Pixabay, "PIXKEY"), Options{BaseURL: srv.URL + "/api/", SafeSearch: true})
 	long := strings.Repeat("sunrise ", 20)
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: long, MediaType: sources.Image, Orientation: "landscape", Limit: 20})
 	if err != nil {
@@ -49,7 +50,7 @@ func TestSearchImages(t *testing.T) {
 
 func TestSearchVideos(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/api/videos/": videosJSON, "/api/": imagesJSON})
-	a := New(sourcetest.Client(), "PIXKEY", Options{BaseURL: srv.URL + "/api/"})
+	a := New(sourcetest.KeyedClient(keys.Pixabay, "PIXKEY"), Options{BaseURL: srv.URL + "/api/"})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: "rice", MediaType: sources.Video, Orientation: "square", Limit: 10})
 	if err != nil || len(cs) != 1 {
 		t.Fatal(cs, err)

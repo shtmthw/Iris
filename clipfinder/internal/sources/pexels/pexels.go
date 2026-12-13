@@ -4,13 +4,14 @@ package pexels
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/quota"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
@@ -26,19 +27,18 @@ var Hosts = []string{"videos.pexels.com", "images.pexels.com"}
 type Options struct {
 	BaseURL string
 	PerPage int            // [DEFAULT 30], max 80
-	Quota   *quota.Counter // monthly request counter, bucket "requests"
+	Quota   *quota.Counter // monthly request counter, one bucket per key: "requests-<fingerprint>"
 }
 
 // Adapter is the Pexels adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns a Pexels adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
@@ -46,7 +46,7 @@ func New(c *httpx.Client, key string, o Options) *Adapter {
 		o.PerPage = 30
 	}
 	o.PerPage = min(o.PerPage, 80)
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                                      { return sources.Pexels }
@@ -99,11 +99,8 @@ func (a *Adapter) get(ctx context.Context, path string, q url.Values, v any) err
 	call := httpx.Call{
 		Source: sources.Pexels,
 		URL:    a.o.BaseURL + path + "?" + q.Encode(),
-		Header: http.Header{"Authorization": {a.key}},
 		Cache:  true,
-	}
-	if a.o.Quota != nil {
-		call.BeforeNetwork = func() error { return a.o.Quota.Take("requests", 1) }
+		Key:    &httpx.KeySpec{Service: keys.Pexels, Apply: httpx.HeaderKey("Authorization", ""), Before: a.countRequest},
 	}
 	body, err := a.c.Get(ctx, call)
 	if err != nil {
@@ -113,6 +110,24 @@ func (a *Adapter) get(ctx context.Context, path string, q url.Values, v any) err
 		return fmt.Errorf("pexels: bad response: %w", err)
 	}
 	return nil
+}
+
+// QuotaBucket is the monthly counter of one key, named by its fingerprint.
+func QuotaBucket(l keys.Lease) string { return "requests-" + l.Fingerprint() }
+
+// countRequest counts one request against the key's monthly quota. A key
+// whose month is used up is exhausted until the next month (KEY-ROUTING.md 7.2).
+func (a *Adapter) countRequest(l keys.Lease) (keys.Verdict, error) {
+	if a.o.Quota == nil {
+		return keys.Verdict{Kind: keys.OK}, nil
+	}
+	if err := a.o.Quota.Take(QuotaBucket(l), 1); err != nil {
+		if errors.Is(err, quota.ErrExhausted) {
+			return keys.Verdict{Kind: keys.Exhausted, Until: quota.NextUTCMonth(a.now())}, err
+		}
+		return keys.Verdict{Kind: keys.NotKey}, err
+	}
+	return keys.Verdict{Kind: keys.OK}, nil
 }
 
 // Search runs one search.

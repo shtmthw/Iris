@@ -6,3 +6,8 @@ testdata/fixtures/
 *.test
 *.out
 /clipfinder/clipfinder
+
+# API keys: never commit (clipfinder/KEY-ROUTING.md 4.3)
+keys.json
+# Rust build output
+/keyserver/target/

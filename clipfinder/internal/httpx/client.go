@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/shtmthw/clipfinder/internal/secrets"
+	"github.com/shtmthw/clipfinder/internal/keys"
 )
 
 // Version is the Iris version used in the User-Agent.
@@ -53,6 +53,8 @@ type Options struct {
 	ConnectTimeout           time.Duration
 	RequestTimeout           time.Duration
 	Sleep                    func(context.Context, time.Duration) error // replaced in tests
+	Keys                     *keys.Registry                             // for keyed calls; nil = none
+	KeyWait                  time.Duration                              // wait when every key is cooling; KeySpec.MaxWait overrides
 }
 
 // Client makes rate-limited, retried, cached GET requests to source APIs.
@@ -159,19 +161,43 @@ func (c *Client) limiter(source string) *limiter {
 // Acquire waits for the source's rate limiter and concurrency slot and
 // returns a release function.
 func (c *Client) Acquire(ctx context.Context, source string) (func(), error) {
+	return c.acquire(ctx, source, -1)
+}
+
+// acquire takes the source's concurrency slot, then waits on the rate
+// limiter: the source's own, or with slot >= 0 the bucket of that key, which
+// has the same numbers (KEY-ROUTING.md 7.2: each key has its own limit).
+func (c *Client) acquire(ctx context.Context, source string, slot int) (func(), error) {
 	l := c.limiter(source)
+	rl := l.rl
+	if slot >= 0 && rl != nil {
+		rl = c.slotLimiter(source, slot)
+	}
 	select {
 	case l.sem <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if l.rl != nil {
-		if err := l.rl.Wait(ctx); err != nil {
+	if rl != nil {
+		if err := rl.Wait(ctx); err != nil {
 			<-l.sem
 			return nil, err
 		}
 	}
 	return func() { <-l.sem }, nil
+}
+
+func (c *Client) slotLimiter(source string, slot int) *rate.Limiter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	name := source + "#" + strconv.Itoa(slot)
+	l := c.limiters[name]
+	if l == nil {
+		lim := c.opts.Limits[source]
+		l = &limiter{rl: rate.NewLimiter(rate.Every(lim.Every), max(1, lim.Burst))}
+		c.limiters[name] = l
+	}
+	return l.rl
 }
 
 // Call is one GET request.
@@ -186,6 +212,39 @@ type Call struct {
 	// quota counting. An error stops the call.
 	BeforeNetwork func() error
 	MaxBytes      int64 // 0 = DefaultMaxBody
+	// Key makes the call keyed: a key from the source's ring is added to
+	// each attempt, and rate-limit answers move the call to the next key.
+	// URL must then hold no key; Key.Apply adds it to the request only.
+	Key *KeySpec
+}
+
+// KeySpec describes how a keyed call uses its key (KEY-ROUTING.md 7.1).
+type KeySpec struct {
+	Service keys.Service
+	// Apply puts the key on the request: a header, or a query parameter.
+	Apply func(req *http.Request, key string)
+	// Classify reads the answer; nil = keys.Classifiers[Service].
+	Classify keys.Classifier
+	// MaxWait is how long to wait when every key is cooling down.
+	MaxWait time.Duration
+	// Before runs before each network attempt with the key about to be used,
+	// for per-key quota counting. A verdict other than OK skips the attempt
+	// and is reported for that key.
+	Before func(l keys.Lease) (keys.Verdict, error)
+}
+
+// QueryKey returns an Apply that sets the query parameter name.
+func QueryKey(name string) func(*http.Request, string) {
+	return func(req *http.Request, key string) {
+		q := req.URL.Query()
+		q.Set(name, key)
+		req.URL.RawQuery = q.Encode()
+	}
+}
+
+// HeaderKey returns an Apply that sets header name to prefix+key.
+func HeaderKey(name, prefix string) func(*http.Request, string) {
+	return func(req *http.Request, key string) { req.Header.Set(name, prefix+key) }
 }
 
 // StatusError is a non-2xx response after retries.
@@ -213,7 +272,16 @@ func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBody
 	}
-	red := secrets.RedactParams(call.URL)
+	red := keys.RedactParams(call.URL)
+	if call.Key != nil {
+		body, err := c.getKeyed(ctx, call, maxBytes, red)
+		if err == nil && c.cache != nil && call.Cache {
+			if err := c.cache.Put(call.Source, call.URL, body); err != nil {
+				c.log.Warn("httpx: cache write failed", "source", call.Source, "err", err)
+			}
+		}
+		return body, err
+	}
 	var lastErr error
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
 		if attempt > 0 {
@@ -306,9 +374,9 @@ func (c *Client) once(ctx context.Context, call Call, maxBytes int64, red string
 func redactErr(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
-		return secrets.RedactParams(ue.Op + " " + secrets.RedactParams(ue.URL) + ": " + ue.Err.Error())
+		return keys.RedactParams(ue.Op + " " + keys.RedactParams(ue.URL) + ": " + ue.Err.Error())
 	}
-	return secrets.RedactParams(err.Error())
+	return keys.RedactParams(err.Error())
 }
 
 // Backoff returns the wait before retry attempt n (1-based): 1 s, 2 s, 4 s

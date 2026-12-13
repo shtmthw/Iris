@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 	"github.com/anthropics/anthropic-sdk-go/v2/shared/constant"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/textx"
 )
@@ -30,12 +32,18 @@ const (
 	DefaultMaxTokens    = 16000
 	DefaultScoreTimeout = 120 * time.Second
 	DefaultSteerTimeout = 300 * time.Second
+	DefaultMaxWait      = 60 * time.Second
 	MaxRetries          = 3
 )
 
 // Options configure a Client.
 type Options struct {
+	// Keys is the key registry (the anthropic ring is used). Key is a
+	// shortcut for a single fixed key (tests, tools).
+	Keys         *keys.Registry
 	Key          string
+	MaxWait      time.Duration                              // wait when every key is cooling [DEFAULT 60 s]
+	Sleep        func(context.Context, time.Duration) error // backoff; tests replace it
 	Settings     llm.Settings
 	BaseURL      string       // tests point this at an httptest server
 	HTTPClient   *http.Client // optional
@@ -67,7 +75,20 @@ func New(o Options) *Client {
 	if o.SteerTimeout <= 0 {
 		o.SteerTimeout = DefaultSteerTimeout
 	}
-	opts := []option.RequestOption{option.WithAPIKey(o.Key), option.WithMaxRetries(MaxRetries)}
+	if o.Keys == nil {
+		o.Keys = llm.SingleKey(keys.Anthropic, o.Key)
+	}
+	o.Key = ""
+	if o.MaxWait <= 0 {
+		o.MaxWait = DefaultMaxWait
+	}
+	if o.Sleep == nil {
+		o.Sleep = sleepCtx
+	}
+	// No SDK retries: a 429 must reach the key ring, and 5xx/529 retries are
+	// done here on the same key (KEY-ROUTING.md 7.4). The key is passed per
+	// request with option.WithAPIKey; the SDK uses the last credential option.
+	opts := []option.RequestOption{option.WithMaxRetries(0)}
 	if o.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(o.BaseURL))
 	}
@@ -232,6 +253,8 @@ func (c *Client) BuildParams(r llm.Request) (sdk.BetaMessageNewParams, error) {
 }
 
 // Chat implements llm.Model. It streams and accumulates the final message.
+// Each attempt takes a key from the ring; rate limits, spend caps and
+// rejected keys move to the next key, and 5xx/529 retry on the same key.
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) {
 	p, err := c.BuildParams(r)
 	if err != nil {
@@ -241,23 +264,78 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 	if r.Purpose == llm.PurposeScore {
 		timeout = c.o.ScoreTimeout
 	}
+	var lastErr error
+	for attempt := 0; attempt <= MaxRetries; attempt++ {
+		if attempt > 0 {
+			wait := time.Second << (attempt - 1)
+			wait += time.Duration(rand.Int64N(int64(wait / 4)))
+			if err := c.o.Sleep(ctx, wait); err != nil {
+				return llm.Response{}, err
+			}
+		}
+		var resp llm.Response
+		retry := false
+		_, err := c.o.Keys.Call(ctx, keys.Anthropic, c.o.MaxWait, r.Pin, func(ctx context.Context, l keys.Lease) (keys.Verdict, error) {
+			retry = false
+			msg, err := c.stream(ctx, p, timeout, l.Key())
+			if err == nil {
+				resp, err = c.toResponse(msg)
+				return keys.Verdict{Kind: keys.OK}, err
+			}
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				return keys.Verdict{Kind: keys.NotKey}, err
+			}
+			var apiErr *sdk.Error
+			if errors.As(err, &apiErr) {
+				ra := ""
+				if apiErr.Response != nil {
+					ra = apiErr.Response.Header.Get("retry-after")
+				}
+				v := keys.ClassifyAnthropic(apiErr.StatusCode, string(apiErr.Type()), ra, time.Now())
+				st := apiErr.StatusCode
+				retry = v.Kind == keys.NotKey && (st == 408 || st == 429 || st >= 500)
+				return v, mapError(err)
+			}
+			return keys.Verdict{Kind: keys.NotKey}, mapError(err)
+		})
+		if err == nil {
+			return resp, nil
+		}
+		if le := llm.FromKeys(err); le != nil {
+			return llm.Response{}, le
+		}
+		if !retry || ctx.Err() != nil {
+			return llm.Response{}, err
+		}
+		lastErr = err
+	}
+	return llm.Response{}, lastErr
+}
+
+// stream makes one streaming call with key.
+func (c *Client) stream(ctx context.Context, p sdk.BetaMessageNewParams, timeout time.Duration, key string) (sdk.BetaMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	stream := c.cli.Beta.Messages.NewStreaming(ctx, p)
+	stream := c.cli.Beta.Messages.NewStreaming(ctx, p, option.WithAPIKey(key))
 	defer stream.Close()
 	msg := sdk.BetaMessage{}
 	for stream.Next() {
 		if err := msg.Accumulate(stream.Current()); err != nil {
-			return llm.Response{}, &llm.Error{Code: llm.CodeBadResponse, Message: "could not read the stream"}
+			return msg, &llm.Error{Code: llm.CodeBadResponse, Message: "could not read the stream"}
 		}
 	}
-	if err := stream.Err(); err != nil {
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			return llm.Response{}, err
-		}
-		return llm.Response{}, mapError(err)
+	return msg, stream.Err()
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return c.toResponse(msg)
 }
 
 func (c *Client) toResponse(msg sdk.BetaMessage) (llm.Response, error) {
@@ -308,6 +386,10 @@ func objectArgs(raw string) json.RawMessage {
 }
 
 func mapError(err error) error {
+	var le *llm.Error
+	if errors.As(err, &le) {
+		return le
+	}
 	var apiErr *sdk.Error
 	if errors.As(err, &apiErr) {
 		status := apiErr.StatusCode
@@ -315,7 +397,7 @@ func mapError(err error) error {
 			return &llm.Error{Code: code, Status: status, Message: http.StatusText(status)}
 		}
 		if status == 408 || status == 429 || status >= 500 {
-			return &llm.Error{Code: llm.CodeUnavailable, Status: status, Message: "backend unavailable after retries"}
+			return &llm.Error{Code: llm.CodeUnavailable, Status: status, Message: "backend unavailable"}
 		}
 		return &llm.Error{Code: llm.CodeProvider, Status: status, Message: textx.Plain(http.StatusText(status), 100)}
 	}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
 )
@@ -19,7 +20,7 @@ const videosJSON = `{"items":[
 func TestSearch(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/search": searchJSON, "/videos": videosJSON})
 	qc := NewQuota(filepath.Join(t.TempDir(), "youtube.json"))
-	a := New(sourcetest.Client(), "YTKEY", Options{BaseURL: srv.URL, Quota: qc})
+	a := New(sourcetest.KeyedClient(keys.YouTube, "YTKEY"), Options{BaseURL: srv.URL, Quota: qc})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "rice drone", MediaType: sources.Video, Limit: 25})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +59,7 @@ func TestQuotaExhausted(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		qc.Take(BucketSearch, 1)
 	}
-	a := New(sourcetest.Client(), "K", Options{BaseURL: srv.URL, Quota: qc})
+	a := New(sourcetest.KeyedClient(keys.YouTube, "K"), Options{BaseURL: srv.URL, Quota: qc})
 	_, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "x", MediaType: sources.Video})
 	if !errors.Is(err, ErrQuota) || srv.Count() != 0 {
 		t.Fatal(err, srv.Count())

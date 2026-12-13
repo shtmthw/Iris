@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
 )
@@ -21,7 +22,7 @@ const searchJSON = `{"page":0,"pages":1,"page_size":20,"total":3,"hits":[
 
 func TestSearch(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/videos": searchJSON})
-	a := New(sourcetest.Client(), "CKEY", Options{BaseURL: srv.URL})
+	a := New(sourcetest.KeyedClient(keys.Coverr, "CKEY"), Options{BaseURL: srv.URL})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "ocean waves", MediaType: sources.Video, Orientation: "portrait", Limit: 30, ClientMode: true})
 	if err != nil || len(cs) != 1 {
 		t.Fatal(cs, err)
@@ -57,7 +58,7 @@ func TestPageURLWithoutSlug(t *testing.T) {
 
 func TestNotifyDownload(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/videos/": ""})
-	a := New(sourcetest.Client(), "CKEY", Options{BaseURL: srv.URL})
+	a := New(sourcetest.KeyedClient(keys.Coverr, "CKEY"), Options{BaseURL: srv.URL})
 	if err := a.NotifyDownload(context.Background(), sources.Candidate{SourceID: "vid1"}); err != nil {
 		t.Fatal(err)
 	}

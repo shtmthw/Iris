@@ -23,14 +23,22 @@ type Counter struct {
 	periodKey string
 	period    func(time.Time) string
 	limits    map[string]int
+	defLimit  int // limit for buckets not in limits; 0 = none
 	now       func() time.Time
 }
+
+// SetDefaultLimit sets the limit of every bucket not named in limits, for
+// counters with one bucket per key.
+func (c *Counter) SetDefaultLimit(n int) { c.defLimit = n }
 
 // New returns a Counter stored at path. period maps a time to the current
 // period label; when the label changes, all counts reset.
 func New(path, periodKey string, period func(time.Time) string, limits map[string]int) *Counter {
 	return &Counter{path: path, periodKey: periodKey, period: period, limits: limits, now: time.Now}
 }
+
+// Path returns the counter's file.
+func (c *Counter) Path() string { return c.path }
 
 // SetClock replaces the clock, for tests.
 func (c *Counter) SetClock(now func() time.Time) { c.now = now }
@@ -81,7 +89,11 @@ func (c *Counter) Take(bucket string, n int) error {
 			counts[k] = 0
 		}
 	}
-	if lim, ok := c.limits[bucket]; ok && counts[bucket]+n > lim {
+	lim, ok := c.limits[bucket]
+	if !ok && c.defLimit > 0 {
+		lim, ok = c.defLimit, true
+	}
+	if ok && counts[bucket]+n > lim {
 		return fmt.Errorf("%s %s: %w", c.periodKey, bucket, ErrExhausted)
 	}
 	counts[bucket] += n
@@ -96,7 +108,11 @@ func (c *Counter) Remaining(bucket string) int {
 	if period != c.period(c.now()) {
 		counts = map[string]int{}
 	}
-	return c.limits[bucket] - counts[bucket]
+	lim, ok := c.limits[bucket]
+	if !ok {
+		lim = c.defLimit
+	}
+	return lim - counts[bucket]
 }
 
 // PacificDate is the period function for YouTube: the date in America/Los_Angeles.
@@ -107,6 +123,12 @@ func PacificDate(t time.Time) string {
 		loc = time.FixedZone("PST", -8*3600)
 	}
 	return t.In(loc).Format("2006-01-02")
+}
+
+// NextUTCMonth is the start of the month after t, in UTC.
+func NextUTCMonth(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 }
 
 // UTCMonth is the period function for monthly quotas.

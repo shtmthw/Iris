@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shtmthw/clipfinder/internal/secrets"
+	"github.com/shtmthw/clipfinder/internal/keys"
 )
 
 // Download errors. Callers use errors.Is.
@@ -216,7 +216,7 @@ func (d *Downloader) open(ctx context.Context, t Target) (*http.Response, error)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, &StatusError{Source: t.Source, Status: resp.StatusCode, URL: secrets.RedactParams(t.URL)}
+		return nil, &StatusError{Source: t.Source, Status: resp.StatusCode, URL: keys.RedactParams(t.URL)}
 	}
 	if t.MaxBytes > 0 && resp.ContentLength > t.MaxBytes {
 		resp.Body.Close()
@@ -235,7 +235,7 @@ func unwrapURLErr(err error) error {
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
-		return fmt.Errorf("download failed: %s", secrets.RedactParams(ue.Err.Error()))
+		return fmt.Errorf("download failed: %s", keys.RedactParams(ue.Err.Error()))
 	}
 	return err
 }

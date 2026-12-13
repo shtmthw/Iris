@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 )
 
 // Server records requests and answers by path.
@@ -67,4 +68,11 @@ func (s *Server) Count() int {
 // Client returns an httpx client with contact details and no cache.
 func Client() *httpx.Client {
 	return httpx.New(httpx.Options{ContactURL: "https://example.org/clipfinder", ContactEmail: "team@example.org"})
+}
+
+// KeyedClient returns Client with a key registry holding ks for svc.
+func KeyedClient(svc keys.Service, ks ...string) *httpx.Client {
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{svc: ks}}, keys.Origin{Kind: keys.OriginFile})
+	return httpx.New(httpx.Options{ContactURL: "https://example.org/clipfinder", ContactEmail: "team@example.org", Keys: reg})
 }

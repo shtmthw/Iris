@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "keys": {
+    "openrouter": ["", "", ""],
+    "anthropic":  ["", "", ""],
+    "openai":     ["", "", ""],
+    "deepseek":   ["", "", ""],
+    "pexels":     ["", "", ""],
+    "pixabay":    ["", "", ""],
+    "coverr":     ["", "", ""],
+    "youtube":    [""],
+    "europeana":  [""],
+    "unsplash":   [""]
+  }
+}

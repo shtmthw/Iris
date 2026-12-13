@@ -28,9 +28,15 @@ cap go test -race ./...      # about 30 s; all packages should print ok
 | Go 1.25+ | `go version` (the machine has 1.26.6) |
 | ffmpeg and ffprobe 6+ on `PATH` | `ffmpeg -version` (the machine has 9.1). clipcut refuses to start without them. |
 | Network access to the source APIs and the LLM backend | |
-| Keys, as environment variables (dev-only seam, PIPELINE.md 9) | see below |
+| Keys: the keys file, the key server, or environment variables (KEY-ROUTING.md) | see below |
 
-The keys clipfinder reads: `EnvProvider` takes `CLIPFINDER_<NAME>` from the environment, and nothing else does.
+Where clipfinder gets keys (KEY-ROUTING.md 4.1), first match wins and sources are not merged:
+
+1. the key server, when `keys.server_url` is set and answers;
+2. the keys file: `-keys PATH`, `CLIPFINDER_KEYS_FILE`, `keys.file`, or `~/.config/clipfinder/keys.json`. It has the `keys.example.json` format, up to 3 keys per service (1 for YouTube, Europeana and Unsplash). Keep it mode 0600;
+3. environment variables, for development: `CLIPFINDER_<NAME>_1` to `_3`, where the plain names below count as slot 1.
+
+The startup log line "Keys from ..." and the dashboard's API keys panel say which source was used. For a live test, either fill in a keys file outside the repo and pass `-keys` (or `CLIPFINDER_KEYS_FILE` for the scripted test), or export the variables below:
 
 | Variable | Needed for | Without it |
 |---|---|---|
@@ -45,7 +51,7 @@ The keys clipfinder reads: `EnvProvider` takes `CLIPFINDER_<NAME>` from the envi
 
 Wikimedia Commons, NASA, the Internet Archive and Openverse need no key. The smallest useful setup is one LLM key: requests then use Commons, NASA and the Archive.
 
-Ask Matt for the keys. Never write them into a file in the repo, a config file, or this document. Export them in the shell only.
+Ask Matt for the keys. Never write them into a file in the repo, a config file, or this document. Use the keys file (outside the repo; `keys.json` is git-ignored anyway) or export them in the shell.
 
 **Money and quotas:** each request spends LLM credit (scoring, plus one steering loop per downloaded video, which sends images). YouTube allows 100 search calls a day (counted in `DataRoot/quota/youtube.json`). Pexels allows 200 requests an hour and 20,000 a month. Pixabay forbids bulk use; only search when a person would.
 
@@ -170,7 +176,9 @@ data/      requests/<id>/assets.json (absolute paths, never served)
 - [ ] Exact clips play in the page, run 3–10 s (or whatever was asked), and each has a credit line. `CREDITS.md` and `IMAGE_CREDITS.md` open from the "Copy all credits" buttons.
 - [ ] Discovery cards show the YouTube ToS link and "Can't be downloaded or cut here". `in/<id>/` has no YouTube file, and the log shows no download from a YouTube host.
 - [ ] "Photos and videos provided by Pexels" appears whenever Pexels results do.
-- [ ] Keys appear nowhere: `grep -r "$CLIPFINDER_OPENROUTER" ~/clipfinder-data` returns nothing. Repeat for every key.
+- [ ] Keys appear nowhere: `grep -r "$CLIPFINDER_OPENROUTER" ~/clipfinder-data` returns nothing. Repeat for every key. With a keys file, check each key in it the same way. The keys file itself is the only file allowed to hold them.
+- [ ] Key panel: the form page's "API keys" panel says where the keys came from and shows one row per service with no key characters. `curl -s http://127.0.0.1:8787/keys/status` returns the same as JSON.
+- [ ] Rotation (needs two keys for one source, e.g. Pixabay): put an invalid key in slot 1 and a good one in slot 2. A search still returns results, the log has `keys: pixabay slot 1 rejected, using slot 2`, and the panel shows slot 1 "rejected". Fixing the file reloads it within 30 s.
 - [ ] A second identical search within 24 h is served from `data/cache/http/` (no new quota use in `quota/*.json`).
 - [ ] `frames/` is gone from `out/<id>/` after a request finishes (clipcut `CloseRequest`).
 

@@ -63,6 +63,13 @@
 <tr><th>Created</th><th>Description</th><th>Media</th><th>State</th></tr>
 {{range .Requests}}<tr><td class="muted">{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td><a href="/requests/{{.ID}}">{{.Description}}</a></td><td>{{range .MediaTypes}}{{mtword .}} {{end}}</td><td>{{.State}}</td></tr>{{end}}
 </table>{{else}}<p class="muted">No requests yet.</p>{{end}}
+
+{{with .Keys}}<h2>API keys</h2>
+<p class="muted">{{.Origin}}. <a href="/keys/status">JSON</a></p>
+<table class="keys">
+<tr><th>Service</th><th>Slot 1</th><th>Slot 2</th><th>Slot 3</th></tr>
+{{range .Services}}<tr><td>{{.Name}}</td>{{range .Slots}}<td class="key-{{.State}}">{{keystate .}}</td>{{end}}</tr>{{end}}
+</table>{{end}}
 </main>
 <script nonce="{{.Nonce}}">
 (function(){

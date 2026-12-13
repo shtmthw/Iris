@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
 
@@ -52,13 +53,12 @@ type Options struct {
 // Adapter is the Unsplash adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns an Unsplash adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
@@ -68,7 +68,7 @@ func New(c *httpx.Client, key string, o Options) *Adapter {
 	if o.AppName == "" {
 		o.AppName = "Iris"
 	}
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                                      { return sources.Unsplash }
@@ -76,9 +76,10 @@ func (a *Adapter) Supports(m sources.MediaType) bool                 { return m 
 func (a *Adapter) DownloadHosts() []string                           { return Hosts }
 func (a *Adapter) Resolve(context.Context, *sources.Candidate) error { return nil }
 
-func (a *Adapter) header() http.Header {
-	return http.Header{"Authorization": {"Client-ID " + a.key}, "Accept-Version": {"v1"}}
-}
+// keySpec puts the access key in "Authorization: Client-ID <key>".
+var keySpec = &httpx.KeySpec{Service: keys.Unsplash, Apply: httpx.HeaderKey("Authorization", "Client-ID ")}
+
+var header = http.Header{"Accept-Version": {"v1"}}
 
 type photo struct {
 	ID             string `json:"id"`
@@ -158,7 +159,7 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 	case "square":
 		v.Set("orientation", "squarish")
 	}
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Unsplash, URL: a.o.BaseURL + "/search/photos?" + v.Encode(), Header: a.header(), Cache: true})
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Unsplash, URL: a.o.BaseURL + "/search/photos?" + v.Encode(), Header: header, Key: keySpec, Cache: true})
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +219,6 @@ func (a *Adapter) NotifyDownload(ctx context.Context, c sources.Candidate) error
 			break
 		}
 	}
-	_, err := a.c.Get(ctx, httpx.Call{Source: sources.Unsplash, URL: u, Header: a.header()})
+	_, err := a.c.Get(ctx, httpx.Call{Source: sources.Unsplash, URL: u, Header: header, Key: keySpec})
 	return err
 }

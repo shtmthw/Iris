@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/shtmthw/clipfinder/internal/keys"
 )
 
 // Role of a message.
@@ -66,6 +68,9 @@ type Request struct {
 	JSONSchema json.RawMessage // scoring schema; nil for steering
 	SchemaName string          // e.g. "candidate_scores"
 	MaxTokens  int
+	// Pin keeps one key for a whole steering conversation (KEY-ROUTING.md
+	// 5.5); nil for scoring, which takes a fresh key per call.
+	Pin *keys.Pin
 }
 
 // Stop reasons.
@@ -119,7 +124,7 @@ func (e *Error) Error() string {
 
 // Fatal reports whether the request must fail at once.
 func (e *Error) Fatal() bool {
-	return e.Code == CodeAuth || e.Code == CodeNoCredits || e.Code == CodeForbidden
+	return e.Code == CodeAuth || e.Code == CodeNoCredits || e.Code == CodeForbidden || e.Code == CodeRateLimited
 }
 
 // IsFatal reports whether err is a fatal *Error.

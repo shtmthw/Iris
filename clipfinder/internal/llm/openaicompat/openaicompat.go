@@ -15,9 +15,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/textx"
 )
@@ -38,8 +40,20 @@ var defaultBase = map[Variant]string{
 	DeepSeek:   "https://api.deepseek.com",
 }
 
+// Service is the key ring of the variant.
+func (v Variant) Service() keys.Service {
+	switch v {
+	case OpenRouter:
+		return keys.OpenRouter
+	case DeepSeek:
+		return keys.DeepSeek
+	}
+	return keys.OpenAI
+}
+
 // Defaults [DEFAULT].
 const (
+	DefaultMaxWait      = 60 * time.Second
 	DefaultScoreTimeout = 120 * time.Second
 	DefaultSteerTimeout = 300 * time.Second
 	DefaultMaxTokens    = 16000
@@ -49,15 +63,22 @@ const (
 
 // Options configure a Client.
 type Options struct {
-	Variant  Variant
-	BaseURL  string // default per variant; ".../chat/completions" is appended
+	Variant Variant
+	BaseURL string // default per variant; ".../chat/completions" is appended
+	// Keys is the key registry; the variant's ring is used. Key is a
+	// shortcut for a single fixed key (tests, tools).
+	Keys     *keys.Registry
 	Key      string
+	MaxWait  time.Duration // wait when every key is cooling [DEFAULT 60 s]
 	Settings llm.Settings
 
 	// OpenRouter only.
 	AppTitle       string // X-OpenRouter-Title [DEFAULT "Iris"]
 	Referer        string // HTTP-Referer
 	DataCollection string // provider.data_collection [DEFAULT "deny"]
+	// ScoreWithThumbnails makes the model check require image input for
+	// the scoring model.
+	ScoreWithThumbnails bool
 
 	HTTPClient   *http.Client
 	ScoreTimeout time.Duration
@@ -70,6 +91,28 @@ type Client struct {
 	o     Options
 	hc    *http.Client
 	sleep func(context.Context, time.Duration) error
+
+	prepMu   sync.Mutex
+	prepared bool
+}
+
+// Prepare runs OpenRouter's model check once it has a key and remembers a
+// success; other variants need no check. Vision answers are only final
+// after it returns nil.
+func (c *Client) Prepare(ctx context.Context) error {
+	if c.o.Variant != OpenRouter {
+		return nil
+	}
+	c.prepMu.Lock()
+	defer c.prepMu.Unlock()
+	if c.prepared {
+		return nil
+	}
+	if err := c.CheckModels(ctx, c.o.ScoreWithThumbnails); err != nil {
+		return err
+	}
+	c.prepared = true
+	return nil
 }
 
 // New returns a Client.
@@ -94,6 +137,13 @@ func New(o Options) *Client {
 		if o.DataCollection == "" {
 			o.DataCollection = "deny"
 		}
+	}
+	if o.Keys == nil {
+		o.Keys = llm.SingleKey(o.Variant.Service(), o.Key)
+	}
+	o.Key = ""
+	if o.MaxWait <= 0 {
+		o.MaxWait = DefaultMaxWait
 	}
 	c := &Client{o: o, hc: o.HTTPClient, sleep: o.Sleep}
 	if c.hc == nil {
@@ -541,7 +591,9 @@ func (c *Client) rawAssistant(msg json.RawMessage) (json.RawMessage, error) {
 	return b.Bytes(), nil
 }
 
-// Chat implements llm.Model.
+// Chat implements llm.Model. Each attempt takes a key from the ring: a
+// rate limit, a spent account or a rejected key moves the call to the next
+// key; network failures, 408 and 5xx retry on the same key with backoff.
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) {
 	body, err := c.BuildRequest(r)
 	if err != nil {
@@ -551,6 +603,8 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 	if r.Purpose == llm.PurposeScore {
 		timeout = c.o.ScoreTimeout
 	}
+	model := c.o.Settings.Model(r.Purpose)
+	svc := c.o.Variant.Service()
 	var lastErr error
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
 		if attempt > 0 {
@@ -564,8 +618,46 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 				return llm.Response{}, err
 			}
 		}
-		resp, retry, err := c.once(ctx, body, timeout)
-		if err == nil || !retry {
+		var resp llm.Response
+		retry := false
+		_, err := c.o.Keys.Call(ctx, svc, c.o.MaxWait, r.Pin, func(ctx context.Context, l keys.Lease) (keys.Verdict, error) {
+			retry = false
+			status, h, data, err := c.post(ctx, "/chat/completions", body, timeout, l.Key())
+			if err != nil {
+				retry = ctx.Err() == nil
+				return keys.Verdict{Kind: keys.NotKey}, err
+			}
+			v := c.classify(status, h, data)
+			if v.Kind == keys.Cooldown && c.o.Variant == OpenRouter && strings.HasSuffix(model, ":free") {
+				if until, ok := c.freeDailyUsedUp(ctx, l.Key()); ok {
+					v = keys.Verdict{Kind: keys.Exhausted, Until: until}
+				}
+			}
+			switch {
+			case v.Kind == keys.OK:
+				resp, err = c.ParseResponse(data)
+				return v, err
+			case v.Kind.AboutKey():
+				return v, &llm.Error{Code: keyCode(v.Kind), Status: status, Message: errMessage(data)}
+			case status == 408 || status == 429 || status >= 500:
+				retry = true
+				return v, &retryErr{status: status, after: httpx.ParseRetryAfter(h.Get("Retry-After"), time.Now())}
+			case status != http.StatusOK:
+				if code := llm.StatusCode(status); code != "" {
+					return v, &llm.Error{Code: code, Status: status, Message: errMessage(data)}
+				}
+				return v, &llm.Error{Code: llm.CodeProvider, Status: status, Message: errMessage(data)}
+			}
+			resp, err = c.ParseResponse(data) // an error object inside a 200
+			return v, err
+		})
+		if err == nil {
+			return resp, nil
+		}
+		if le := llm.FromKeys(err); le != nil {
+			return llm.Response{}, le
+		}
+		if !retry {
 			return resp, err
 		}
 		lastErr = err
@@ -580,6 +672,27 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 	return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Message: "backend unreachable after retries"}
 }
 
+// keyCode is the error code a key verdict leaves when it is the last word.
+func keyCode(k keys.Kind) string {
+	switch k {
+	case keys.Spent:
+		return llm.CodeNoCredits
+	case keys.Rejected:
+		return llm.CodeAuth
+	}
+	return llm.CodeUnavailable
+}
+
+func (c *Client) classify(status int, h http.Header, data []byte) keys.Verdict {
+	switch c.o.Variant {
+	case OpenRouter:
+		return keys.ClassifyOpenRouter(status, h, data, time.Now())
+	case DeepSeek:
+		return keys.ClassifyDeepSeek(status, h, data, time.Now())
+	}
+	return keys.ClassifyOpenAI(status, h, data, time.Now())
+}
+
 type retryErr struct {
 	status int
 	after  time.Duration
@@ -587,15 +700,23 @@ type retryErr struct {
 
 func (e *retryErr) Error() string { return fmt.Sprintf("retryable HTTP %d", e.status) }
 
-func (c *Client) once(ctx context.Context, body []byte, timeout time.Duration) (llm.Response, bool, error) {
+// post sends one request with key and returns the answer.
+func (c *Client) post(ctx context.Context, path string, body []byte, timeout time.Duration, key string) (int, http.Header, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.o.BaseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return llm.Response{}, false, err
+	method := http.MethodPost
+	var rd io.Reader = bytes.NewReader(body)
+	if body == nil {
+		method, rd = http.MethodGet, nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.o.Key)
+	req, err := http.NewRequestWithContext(ctx, method, c.o.BaseURL+path, rd)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
 	if c.o.Variant == OpenRouter {
 		if c.o.AppTitle != "" {
 			req.Header.Set("X-OpenRouter-Title", c.o.AppTitle)
@@ -606,24 +727,39 @@ func (c *Client) once(ctx context.Context, body []byte, timeout time.Duration) (
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return llm.Response{}, true, &retryErr{}
+		return 0, nil, nil, &retryErr{}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
-		return llm.Response{}, true, &retryErr{status: resp.StatusCode}
+		return 0, nil, nil, &retryErr{status: resp.StatusCode}
 	}
-	if code := llm.StatusCode(resp.StatusCode); code != "" {
-		return llm.Response{}, false, &llm.Error{Code: code, Status: resp.StatusCode, Message: errMessage(data)}
+	return resp.StatusCode, resp.Header, data, nil
+}
+
+// freeDailyUsedUp asks OpenRouter whether the key's account has used up
+// its daily free-model requests; if so the key is exhausted until the next
+// 00:00 UTC (KEY-ROUTING.md 6). [CONFIRM] the field path
+// data.free_model_daily_requests.remaining of GET /api/v1/key.
+func (c *Client) freeDailyUsedUp(ctx context.Context, key string) (time.Time, bool) {
+	status, _, data, err := c.post(ctx, "/key", nil, 10*time.Second, key)
+	if err != nil || status != http.StatusOK {
+		return time.Time{}, false
 	}
-	if resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode >= 500 {
-		return llm.Response{}, true, &retryErr{status: resp.StatusCode, after: httpx.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+	var r struct {
+		Data struct {
+			FreeDaily *struct {
+				Remaining *int `json:"remaining"`
+			} `json:"free_model_daily_requests"`
+		} `json:"data"`
 	}
-	if resp.StatusCode != http.StatusOK {
-		return llm.Response{}, false, &llm.Error{Code: llm.CodeProvider, Status: resp.StatusCode, Message: errMessage(data)}
+	if json.Unmarshal(data, &r) != nil || r.Data.FreeDaily == nil || r.Data.FreeDaily.Remaining == nil {
+		return time.Time{}, false
 	}
-	out, err := c.ParseResponse(data)
-	return out, false, err
+	if *r.Data.FreeDaily.Remaining > 0 {
+		return time.Time{}, false
+	}
+	return keys.NextUTCMidnight(time.Now()), true
 }
 
 func errMessage(body []byte) string {
@@ -654,23 +790,31 @@ func (c *Client) CheckModels(ctx context.Context, scoreWithThumbnails bool) erro
 	if c.o.Variant != OpenRouter {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.o.BaseURL+"/models", nil)
+	// Run with the first usable key; a 401 marks that key rejected and the
+	// next one is tried (KEY-ROUTING.md 7.4).
+	var data []byte
+	_, err := c.o.Keys.Call(ctx, keys.OpenRouter, c.o.MaxWait, nil, func(ctx context.Context, l keys.Lease) (keys.Verdict, error) {
+		status, h, b, err := c.post(ctx, "/models", nil, 60*time.Second, l.Key())
+		if err != nil {
+			return keys.Verdict{Kind: keys.NotKey}, fmt.Errorf("openrouter: model list unreachable")
+		}
+		v := keys.ClassifyOpenRouter(status, h, b, time.Now())
+		if status != http.StatusOK {
+			return v, fmt.Errorf("openrouter: model list returned HTTP %d", status)
+		}
+		data = b
+		return v, nil
+	})
 	if err != nil {
+		if le := llm.FromKeys(err); le != nil {
+			return fmt.Errorf("openrouter: model list: %s", le.Message)
+		}
 		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.o.Key)
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("openrouter: model list unreachable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("openrouter: model list returned HTTP %d", resp.StatusCode)
 	}
 	var list struct {
 		Data []ModelInfo `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&list); err != nil {
+	if err := json.Unmarshal(data, &list); err != nil {
 		return fmt.Errorf("openrouter: bad model list")
 	}
 	find := func(id string) *ModelInfo {

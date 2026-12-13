@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 )
 
@@ -125,11 +126,12 @@ func TestHTTPStatusHandling(t *testing.T) {
 			t.Fatalf("%d: %v (%d calls)", status, err, len(r.bodies))
 		}
 	}
-	// 429 then 503 then OK: retried.
+	// 429 then 503 then OK. The 429 cools the only key down for its
+	// Retry-After (the ring waits it out); the 503 retries with backoff.
 	srv, r := server(t, func(n int, w http.ResponseWriter, b []byte) {
 		switch n {
 		case 1:
-			w.Header().Set("Retry-After", "2")
+			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(429)
 		case 2:
 			w.WriteHeader(503)
@@ -140,8 +142,12 @@ func TestHTTPStatusHandling(t *testing.T) {
 	var waits []time.Duration
 	c := client(OpenRouter, srv.URL)
 	c.sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
-	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore}); err != nil || len(r.bodies) != 3 || waits[0] != 2*time.Second {
+	start := time.Now()
+	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore}); err != nil || len(r.bodies) != 3 || len(waits) != 1 {
 		t.Fatal(err, len(r.bodies), waits)
+	}
+	if time.Since(start) < time.Second {
+		t.Fatal("the 429's Retry-After was not waited out")
 	}
 	// Always 502: unavailable after 3 retries.
 	srv3, r3 := server(t, func(n int, w http.ResponseWriter, b []byte) { w.WriteHeader(502) })
@@ -283,15 +289,15 @@ func TestCheckModels(t *testing.T) {
 		io.WriteString(w, models)
 	}))
 	defer srv.Close()
-	ok := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Settings: llm.Settings{ScoreModel: "anthropic/claude-opus-5.5", SteerModel: "anthropic/claude-opus-5.5"}})
+	ok := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Key: "sk-or-test", Settings: llm.Settings{ScoreModel: "anthropic/claude-opus-5.5", SteerModel: "anthropic/claude-opus-5.5"}})
 	if err := ok.CheckModels(context.Background(), false); err != nil || !ok.Vision(llm.PurposeSteer) {
 		t.Fatal(err)
 	}
-	bad := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Settings: llm.Settings{ScoreModel: "text-only", SteerModel: "text-only"}})
+	bad := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Key: "sk-or-test", Settings: llm.Settings{ScoreModel: "text-only", SteerModel: "text-only"}})
 	if err := bad.CheckModels(context.Background(), false); err == nil || !strings.Contains(err.Error(), "does not take images") {
 		t.Fatal(err)
 	}
-	missing := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Settings: llm.Settings{ScoreModel: "nope", SteerModel: "anthropic/claude-opus-5.5"}})
+	missing := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Key: "sk-or-test", Settings: llm.Settings{ScoreModel: "nope", SteerModel: "anthropic/claude-opus-5.5"}})
 	if err := missing.CheckModels(context.Background(), false); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatal(err)
 	}
@@ -305,5 +311,84 @@ func TestDecodeArgs(t *testing.T) {
 		if got := string(DecodeArgs(json.RawMessage(in))); got != want {
 			t.Errorf("DecodeArgs(%s) = %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestRotatesKeysWithinOneChat(t *testing.T) {
+	var mu sync.Mutex
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth = append(auth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		switch r.Header.Get("Authorization") {
+		case "Bearer k1":
+			w.WriteHeader(429) // OpenRouter: rate limited
+		case "Bearer k2":
+			io.WriteString(w, `{"error":{"code":429,"message":"Rate limit exceeded"}}`) // inside a 200
+		default:
+			io.WriteString(w, okScore)
+		}
+	}))
+	defer srv.Close()
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"k1", "k2", "k3"}}}, keys.Origin{Kind: keys.OriginFile})
+	c := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Keys: reg, Settings: llm.Settings{ScoreModel: "m", SteerModel: "m"}})
+	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore, JSONSchema: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(auth) != 3 || auth[2] != "Bearer k3" {
+		t.Fatalf("keys used: %v", auth)
+	}
+	// Every key spent: the request fails with no credits, not "unavailable".
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(402)
+		io.WriteString(w, `{"error":{"code":402,"message":"no credits","metadata":{"limit_source":"openrouter_credits"}}}`)
+	}))
+	defer srv2.Close()
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"a", "b"}}}, keys.Origin{Kind: keys.OriginFile})
+	c2 := New(Options{Variant: OpenRouter, BaseURL: srv2.URL, Keys: reg, Settings: llm.Settings{ScoreModel: "m", SteerModel: "m"}})
+	_, err := c2.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore})
+	var le *llm.Error
+	if !errors.As(err, &le) || le.Code != llm.CodeNoCredits || !le.Fatal() {
+		t.Fatalf("got %v", err)
+	}
+	// Every key cooling past the wait: llm_rate_limited with the time.
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "900")
+		w.WriteHeader(429)
+	}))
+	defer srv3.Close()
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenAI: {"o1", "o2"}}}, keys.Origin{Kind: keys.OriginFile})
+	c3 := New(Options{Variant: OpenAI, BaseURL: srv3.URL, Keys: reg, MaxWait: time.Second, Settings: llm.Settings{ScoreModel: "m", SteerModel: "m"}})
+	_, err = c3.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore})
+	if !errors.As(err, &le) || le.Code != llm.CodeRateLimited || !strings.Contains(le.Message, "rate limited until") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPrepareWaitsForKeyAndRunsOnce(t *testing.T) {
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		io.WriteString(w, `{"data":[{"id":"m","supported_parameters":["tools","response_format"],"architecture":{"input_modalities":["text","image"]}}]}`)
+	}))
+	defer srv.Close()
+	reg := keys.NewRegistry(keys.Options{})
+	c := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Keys: reg, Settings: llm.Settings{ScoreModel: "m", SteerModel: "m"}})
+	if err := c.Prepare(context.Background()); err == nil || hits != 0 {
+		t.Fatalf("check ran without a key: %v (%d calls)", err, hits)
+	}
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"k1"}}}, keys.Origin{Kind: keys.OriginFile})
+	for range 3 {
+		if err := c.Prepare(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits != 1 || !c.Vision(llm.PurposeSteer) {
+		t.Fatalf("model list fetched %d times, want once; vision %v", hits, c.Vision(llm.PurposeSteer))
 	}
 }

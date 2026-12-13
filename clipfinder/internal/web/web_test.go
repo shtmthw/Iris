@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	clipcut "github.com/shtmthw/Iris"
 	"github.com/shtmthw/clipfinder/internal/config"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm/fake"
 	"github.com/shtmthw/clipfinder/internal/pipeline"
 	"github.com/shtmthw/clipfinder/internal/request"
@@ -136,5 +138,40 @@ func TestOriginAndHost(t *testing.T) {
 	body, _ := io.ReadAll(w.Body)
 	if w.Code != 400 || !strings.Contains(string(body), "description") {
 		t.Fatalf("same-origin submit: %d %s", w.Code, body)
+	}
+}
+
+func TestKeyStatusShowsNoKey(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Default()
+	cfg.OutputRoot = filepath.Join(root, "out")
+	os.MkdirAll(cfg.OutputRoot, 0o755)
+	const secret = "sk-or-v1-SECRET-KEY-VALUE-1234"
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {secret, "", ""}, keys.Pexels: {"PEXELS-SECRET-9999"}}}, keys.Origin{Kind: keys.OriginServer})
+	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Model: &fake.Model{}, Keys: reg})
+	h := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).Handler()
+	for _, path := range []string{"/", "/keys/status"} {
+		w := do(h, "GET", path, nil)
+		body := w.Body.String()
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		for _, frag := range []string{secret, "1234", "PEXELS-SECRET", "9999"} {
+			if strings.Contains(body, frag) {
+				t.Fatalf("%s shows part of a key (%q)", path, frag)
+			}
+		}
+		if !strings.Contains(body, "key server") {
+			t.Fatalf("%s does not say where the keys came from", path)
+		}
+	}
+	var rep KeyReport
+	json.Unmarshal(do(h, "GET", "/keys/status", nil).Body.Bytes(), &rep)
+	if len(rep.Services) != len(keys.Services) || rep.Services[0].Slots[0].State != keys.StateInUse || rep.Services[0].Slots[1].State != keys.StateEmpty {
+		t.Fatalf("%+v", rep)
+	}
+	if w := do(h, "GET", "/keys/status", map[string]string{"Host": "evil.example:8787"}); w.Code == 200 {
+		t.Fatal("key status served to a foreign Host")
 	}
 }

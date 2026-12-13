@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 	"github.com/shtmthw/clipfinder/internal/llm/fake"
 )
@@ -223,5 +225,64 @@ func TestToolsJSON(t *testing.T) {
 	var oa []map[string]any
 	if json.Unmarshal(Tools{}.OpenAIJSON(), &oa) != nil || len(oa) != 4 || oa[0]["type"] != "function" {
 		t.Fatal(string(Tools{}.OpenAIJSON()))
+	}
+}
+
+// keyedModel is a fake model whose calls go through a real key ring, so the
+// conversation's pin behaves as with a real backend. k1 answers once, then
+// cools down for longer than the pin's wait; k2 then answers with reply.
+func keyedModel(t *testing.T, reply func(n int) (llm.Response, error)) *fake.Model {
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.Anthropic: {"k1", "k2"}}}, keys.Origin{Kind: keys.OriginFile})
+	var mu sync.Mutex
+	n := 0
+	return &fake.Model{Func: func(ctx context.Context, r llm.Request) (llm.Response, error) {
+		mu.Lock()
+		n++
+		cur := n
+		mu.Unlock()
+		var resp llm.Response
+		_, err := reg.Call(ctx, keys.Anthropic, 0, r.Pin, func(_ context.Context, l keys.Lease) (keys.Verdict, error) {
+			if l.Key() == "k1" && cur > 1 {
+				return keys.Verdict{Kind: keys.Cooldown, Until: time.Now().Add(time.Hour)}, errors.New("429")
+			}
+			var err error
+			resp, err = reply(cur)
+			if err != nil {
+				return keys.Verdict{Kind: keys.NotKey}, err
+			}
+			return keys.Verdict{Kind: keys.OK}, nil
+		})
+		return resp, err
+	}}
+}
+
+func TestKeySwitchNoted(t *testing.T) {
+	m := keyedModel(t, func(n int) (llm.Response, error) {
+		if n == 1 {
+			return fake.ToolCalls(llm.ToolCall{ID: "c1", Name: clipcut.ToolDetectScenes, Args: json.RawMessage(`{"asset_id":"a_1"}`)}), nil
+		}
+		return fake.Text("Done."), nil
+	})
+	l := loop(m, &fakeClipcut{exact: map[string]int{}})
+	l.KeyPinWait = time.Second
+	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_1"), &Shared{})
+	if err != nil || !out.KeySwitched || out.Stop != StopNoToolCalls {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestKeySwitchRefusedEndsAsset(t *testing.T) {
+	m := keyedModel(t, func(n int) (llm.Response, error) {
+		if n == 1 {
+			return fake.ToolCalls(llm.ToolCall{ID: "c1", Name: clipcut.ToolDetectScenes, Args: json.RawMessage(`{"asset_id":"a_1"}`)}), nil
+		}
+		return llm.Response{}, &llm.Error{Code: llm.CodeProvider, Status: 400, Message: "thinking block signature invalid"}
+	})
+	l := loop(m, &fakeClipcut{exact: map[string]int{}})
+	l.KeyPinWait = time.Second
+	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_1"), &Shared{})
+	if err != nil || out.Stop != StopKeySwitchFailed {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

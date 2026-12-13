@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/llm"
 )
 
@@ -177,4 +179,90 @@ func asErr(err error, le **llm.Error) bool {
 	e, ok := err.(*llm.Error)
 	*le = e
 	return ok
+}
+
+func keyOf(h http.Header) string {
+	if k := h.Get("X-Api-Key"); k != "" {
+		return k
+	}
+	return strings.TrimPrefix(h.Get("Authorization"), "Bearer ")
+}
+
+func TestRotatesKeysAndSpendCap(t *testing.T) {
+	var mu sync.Mutex
+	var used []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		k := keyOf(r.Header)
+		mu.Lock()
+		used = append(used, k)
+		mu.Unlock()
+		switch k {
+		case "k1": // short rate limit
+			w.Header().Set("retry-after", "30")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`)
+		case "k2": // spend cap: 429 with no retry-after
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"spend cap"}}`)
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, textStream)
+		}
+	}))
+	defer srv.Close()
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.Anthropic: {"k1", "k2", "k3"}}}, keys.Origin{Kind: keys.OriginFile})
+	c := New(Options{Keys: reg, BaseURL: srv.URL, Settings: llm.Settings{ScoreEffort: "low", SteerEffort: "medium"}})
+	schema := json.RawMessage(`{"type":"object","properties":{"results":{"type":"array"}},"required":["results"],"additionalProperties":false}`)
+	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore, Messages: []llm.Message{{Role: llm.User, Text: "hi"}}, JSONSchema: schema}); err != nil {
+		t.Fatal(err)
+	}
+	if len(used) != 3 || used[0] != "k1" || used[1] != "k2" || used[2] != "k3" {
+		t.Fatalf("keys used: %v", used)
+	}
+	st := reg.Status(keys.Anthropic)
+	if st[0].State != keys.StateCooling || st[1].State != keys.StateUsedUp || st[2].State != keys.StateInUse {
+		t.Fatalf("status: %+v", st)
+	}
+	if d := time.Until(st[1].Until); d < 59*time.Minute || d > time.Hour {
+		t.Fatalf("spend-cap key parked for %v, want 1 h", d)
+	}
+}
+
+func TestOverloadedStaysOnKey(t *testing.T) {
+	var mu sync.Mutex
+	var used []string
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		used = append(used, keyOf(r.Header))
+		n++
+		cur := n
+		mu.Unlock()
+		if cur == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(529)
+			io.WriteString(w, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, textStream)
+	}))
+	defer srv.Close()
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.Anthropic: {"k1", "k2"}}}, keys.Origin{Kind: keys.OriginFile})
+	var sleeps int
+	c := New(Options{Keys: reg, BaseURL: srv.URL, Sleep: func(context.Context, time.Duration) error { sleeps++; return nil },
+		Settings: llm.Settings{ScoreEffort: "low", SteerEffort: "medium"}})
+	schema := json.RawMessage(`{"type":"object","properties":{"results":{"type":"array"}},"required":["results"],"additionalProperties":false}`)
+	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeScore, Messages: []llm.Message{{Role: llm.User, Text: "hi"}}, JSONSchema: schema}); err != nil {
+		t.Fatal(err)
+	}
+	if len(used) != 2 || used[0] != "k1" || used[1] != "k1" || sleeps != 1 {
+		t.Fatalf("keys used %v, sleeps %d", used, sleeps)
+	}
 }

@@ -1,0 +1,13 @@
+[Unit]
+Description=clipfinder key server
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/keyserver --file %h/.config/clipfinder-keyserver/keys.json --listen 127.0.0.1:6969
+Restart=always
+RestartSec=2
+MemoryMax=16M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

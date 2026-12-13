@@ -19,7 +19,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/pipeline"
 	"github.com/shtmthw/clipfinder/internal/request"
 	"github.com/shtmthw/clipfinder/internal/sources"
@@ -56,9 +58,10 @@ var funcs = template.FuncMap{
 		}
 		return "Video"
 	},
-	"hasflag": func(flags []string, f string) bool { return slices.Contains(flags, f) },
-	"display": pipeline.SourceDisplay,
-	"mt":      func(s string) sources.MediaType { return sources.MediaType(s) },
+	"hasflag":  func(flags []string, f string) bool { return slices.Contains(flags, f) },
+	"display":  pipeline.SourceDisplay,
+	"mt":       func(s string) sources.MediaType { return sources.MediaType(s) },
+	"keystate": keyState,
 }
 
 // Handler returns the router. Only the routes in PIPELINE.md 12.2 exist.
@@ -74,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /requests/{id}", s.results)
 	mux.HandleFunc("GET /files/{id}/credits/{name}", s.credits)
 	mux.HandleFunc("GET /files/{id}/{kind}/{name}", s.file)
+	mux.HandleFunc("GET /keys/status", s.keyStatus)
 	return s.guard(mux)
 }
 
@@ -148,8 +152,77 @@ func (s *Server) form(w http.ResponseWriter, r *http.Request) {
 	opts := s.p.ValidateOptions()
 	s.page(w, "form.html", map[string]any{
 		"Available": ok, "Why": why, "Sources": srcs, "Defaults": opts.Defaults,
-		"Requests": pipeline.List(s.outputRoot),
+		"Requests": pipeline.List(s.outputRoot), "Keys": s.keyReport(),
 	})
+}
+
+// keyState is one slot's cell on the form page.
+func keyState(st keys.SlotStatus) string {
+	when := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		if time.Until(t) > 20*time.Hour {
+			return t.Local().Format("Jan 2 15:04")
+		}
+		return t.Local().Format("15:04")
+	}
+	last := ""
+	if !st.LastOK.IsZero() {
+		last = ", last OK " + when(st.LastOK)
+	}
+	switch st.State {
+	case keys.StateEmpty:
+		return "empty"
+	case keys.StateInUse:
+		return "in use" + last
+	case keys.StateReady:
+		return "ready" + last
+	case keys.StateCooling:
+		return "cooling until " + when(st.Until)
+	case keys.StateUsedUp:
+		return "used up until " + when(st.Until)
+	case keys.StateOutOfCredits:
+		return "out of credits"
+	case keys.StateRejected:
+		return "rejected"
+	}
+	return st.State
+}
+
+// KeyReport is the key status panel (KEY-ROUTING.md 7.7). It never holds
+// any character of a key.
+type KeyReport struct {
+	Origin   string          `json:"origin"`
+	Services []ServiceStatus `json:"services"`
+}
+
+// ServiceStatus is one service's slots.
+type ServiceStatus struct {
+	Service string            `json:"service"`
+	Name    string            `json:"name"`
+	Slots   []keys.SlotStatus `json:"slots"`
+}
+
+func (s *Server) keyReport() *KeyReport {
+	reg := s.p.Keys()
+	if reg == nil {
+		return nil
+	}
+	r := &KeyReport{Origin: reg.Origin().Describe()}
+	for _, svc := range keys.Services {
+		r.Services = append(r.Services, ServiceStatus{Service: string(svc), Name: keys.Display[svc], Slots: reg.Status(svc)})
+	}
+	return r
+}
+
+func (s *Server) keyStatus(w http.ResponseWriter, r *http.Request) {
+	rep := s.keyReport()
+	if rep == nil {
+		rep = &KeyReport{Origin: "No key registry"}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, rep)
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {

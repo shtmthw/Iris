@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
 
@@ -31,20 +32,19 @@ type Options struct {
 // Adapter is the Europeana adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns a Europeana adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
 	if o.Rows <= 0 {
 		o.Rows = 30
 	}
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                    { return sources.Europeana }
@@ -96,12 +96,12 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 		"media":       {"true"},
 		"thumbnail":   {"true"},
 		"rows":        {strconv.Itoa(rows)},
-		"wskey":       {a.key},
 	}
 	if !q.ClientMode {
 		v.Add("reusability", "restricted")
 	}
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Europeana, URL: a.o.BaseURL + "?" + v.Encode(), Cache: true})
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Europeana, URL: a.o.BaseURL + "?" + v.Encode(), Cache: true,
+		Key: &httpx.KeySpec{Service: keys.Europeana, Apply: httpx.QueryKey("wskey")}})
 	if err != nil {
 		return nil, err
 	}

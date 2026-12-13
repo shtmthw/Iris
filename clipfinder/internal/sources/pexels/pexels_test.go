@@ -2,10 +2,15 @@ package pexels
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/quota"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
@@ -27,8 +32,9 @@ const photoJSON = `{"photos":[{"id":1234,"width":6000,"height":4000,"url":"https
 
 func TestSearchVideos(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/videos/search": videoJSON, "/v1/search": photoJSON})
-	q := quota.New(filepath.Join(t.TempDir(), "pexels.json"), "month", quota.UTCMonth, map[string]int{"requests": 20000})
-	a := New(sourcetest.Client(), "PEXELS_KEY", Options{BaseURL: srv.URL, Quota: q})
+	q := quota.New(filepath.Join(t.TempDir(), "pexels.json"), "month", quota.UTCMonth, nil)
+	q.SetDefaultLimit(20000)
+	a := New(sourcetest.KeyedClient(keys.Pexels, "PEXELS_KEY"), Options{BaseURL: srv.URL, Quota: q})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: "drone rice", MediaType: sources.Video, Orientation: "landscape", Limit: 30})
 	if err != nil {
 		t.Fatal(err)
@@ -53,14 +59,39 @@ func TestSearchVideos(t *testing.T) {
 	if c.ID != sources.CandidateID("req_1", "pexels", "856973") || c.MediaType != sources.Video || c.SourceURL != "https://www.pexels.com/video/drone-shot-of-rice-fields-856973/" {
 		t.Fatalf("%+v", c)
 	}
-	if q.Remaining("requests") != 19999 {
+	if q.Remaining("requests-"+keys.Fingerprint("PEXELS_KEY")) != 19999 {
 		t.Fatal("monthly counter not used")
+	}
+	data, _ := os.ReadFile(filepath.Join(filepath.Dir(q.Path()), "pexels.json"))
+	if strings.Contains(string(data), "PEXELS_KEY") {
+		t.Fatal("the quota file holds the key")
+	}
+}
+
+func TestMonthUsedUpMovesToNextKey(t *testing.T) {
+	srv := sourcetest.New(t, map[string]string{"/videos/search": videoJSON})
+	q := quota.New(filepath.Join(t.TempDir(), "pexels.json"), "month", quota.UTCMonth, nil)
+	q.SetDefaultLimit(1)
+	a := New(sourcetest.KeyedClient(keys.Pexels, "K1", "K2"), Options{BaseURL: srv.URL, Quota: q})
+	for i, want := range []string{"K1", "K2"} {
+		_, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: fmt.Sprint("t", i), MediaType: sources.Video, Limit: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := srv.Last().Header.Get("Authorization"); got != want {
+			t.Fatalf("search %d used %q, want %q", i, got, want)
+		}
+	}
+	_, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: "t3", MediaType: sources.Video, Limit: 5})
+	var al *keys.AllLimitedError
+	if !errors.As(err, &al) || al.Until.Before(time.Now()) {
+		t.Fatalf("got %v, want both keys used up until next month", err)
 	}
 }
 
 func TestSearchPhotos(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/v1/search": photoJSON})
-	a := New(sourcetest.Client(), "K", Options{BaseURL: srv.URL})
+	a := New(sourcetest.KeyedClient(keys.Pexels, "K"), Options{BaseURL: srv.URL})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "req_1", Terms: "red bicycle", MediaType: sources.Image, Orientation: "any", Limit: 20})
 	if err != nil || len(cs) != 1 {
 		t.Fatal(cs, err)

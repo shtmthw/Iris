@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
 
@@ -39,13 +40,12 @@ type Options struct {
 // Adapter is the Pixabay adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns a Pixabay adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
@@ -56,7 +56,7 @@ func New(c *httpx.Client, key string, o Options) *Adapter {
 	if o.ImageType == "" {
 		o.ImageType = "photo"
 	}
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                                      { return sources.Pixabay }
@@ -111,7 +111,6 @@ func LargeSize(w, h int) (int, int) {
 // Search runs one search.
 func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candidate, error) {
 	v := url.Values{
-		"key":        {a.key},
 		"q":          {sources.FitTerms(q.Terms, MaxQuery)},
 		"per_page":   {strconv.Itoa(max(3, min(a.o.PerPage, max(q.Limit, 3))))},
 		"safesearch": {strconv.FormatBool(a.o.SafeSearch)},
@@ -128,7 +127,8 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 	} else {
 		v.Set("image_type", a.o.ImageType)
 	}
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Pixabay, URL: base + "?" + v.Encode(), Cache: true})
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Pixabay, URL: base + "?" + v.Encode(), Cache: true,
+		Key: &httpx.KeySpec{Service: keys.Pixabay, Apply: httpx.QueryKey("key")}})
 	if err != nil {
 		return nil, err
 	}

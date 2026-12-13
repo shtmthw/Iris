@@ -11,6 +11,16 @@
   "keep_unknown_licence_videos": false,
   "disabled_sources": ["europeana"],
 
+  "keys": {
+    "server_url": "https://keys.example.com/keys",
+    "file": "",
+    "cache_fetched": true,
+    "refresh": "10m",
+    "source_max_wait": "30s",
+    "llm_max_wait": "60s",
+    "steer_pin_wait": "60s"
+  },
+
   "llm": {
     "backend": "openrouter",
     "score_model": "anthropic/claude-opus-5.5",

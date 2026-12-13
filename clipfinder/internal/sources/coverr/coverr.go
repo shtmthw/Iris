@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 )
 
@@ -92,20 +93,19 @@ type Options struct {
 // Adapter is the Coverr adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns a Coverr adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
 	if o.PageSize <= 0 {
 		o.PageSize = 30
 	}
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                                      { return sources.Coverr }
@@ -113,7 +113,8 @@ func (a *Adapter) Supports(m sources.MediaType) bool                 { return m 
 func (a *Adapter) DownloadHosts() []string                           { return Hosts }
 func (a *Adapter) Resolve(context.Context, *sources.Candidate) error { return nil }
 
-func (a *Adapter) header() http.Header { return http.Header{"X-Api-Key": {a.key}} }
+// keySpec puts the key in the x-api-key header, Coverr's recommended place.
+var keySpec = &httpx.KeySpec{Service: keys.Coverr, Apply: httpx.HeaderKey("X-Api-Key", "")}
 
 type hit struct {
 	ID            string    `json:"id"`
@@ -164,7 +165,7 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 		"urls":      {"true"},
 		"filter":    {filter},
 	}
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Coverr, URL: a.o.BaseURL + "/videos?" + v.Encode(), Header: a.header(), Cache: true})
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Coverr, URL: a.o.BaseURL + "/videos?" + v.Encode(), Key: keySpec, Cache: true})
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +225,6 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 // NotifyDownload records the download with Coverr, as its licence requires.
 func (a *Adapter) NotifyDownload(ctx context.Context, c sources.Candidate) error {
 	_, err := a.c.Get(ctx, httpx.Call{Source: sources.Coverr, Method: http.MethodPatch,
-		URL: a.o.BaseURL + "/videos/" + url.PathEscape(c.SourceID) + "/stats/downloads", Header: a.header()})
+		URL: a.o.BaseURL + "/videos/" + url.PathEscape(c.SourceID) + "/stats/downloads", Key: keySpec})
 	return err
 }

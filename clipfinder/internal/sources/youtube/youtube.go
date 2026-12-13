@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/clipfinder/internal/httpx"
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/quota"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/textx"
@@ -48,17 +49,16 @@ type Options struct {
 // Adapter is the YouTube discovery adapter.
 type Adapter struct {
 	c   *httpx.Client
-	key string
 	o   Options
 	now func() time.Time
 }
 
 // New returns a YouTube adapter.
-func New(c *httpx.Client, key string, o Options) *Adapter {
+func New(c *httpx.Client, o Options) *Adapter {
 	if o.BaseURL == "" {
 		o.BaseURL = DefaultBaseURL
 	}
-	return &Adapter{c: c, key: key, o: o, now: time.Now}
+	return &Adapter{c: c, o: o, now: time.Now}
 }
 
 func (a *Adapter) Name() string                      { return sources.YouTube }
@@ -90,6 +90,9 @@ type thumbs struct {
 	}
 }
 
+// keySpec puts the single YouTube key in the key parameter.
+var keySpec = &httpx.KeySpec{Service: keys.YouTube, Apply: httpx.QueryKey("key")}
+
 // Search runs search.list then videos.list.
 func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candidate, error) {
 	if q.MediaType != sources.Video {
@@ -101,9 +104,9 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 	}
 	v := url.Values{
 		"part": {"snippet"}, "type": {"video"}, "videoLicense": {"creativeCommon"},
-		"safeSearch": {"moderate"}, "maxResults": {strconv.Itoa(n)}, "q": {q.Terms}, "key": {a.key},
+		"safeSearch": {"moderate"}, "maxResults": {strconv.Itoa(n)}, "q": {q.Terms},
 	}
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/search?" + v.Encode(), Cache: true, BeforeNetwork: a.take(BucketSearch)})
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/search?" + v.Encode(), Cache: true, BeforeNetwork: a.take(BucketSearch), Key: keySpec})
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +129,8 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	v = url.Values{"part": {"snippet,contentDetails,status"}, "id": {strings.Join(ids, ",")}, "key": {a.key}}
-	body, err = a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/videos?" + v.Encode(), Cache: true, BeforeNetwork: a.take(BucketUnits)})
+	v = url.Values{"part": {"snippet,contentDetails,status"}, "id": {strings.Join(ids, ",")}}
+	body, err = a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/videos?" + v.Encode(), Cache: true, BeforeNetwork: a.take(BucketUnits), Key: keySpec})
 	if err != nil {
 		return nil, err
 	}

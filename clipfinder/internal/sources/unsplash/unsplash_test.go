@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shtmthw/clipfinder/internal/keys"
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/sourcetest"
 )
@@ -18,7 +19,7 @@ const searchJSON = `{"total":3,"total_pages":1,"results":[
 
 func TestSearch(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/search/photos": searchJSON})
-	a := New(sourcetest.Client(), "UKEY", Options{BaseURL: srv.URL, AppName: "Iris"})
+	a := New(sourcetest.KeyedClient(keys.Unsplash, "UKEY"), Options{BaseURL: srv.URL, AppName: "Iris"})
 	cs, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "red bicycle", MediaType: sources.Image, Orientation: "square", Limit: 50})
 	if err != nil || len(cs) != 1 {
 		t.Fatal(cs, err)
@@ -49,7 +50,7 @@ func TestSearch(t *testing.T) {
 
 func TestNotifyDownload(t *testing.T) {
 	srv := sourcetest.New(t, map[string]string{"/photos/": `{"url":"https://images.unsplash.com/x"}`})
-	a := New(sourcetest.Client(), "UKEY", Options{BaseURL: srv.URL})
+	a := New(sourcetest.KeyedClient(keys.Unsplash, "UKEY"), Options{BaseURL: srv.URL})
 	c := sources.Candidate{SourceID: "abc", Renditions: []sources.Rendition{{URL: "https://images.unsplash.com/photo-1?ixid=XYZ&fm=jpg"}}}
 	if err := a.NotifyDownload(context.Background(), c); err != nil {
 		t.Fatal(err)
