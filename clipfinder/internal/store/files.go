@@ -58,6 +58,9 @@ type VideoSource struct {
 	Reason     string          `json:"reason"`
 	ClipCount  int             `json:"clip_count"`
 	Outcome    string          `json:"outcome"` // "cut" | "no_clips" | "probe_failed" | "loop_failed" | "pending"
+	// CutNote is the steering model's last message for a video it did not
+	// cut (plain text, at most 300 characters), so the page can say why.
+	CutNote string `json:"cut_note,omitempty"`
 }
 
 // Outcome values.

@@ -443,16 +443,24 @@ func videoSource(rk score.Ranked, outcome string) store.VideoSource {
 }
 
 func (r *run) setVideoOutcome(rk score.Ranked, outcome string, downloaded bool) error {
+	return r.setVideoOutcomeNote(rk, outcome, downloaded, "")
+}
+
+// setVideoOutcomeNote also records why a video got no clip (cutNote).
+func (r *run) setVideoOutcomeNote(rk score.Ranked, outcome string, downloaded bool, cutNote string) error {
 	r.mu.Lock()
 	found := false
 	for i := range r.outcomes.VideoSources {
 		if r.outcomes.VideoSources[i].AssetID == rk.Candidate.ID {
 			r.outcomes.VideoSources[i].Outcome = outcome
+			r.outcomes.VideoSources[i].CutNote = cutNote
 			found = true
 		}
 	}
 	if !found {
-		r.outcomes.VideoSources = append(r.outcomes.VideoSources, videoSource(rk, outcome))
+		vs := videoSource(rk, outcome)
+		vs.CutNote = cutNote
+		r.outcomes.VideoSources = append(r.outcomes.VideoSources, vs)
 	}
 	if downloaded {
 		r.outcomes.Downloaded[sources.Video]++
@@ -543,7 +551,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					fail(err)
 					continue
 				}
-				r.p.log.Info("cut loop finished", "request", r.req.ID, "asset", a.ID, "stop", out.Stop, "rounds", out.Rounds, "frames", out.FramesSent)
+				r.p.log.Info("cut loop finished", "request", r.req.ID, "asset", a.ID, "stop", out.Stop, "rounds", out.Rounds, "frames", out.FramesSent, "summary", out.Summary)
 				outcome := store.OutcomeCut
 				if r.exactClips(a.ID) == 0 {
 					outcome = store.OutcomeNoClips
@@ -559,7 +567,11 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 						r.note(request.Warn, request.CodeLimitReached, "The request reached clipcut's cut limit; remaining videos were not cut.")
 					})
 				}
-				fail(r.setVideoOutcome(it.rk, outcome, false))
+				note := ""
+				if outcome != store.OutcomeCut {
+					note = out.Summary
+				}
+				fail(r.setVideoOutcomeNote(it.rk, outcome, false, note))
 			}
 		}()
 	}

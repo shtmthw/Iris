@@ -12,7 +12,7 @@
 
 {{with .R.Video}}
 <h2>Video clips</h2>
-<p>{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}
+<p>{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} source videos downloaded{{with .Clips}} · {{.}} clips cut{{end}}{{end}}
  · <button class="secondary copy" data-url="{{.CreditsMD}}">Copy all credits</button></p>
 <div class="grid">
 {{range .Clips}}{{if eq .Mode "exact"}}<div class="card">
@@ -28,7 +28,8 @@
 </div></details>
 <h2>Source videos</h2>
 <table>{{range .Sources}}<tr><td><a href="{{.SourceURL}}" rel="noopener noreferrer">{{.Title}}</a></td><td>{{display .Source}}</td><td>{{.License.Name}}</td><td>score {{.Score}}</td><td>{{.ClipCount}} clip(s)</td><td>{{.Outcome}}</td>
-<td>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</td></tr>{{end}}</table>
+<td>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</td></tr>
+{{if and (eq .ClipCount 0) .CutNote}}<tr><td colspan="7" class="muted">Why no clip: {{.CutNote}}</td></tr>{{end}}{{end}}</table>
 {{end}}
 
 {{with .R.Discovery}}

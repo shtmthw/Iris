@@ -31,11 +31,14 @@ func setup(t *testing.T) (http.Handler, string) {
 	os.WriteFile(filepath.Join(root, "secret.mp4"), []byte("secret"), 0o644)
 	os.Symlink(filepath.Join(root, "secret.mp4"), filepath.Join(dir, "clips", "evil.mp4"))
 	evil := `<script>alert(1)</script>`
+	one := 1
 	res := store.Results{RequestID: id, State: request.Done,
 		Request: store.RequestSummary{Description: "rice " + evil, MediaTypes: []sources.MediaType{sources.Video}},
 		Video: &store.VideoSection{CreditsMD: "/files/" + id + "/credits/CREDITS.md",
-			Clips:   []clipcut.ClipResult{{ClipID: "clp_1", Mode: "exact", File: "/files/" + id + "/clips/clp_1.mp4", Source: "pexels", Credit: `"` + evil + `" by x`, License: clipcut.License{Name: "Pexels License"}}},
-			Sources: []store.VideoSource{{AssetID: "a_1", Title: evil, Source: "pexels", SourceURL: "javascript:alert(1)", Flags: []string{"share_alike"}}}},
+			Clips: []clipcut.ClipResult{{ClipID: "clp_1", Mode: "exact", File: "/files/" + id + "/clips/clp_1.mp4", Source: "pexels", Credit: `"` + evil + `" by x`, License: clipcut.License{Name: "Pexels License"}}},
+			Sources: []store.VideoSource{{AssetID: "a_1", Title: evil, Source: "pexels", SourceURL: "javascript:alert(1)", Flags: []string{"share_alike"}, ClipCount: 1, Outcome: "cut"},
+				{AssetID: "a_2", Title: "hands only", Source: "pixabay", ClipCount: 0, Outcome: "no_clips", CutNote: "Only hands are visible " + evil}}},
+		Counts:    map[sources.MediaType]store.Counts{sources.Video: {Candidates: 9, Kept: 3, Downloaded: 2, Clips: &one}},
 		Discovery: &[]store.Discovery{{Source: "youtube", URL: "https://www.youtube.com/watch?v=aaaaaaaaaaa&t=65s", Title: evil, ThumbnailURL: "https://i.ytimg.com/vi/x/hq.jpg"}},
 		Notes:     []request.Note{{Level: "info", Code: "x", Message: evil}}, DroppedByReason: map[string]int{"unknown_licence": 2}}
 	store.Write(dir, store.ResultsFile, res)
@@ -76,7 +79,8 @@ func TestResultsPageEscapesAndCredits(t *testing.T) {
 		t.Fatal("javascript: URL rendered")
 	}
 	for _, want := range []string{"https://www.youtube.com/t/terms", "can't be downloaded or cut here", "Photos and videos provided by Pexels", "share_alike", "Copy all credits", "unknown_licence",
-		`<a class="button" href="/files/` + id + `/clips/clp_1.mp4" download>Download</a>`} {
+		`<a class="button" href="/files/` + id + `/clips/clp_1.mp4" download>Download</a>`,
+		"2 source videos downloaded · 1 clips cut", "Why no clip: Only hands are visible"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
