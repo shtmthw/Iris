@@ -156,7 +156,8 @@ case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come fro
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="pixabay"][0]["slots"][1]["state"]')" = ready ] || fail "pixabay slot 2 not ready"
 pass "keys loaded from the key server ($origin)"
 page=$(curl -fs "http://127.0.0.1:$PORT/")
-echo "$page" | grep -q 'Find media' || fail "form page missing"
+echo "$page" | grep -q 'Find footage' || fail "form page missing"
+echo "$page" | grep -q 'class="banner" role="alert"' && fail "form page says new requests are unavailable"
 echo "$page" | grep -q 'No OpenRouter API key' && fail "dashboard says there is no LLM key"
 grep -q 'stub: .*"GET /api/v1/models' "$WORK/stub.log" || fail "the startup model check did not reach the stub"
 pass "dashboard accepts requests; startup model check passed"

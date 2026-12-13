@@ -138,7 +138,8 @@ if ((Slot $st 'openrouter' 0) -ne 'in_use') { Fail 'openrouter slot 1 not in use
 if ((Slot $st 'pixabay' 1) -ne 'ready') { Fail 'pixabay slot 2 not ready' }
 Pass "keys loaded from the key server ($($st.origin))"
 $page = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/").Content
-if ($page -notmatch 'Find media') { Fail 'form page missing' }
+if ($page -notmatch 'Find footage') { Fail 'form page missing' }
+if ($page -match 'class="banner" role="alert"') { Fail 'form page says new requests are unavailable' }
 if ($page -match 'No OpenRouter API key') { Fail 'dashboard says there is no LLM key' }
 if (-not (Select-String -Path (Join-Path $Work 'stub.log') -Pattern '"GET /api/v1/models' -Quiet)) { Fail 'the startup model check did not reach the stub' }
 Pass 'dashboard accepts requests; startup model check passed'
