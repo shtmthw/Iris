@@ -139,7 +139,7 @@ step "Install result"
 for f in "$APP/bin/iris" "$APP/bin/ffmpeg" "$APP/bin/ffprobe" "$APP/iris.json"; do [ -x "$f" ] || [ -f "$f" ] || fail "missing $f"; done
 ffv=$("$APP/bin/ffmpeg" -hide_banner -version | head -1)
 echo "  $ffv"
-echo "$ffv" | grep -qE 'version (N-|([6-9]|[1-9][0-9])\.)' || fail "bundled ffmpeg is older than 6"
+grep -qE 'version (N-|([6-9]|[1-9][0-9])\.)' <<<"$ffv" || fail "bundled ffmpeg is older than 6"
 [ "$(mode_of "$APP/iris.json")" = 600 ] || fail "config is not mode 600"
 pass "program, ffmpeg (6 or newer) and ffprobe in place; config mode 600"
 python3 - "$APP/iris.json" <<'PY' || fail "config does not match Matt's settings"
@@ -156,9 +156,9 @@ case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come fro
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="pixabay"][0]["slots"][1]["state"]')" = ready ] || fail "pixabay slot 2 not ready"
 pass "keys loaded from the key server ($origin)"
 page=$(curl -fs "http://127.0.0.1:$PORT/")
-echo "$page" | grep -q 'Find footage' || fail "form page missing"
-echo "$page" | grep -q 'class="banner" role="alert"' && fail "form page says new requests are unavailable"
-echo "$page" | grep -q 'No OpenRouter API key' && fail "dashboard says there is no LLM key"
+grep -q 'Find footage' <<<"$page" || fail "form page missing"
+grep -q 'class="banner" role="alert"' <<<"$page" && fail "form page says new requests are unavailable"
+grep -q 'No OpenRouter API key' <<<"$page" && fail "dashboard says there is no LLM key"
 grep -q 'stub: .*"GET /api/v1/models' "$WORK/stub.log" || fail "the startup model check did not reach the stub"
 pass "dashboard accepts requests; startup model check passed"
 
