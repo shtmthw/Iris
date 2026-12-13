@@ -62,7 +62,7 @@ type Pipeline struct {
 }
 
 // ErrUnavailable is returned by Submit when no LLM backend is usable.
-var ErrUnavailable = errors.New("clipfinder is not accepting requests")
+var ErrUnavailable = errors.New("Iris is not accepting requests")
 
 // New builds a pipeline. Call SetClipcut before Start, and give clipcut
 // OnClip as its Config.OnClip.
@@ -84,6 +84,7 @@ func (p *Pipeline) SetClipcut(c Clipcut) {
 		InputRoot: cfg.InputRoot, OutputRoot: cfg.OutputRoot,
 		VideoMaxBytes: cfg.VideoBytesCap(), ImageMaxBytes: cfg.MaxImageBytes, MaxImagePixels: cfg.MaxImagePixels,
 		TargetShortSide: cfg.TargetShortSide, MaxSourceDuration: cfg.MaxSourceDuration, ThumbSize: cfg.ThumbSize,
+		Log: p.d.Log,
 	}
 }
 

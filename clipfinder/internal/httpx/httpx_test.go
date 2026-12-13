@@ -250,7 +250,7 @@ func TestClientRetriesAndCache(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := hits.Add(1)
-		if r.Header.Get("User-Agent") != "clipfinder/"+Version+" (+https://example.org/contact; team@example.org) model=m" {
+		if r.Header.Get("User-Agent") != "Iris/"+Version+" (+https://example.org/contact; team@example.org) model=m" {
 			t.Errorf("UA %q", r.Header.Get("User-Agent"))
 		}
 		if n == 1 {
@@ -349,7 +349,7 @@ func TestCacheSweep(t *testing.T) {
 }
 
 func TestUserAgentNoContact(t *testing.T) {
-	if UserAgent("", "") != "clipfinder/"+Version {
+	if UserAgent("", "") != "Iris/"+Version {
 		t.Fatal(UserAgent("", ""))
 	}
 }

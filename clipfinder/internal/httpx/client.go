@@ -23,7 +23,7 @@ import (
 	"github.com/shtmthw/clipfinder/internal/secrets"
 )
 
-// Version is the clipfinder version used in the User-Agent.
+// Version is the Iris version used in the User-Agent.
 const Version = "0.1.0"
 
 // Defaults from PIPELINE.md 5.9 and 8.3.
@@ -113,10 +113,10 @@ func New(o Options) *Client {
 	return c
 }
 
-// UserAgent builds "clipfinder/<version> (+<url>; <email>)". With no contact
+// UserAgent builds "Iris/<version> (+<url>; <email>)". With no contact
 // details the parenthesised part is left out.
 func UserAgent(contactURL, contactEmail string) string {
-	ua := "clipfinder/" + Version
+	ua := "Iris/" + Version
 	var parts []string
 	if contactURL != "" {
 		parts = append(parts, "+"+contactURL)
@@ -177,6 +177,7 @@ func (c *Client) Acquire(ctx context.Context, source string) (func(), error) {
 // Call is one GET request.
 type Call struct {
 	Source  string
+	Method  string // "" = GET; only GET responses are cached
 	URL     string
 	Header  http.Header
 	Cache   bool   // cache 2xx responses for CacheTTL
@@ -200,6 +201,9 @@ func (e *StatusError) Error() string {
 
 // Get performs c with rate limiting, retries and caching, and returns the body.
 func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
+	if call.Method != "" && call.Method != http.MethodGet {
+		call.Cache = false
+	}
 	if c.cache != nil && call.Cache {
 		if body, ok := c.cache.Get(call.Source, call.URL); ok {
 			return body, nil
@@ -254,7 +258,11 @@ func (c *Client) once(ctx context.Context, call Call, maxBytes int64, red string
 		return nil, false, err
 	}
 	defer release()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, call.URL, nil)
+	method := call.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, call.URL, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: bad request URL %s", call.Source, red)
 	}

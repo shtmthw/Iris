@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,6 +61,19 @@ type Fetcher struct {
 	TargetShortSide   int
 	MaxSourceDuration float64
 	ThumbSize         int
+	Log               *slog.Logger // optional; download-notice failures are logged here
+}
+
+// notify sends the source's download notice (Unsplash, Coverr), if it has
+// one. A failure is logged and never drops the file.
+func (f *Fetcher) notify(ctx context.Context, a sources.Adapter, c sources.Candidate) {
+	n, ok := a.(sources.DownloadNotifier)
+	if !ok {
+		return
+	}
+	if err := n.NotifyDownload(ctx, c); err != nil && f.Log != nil {
+		f.Log.Warn("fetch: download notice failed", "source", c.Source, "id", c.ID, "err", err)
+	}
 }
 
 // Params are the request settings for one candidate.
@@ -250,6 +264,7 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		cleanup()
 		return VideoResult{}, drop(ReasonPostProbeFilter, reason)
 	}
+	f.notify(ctx, a, c)
 	return VideoResult{Asset: asset, Probe: probe}, nil
 }
 
@@ -319,6 +334,7 @@ func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a so
 		}
 		return images.ImageResult{}, err
 	}
+	f.notify(ctx, a, c)
 	return images.ImageResult{
 		AssetID: c.ID, RequestID: p.RequestID,
 		File: p.RequestID + "/images/" + res.Name, Thumbnail: p.RequestID + "/image_thumbs/" + thumbName,

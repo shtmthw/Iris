@@ -18,6 +18,6 @@
     "score_effort": "low",
     "steer_effort": "medium",
     "max_tokens": 16000,
-    "openrouter": { "app_title": "clipfinder", "referer": "", "data_collection": "deny" }
+    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "deny" }
   }
 }

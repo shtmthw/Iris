@@ -40,8 +40,10 @@ The keys clipfinder reads: `EnvProvider` takes `CLIPFINDER_<NAME>` from the envi
 | `CLIPFINDER_PIXABAY` | Pixabay | Pixabay greyed out |
 | `CLIPFINDER_YOUTUBE` | YouTube discovery links | no discovery section |
 | `CLIPFINDER_EUROPEANA` | Europeana | also switched off in config (`disabled_sources`) until Matt has a project key |
+| `CLIPFINDER_COVERR` | Coverr (video), added 2026-12-13 | Coverr greyed out |
+| `CLIPFINDER_UNSPLASH` | Unsplash (images), added 2026-12-13 | Unsplash greyed out |
 
-Wikimedia Commons, NASA and the Internet Archive need no key. The smallest useful setup is one LLM key: requests then use Commons, NASA and the Archive.
+Wikimedia Commons, NASA, the Internet Archive and Openverse need no key. The smallest useful setup is one LLM key: requests then use Commons, NASA and the Archive.
 
 Ask Matt for the keys. Never write them into a file in the repo, a config file, or this document. Export them in the shell only.
 

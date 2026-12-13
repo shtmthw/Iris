@@ -243,21 +243,23 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	pexels := false
+	// Sources whose terms ask for a visible credit in the app.
+	shown := map[string]bool{}
 	if res.Video != nil {
 		for _, c := range res.Video.Clips {
-			pexels = pexels || c.Source == sources.Pexels
+			shown[c.Source] = true
 		}
 		for _, c := range res.Video.Sources {
-			pexels = pexels || c.Source == sources.Pexels
+			shown[c.Source] = true
 		}
 	}
 	if res.Image != nil {
 		for _, im := range res.Image.Images {
-			pexels = pexels || im.Source == sources.Pexels
+			shown[im.Source] = true
 		}
 	}
-	s.page(w, "results.html", map[string]any{"R": res, "Pexels": pexels, "Terminal": res.State.Terminal()})
+	s.page(w, "results.html", map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
+		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "Terminal": res.State.Terminal()})
 }
 
 var contentTypes = map[string]string{

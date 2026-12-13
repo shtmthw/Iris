@@ -21,10 +21,12 @@ const (
 
 // Fixed licence URLs.
 const (
-	PexelsURL  = "https://www.pexels.com/license/" // [CONFIRM] PIPELINE.md 4.3
-	PixabayURL = "https://pixabay.com/service/terms/"
-	NASAURL    = "https://www.nasa.gov/nasa-brand-center/images-and-media/"
-	NoCUSURL   = "https://rightsstatements.org/vocab/NoC-US/1.0/"
+	PexelsURL   = "https://www.pexels.com/license/" // [CONFIRM] PIPELINE.md 4.3
+	PixabayURL  = "https://pixabay.com/service/terms/"
+	NASAURL     = "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+	NoCUSURL    = "https://rightsstatements.org/vocab/NoC-US/1.0/"
+	CoverrURL   = "https://coverr.co/license"
+	UnsplashURL = "https://unsplash.com/license"
 )
 
 // Decision is the outcome of classifying one candidate's licence.
@@ -72,6 +74,15 @@ func Classify(source string, raw sources.LicenseRaw, flags []string, clientMode 
 		return keep(clipcut.License{ID: "Pexels", Name: "Pexels License", URL: PexelsURL})
 	case sources.Pixabay:
 		return keep(clipcut.License{ID: "Pixabay", Name: "Pixabay Content License", URL: PixabayURL})
+	case sources.Coverr:
+		// Free for commercial use; selling unaltered files and using visible
+		// brands are not licensed (coverr.co/license, read 2026-12-13).
+		return keep(clipcut.License{ID: "Coverr", Name: "Coverr License", URL: CoverrURL})
+	case sources.Unsplash:
+		// Free for commercial use; selling without significant modification
+		// is not (unsplash.com/license, read 2026-12-13). Unsplash+ photos,
+		// under a separate licence, are filtered out by the adapter.
+		return keep(clipcut.License{ID: "Unsplash", Name: "Unsplash License", URL: UnsplashURL})
 	case sources.NASA:
 		d := keep(clipcut.License{ID: "NASA-Media", Name: "NASA Images and Media Guidelines", URL: NASAURL})
 		if has(flags, sources.FlagThirdPartyCheck) && clientMode {

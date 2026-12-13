@@ -55,7 +55,7 @@ type Options struct {
 	Settings llm.Settings
 
 	// OpenRouter only.
-	AppTitle       string // X-OpenRouter-Title [DEFAULT "clipfinder"]
+	AppTitle       string // X-OpenRouter-Title [DEFAULT "Iris"]
 	Referer        string // HTTP-Referer
 	DataCollection string // provider.data_collection [DEFAULT "deny"]
 
@@ -89,7 +89,7 @@ func New(o Options) *Client {
 	}
 	if o.Variant == OpenRouter {
 		if o.AppTitle == "" {
-			o.AppTitle = "clipfinder"
+			o.AppTitle = "Iris"
 		}
 		if o.DataCollection == "" {
 			o.DataCollection = "deny"

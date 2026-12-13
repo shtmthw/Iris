@@ -1,6 +1,8 @@
 package fetch
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/shtmthw/clipfinder/internal/sources"
@@ -41,4 +43,29 @@ func TestPickImage(t *testing.T) {
 	if len(got) != 2 || got[0].URL != "large" || got[1].URL != "l2x" {
 		t.Fatal(got)
 	}
+}
+
+type notifyingAdapter struct {
+	sources.Adapter
+	got []string
+	err error
+}
+
+func (n *notifyingAdapter) NotifyDownload(_ context.Context, c sources.Candidate) error {
+	n.got = append(n.got, c.SourceID)
+	return n.err
+}
+
+// Unsplash and Coverr terms require a download notice; a failed one is only logged.
+func TestNotifyDownload(t *testing.T) {
+	f := &Fetcher{}
+	n := &notifyingAdapter{}
+	f.notify(context.Background(), n, sources.Candidate{SourceID: "abc"})
+	n.err = errors.New("down")
+	f.notify(context.Background(), n, sources.Candidate{SourceID: "def"}) // nil Log: no panic
+	if len(n.got) != 2 || n.got[0] != "abc" {
+		t.Fatal(n.got)
+	}
+	var plain sources.Adapter
+	f.notify(context.Background(), plain, sources.Candidate{}) // not a notifier: no-op
 }

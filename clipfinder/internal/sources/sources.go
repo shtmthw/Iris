@@ -35,10 +35,13 @@ const (
 	InternetArchive = "internet_archive"
 	Europeana       = "europeana"
 	YouTube         = "youtube"
+	Coverr          = "coverr"    // added 2026-12-13 at Matt's request (not in PIPELINE.md)
+	Unsplash        = "unsplash"  // added 2026-12-13 at Matt's request (not in PIPELINE.md)
+	Openverse       = "openverse" // PIPELINE.md 5.7 left it out; added 2026-12-13 at Matt's request
 )
 
 // Names lists every adapter name.
-var Names = []string{Pexels, Pixabay, Commons, NASA, InternetArchive, Europeana, YouTube}
+var Names = []string{Pexels, Pixabay, Coverr, Unsplash, Commons, NASA, InternetArchive, Europeana, Openverse, YouTube}
 
 // Rendition is one downloadable file of a candidate.
 type Rendition struct {
@@ -155,6 +158,13 @@ type Adapter interface {
 	DownloadHosts() []string // exact hosts or "*.suffix"; nil = SSRF-guarded generic path
 }
 
+// DownloadNotifier is implemented by adapters whose API terms require a call
+// when a file is actually used (Unsplash's download endpoint, Coverr's
+// download stats). The fetch stage calls it once per kept download.
+type DownloadNotifier interface {
+	NotifyDownload(ctx context.Context, c Candidate) error
+}
+
 // Flags set by adapters, the licence filter and the scorer.
 const (
 	FlagShareAlike       = "share_alike"
@@ -165,4 +175,5 @@ const (
 	FlagWatermark        = "watermark"
 	FlagDiscoveryOnly    = "discovery_only"
 	FlagLicenceUnknown   = "licence_unknown" // kept by keep_unknown_licence_videos; verify before use
+	FlagAIGenerated      = "ai_generated"    // the source marks the item as AI-generated (Coverr)
 )

@@ -143,11 +143,11 @@ func Default() Config {
 		Listen:     "127.0.0.1:8787",
 		ClientMode: true,
 		DefaultSources: map[sources.MediaType][]string{
-			sources.Video: {sources.Pexels, sources.Pixabay, sources.Commons, sources.NASA, sources.InternetArchive, sources.Europeana, sources.YouTube},
-			sources.Image: {sources.Pexels, sources.Pixabay, sources.Commons, sources.NASA, sources.Europeana},
+			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.InternetArchive, sources.Europeana, sources.YouTube},
+			sources.Image: {sources.Pexels, sources.Pixabay, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.Openverse},
 		},
 		DisabledSources:        []string{sources.Europeana}, // until a project key exists (16, item 5)
-		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Commons, sources.NASA, sources.Europeana, sources.InternetArchive},
+		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Coverr, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.InternetArchive, sources.Openverse},
 		PageSize:               30,
 		CommonsFiletypeKeyword: true,
 		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1000, ClipMin: 3, ClipMax: 15,
@@ -169,7 +169,7 @@ func Default() Config {
 		CutMaxFrames:          32,
 		FetchConcurrency:      2,
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", MaxTokens: 16000,
-			OpenRouter: OpenRouterOptions{AppTitle: "clipfinder", DataCollection: "deny"}},
+			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
 		Limits: map[string]RateLimit{
 			sources.Pexels:            {Every: Duration(18 * time.Second), Burst: 10, Concurrency: 2},
 			sources.Pixabay:           {Every: Duration(600 * time.Millisecond), Burst: 5, Concurrency: 2},
@@ -179,6 +179,11 @@ func Default() Config {
 			sources.InternetArchive:   {Every: Duration(time.Second), Burst: 1, Concurrency: 2},
 			sources.Europeana:         {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
 			sources.YouTube:           {Concurrency: 1},
+			// Demo keys: 50 requests an hour for Coverr and Unsplash; Openverse
+			// anonymous: 100 a minute, 1000 a day (all read 2026-12-13).
+			sources.Coverr:    {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
+			sources.Unsplash:  {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
+			sources.Openverse: {Every: Duration(time.Second), Burst: 5, Concurrency: 2},
 		},
 	}
 }

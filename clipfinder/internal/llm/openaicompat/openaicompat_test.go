@@ -90,7 +90,7 @@ func TestOpenRouterScoringRequest(t *testing.T) {
 		t.Fatal(msgs)
 	}
 	h := r.hdrs[0]
-	if h.Get("Authorization") != "Bearer sk-test-KEY" || h.Get("X-OpenRouter-Title") != "clipfinder" {
+	if h.Get("Authorization") != "Bearer sk-test-KEY" || h.Get("X-OpenRouter-Title") != "Iris" {
 		t.Fatal(h)
 	}
 }

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Results {{.R.RequestID}}</title>{{template "style" .}}</head>
+<title>Results {{.R.RequestID}} · Iris</title>{{template "style" .}}</head>
 <body><main data-id="{{.R.RequestID}}" data-state="{{.R.State}}" data-terminal="{{.Terminal}}">
 <p><a href="/">New request</a></p>
 <h1>{{.R.Request.Description}}</h1>
@@ -20,10 +20,11 @@
   <p><span class="badge">{{.License.Name}}</span>{{if .License.ShareAlike}}<span class="badge warn">share-alike</span>{{end}}
   {{sec .OutputDuration}} s{{if .Label}} · {{.Label}}{{end}}</p>
   <p class="credit">{{.Credit}}</p>
+  {{if .File}}<p><a class="button" href="{{.File}}" download>Download</a></p>{{end}}
 </div>{{end}}{{else}}<p class="muted">No clips yet.</p>{{end}}
 </div>
 <details><summary>Previews (fast cuts)</summary><div class="grid">
-{{range .Clips}}{{if ne .Mode "exact"}}<div class="card">{{if .File}}<video controls preload="none" src="{{.File}}"></video>{{end}}<p class="credit">{{sec .RequestedStart}}–{{sec .RequestedEnd}} s · {{.Title}}</p></div>{{end}}{{end}}
+{{range .Clips}}{{if ne .Mode "exact"}}<div class="card">{{if .File}}<video controls preload="none" src="{{.File}}"></video>{{end}}<p class="credit">{{sec .RequestedStart}}–{{sec .RequestedEnd}} s · {{.Title}}</p>{{if .File}}<p><a class="button" href="{{.File}}" download>Download</a></p>{{end}}</div>{{end}}{{end}}
 </div></details>
 <h2>Source videos</h2>
 <table>{{range .Sources}}<tr><td><a href="{{.SourceURL}}" rel="noopener noreferrer">{{.Title}}</a></td><td>{{display .Source}}</td><td>{{.License.Name}}</td><td>score {{.Score}}</td><td>{{.ClipCount}} clip(s)</td><td>{{.Outcome}}</td>
@@ -56,6 +57,9 @@ See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer
 {{end}}
 
 {{if .Pexels}}<p><a href="https://www.pexels.com" rel="noopener noreferrer">Photos and videos provided by Pexels</a></p>{{end}}
+{{if .Coverr}}<p><a href="https://coverr.co" rel="noopener noreferrer">Videos by Coverr</a></p>{{end}}
+{{if .Unsplash}}<p>Photos from <a href="https://unsplash.com/?utm_source=Iris&amp;utm_medium=referral" rel="noopener noreferrer">Unsplash</a>; each credit names and links the photographer.</p>{{end}}
+{{if .Openverse}}<p>Some images were found using <a href="https://openverse.org" rel="noopener noreferrer">Openverse</a>. Iris is not endorsed or certified by Openverse, and Openverse does not verify licences: check each one.</p>{{end}}
 
 {{if .R.DroppedByReason}}<details><summary>Dropped items by reason</summary><table>
 {{range $k, $v := .R.DroppedByReason}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</table></details>{{end}}

@@ -3,6 +3,7 @@ package pexels
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shtmthw/clipfinder/internal/quota"
@@ -39,7 +40,7 @@ func TestSearchVideos(t *testing.T) {
 	if r.URL.Query().Get("key") != "" {
 		t.Fatal("key in URL")
 	}
-	if ua := r.Header.Get("User-Agent"); ua == "" || ua[:11] != "clipfinder/" {
+	if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "Iris/") {
 		t.Fatal(ua)
 	}
 	if len(cs) != 1 {

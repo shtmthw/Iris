@@ -22,10 +22,12 @@ const (
 	Pixabay    Name = "pixabay"
 	Europeana  Name = "europeana"
 	YouTube    Name = "youtube"
+	Coverr     Name = "coverr"
+	Unsplash   Name = "unsplash"
 )
 
 // All lists every secret name.
-var All = []Name{OpenRouter, Anthropic, OpenAI, DeepSeek, Pexels, Pixabay, Europeana, YouTube}
+var All = []Name{OpenRouter, Anthropic, OpenAI, DeepSeek, Pexels, Pixabay, Europeana, YouTube, Coverr, Unsplash}
 
 // ErrNotConfigured is returned when a secret is absent.
 var ErrNotConfigured = errors.New("secret not configured")

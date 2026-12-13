@@ -22,10 +22,13 @@ import (
 	"github.com/shtmthw/clipfinder/internal/sources"
 	"github.com/shtmthw/clipfinder/internal/sources/archive"
 	"github.com/shtmthw/clipfinder/internal/sources/commons"
+	"github.com/shtmthw/clipfinder/internal/sources/coverr"
 	"github.com/shtmthw/clipfinder/internal/sources/europeana"
 	"github.com/shtmthw/clipfinder/internal/sources/nasa"
+	"github.com/shtmthw/clipfinder/internal/sources/openverse"
 	"github.com/shtmthw/clipfinder/internal/sources/pexels"
 	"github.com/shtmthw/clipfinder/internal/sources/pixabay"
+	"github.com/shtmthw/clipfinder/internal/sources/unsplash"
 	"github.com/shtmthw/clipfinder/internal/sources/youtube"
 )
 
@@ -63,6 +66,7 @@ var supports = map[string][]sources.MediaType{
 	sources.Commons: {sources.Video, sources.Image}, sources.NASA: {sources.Video, sources.Image},
 	sources.InternetArchive: {sources.Video}, sources.Europeana: {sources.Video, sources.Image},
 	sources.YouTube: {sources.Video},
+	sources.Coverr:  {sources.Video}, sources.Unsplash: {sources.Image}, sources.Openverse: {sources.Image},
 }
 
 // Adapters builds every enabled adapter and the source list for the form.
@@ -71,6 +75,7 @@ func Adapters(ctx context.Context, cfg *config.Config, sec secrets.Provider, c *
 	keys := map[string]string{
 		sources.Pexels: get(ctx, sec, secrets.Pexels), sources.Pixabay: get(ctx, sec, secrets.Pixabay),
 		sources.Europeana: get(ctx, sec, secrets.Europeana), sources.YouTube: get(ctx, sec, secrets.YouTube),
+		sources.Coverr: get(ctx, sec, secrets.Coverr), sources.Unsplash: get(ctx, sec, secrets.Unsplash),
 	}
 	quotaDir := filepath.Join(cfg.DataRoot, "quota")
 	build := map[string]func() sources.Adapter{
@@ -91,11 +96,19 @@ func Adapters(ctx context.Context, cfg *config.Config, sec secrets.Provider, c *
 		sources.Europeana: func() sources.Adapter {
 			return europeana.New(c, keys[sources.Europeana], europeana.Options{Rows: cfg.PageSize})
 		},
+		sources.Coverr: func() sources.Adapter {
+			return coverr.New(c, keys[sources.Coverr], coverr.Options{PageSize: cfg.PageSize})
+		},
+		sources.Unsplash: func() sources.Adapter {
+			return unsplash.New(c, keys[sources.Unsplash], unsplash.Options{PerPage: cfg.PageSize, AppName: cfg.LLM.OpenRouter.AppTitle})
+		},
+		sources.Openverse: func() sources.Adapter { return openverse.New(c, openverse.Options{PageSize: cfg.PageSize}) },
 		sources.YouTube: func() sources.Adapter {
 			return youtube.New(c, keys[sources.YouTube], youtube.Options{Quota: youtube.NewQuota(filepath.Join(quotaDir, "youtube.json"))})
 		},
 	}
-	needsKey := map[string]bool{sources.Pexels: true, sources.Pixabay: true, sources.Europeana: true, sources.YouTube: true}
+	needsKey := map[string]bool{sources.Pexels: true, sources.Pixabay: true, sources.Europeana: true, sources.YouTube: true,
+		sources.Coverr: true, sources.Unsplash: true}
 	adapters := map[string]sources.Adapter{}
 	var infos []request.SourceInfo
 	for _, name := range sources.Names {

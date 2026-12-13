@@ -75,7 +75,8 @@ func TestResultsPageEscapesAndCredits(t *testing.T) {
 	if strings.Contains(body, `href="javascript:`) {
 		t.Fatal("javascript: URL rendered")
 	}
-	for _, want := range []string{"https://www.youtube.com/t/terms", "can't be downloaded or cut here", "Photos and videos provided by Pexels", "share_alike", "Copy all credits", "unknown_licence"} {
+	for _, want := range []string{"https://www.youtube.com/t/terms", "can't be downloaded or cut here", "Photos and videos provided by Pexels", "share_alike", "Copy all credits", "unknown_licence",
+		`<a class="button" href="/files/` + id + `/clips/clp_1.mp4" download>Download</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
