@@ -107,6 +107,19 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .tog input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
 .tog .ico{font-size:16px;display:none}
 .tog input:checked+span .ico{display:block}
+.toggles:has(.mrow){flex-direction:column;gap:10px}
+.mrow{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap}
+.count{display:flex;align-items:center;gap:10px}
+.stepper{display:inline-flex;align-items:stretch;height:42px;border:1.5px solid var(--field-line);border-radius:4px;background:var(--field);overflow:hidden}
+.stepper input[type=number]{width:52px;height:auto;padding:0;border:0;border-radius:0;text-align:center;font-weight:600;font-size:17px;background:transparent;-moz-appearance:textfield;appearance:textfield}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stepper input:focus-visible{outline-offset:-3px}
+.step{width:40px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:20px;font-weight:600;line-height:1;cursor:pointer}
+.step:first-child{border-right:1px solid var(--line)}.step:last-child{border-left:1px solid var(--line)}
+.step:hover:not(:disabled){background:var(--ink);color:var(--card)}
+.step:focus-visible{outline-offset:-3px}
+.step:disabled{color:var(--muted);opacity:.5;cursor:default}
+.mrow.off .count{opacity:.45}
 
 /* sources */
 .sources{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 16px}
@@ -193,6 +206,7 @@ details.more>summary{cursor:pointer;font-weight:600;padding:8px 0}
 .ask{grid-column:1/-1;grid-template-columns:1fr}.ask .go{width:100%}
 .route li,.route .stop{padding:8px 12px 8px 0;margin-right:12px}
 .card{padding:16px}h2{font-size:20px;margin-top:32px}
+.mrow{gap:10px 12px}.mrow .tog span{min-width:96px;padding:0 12px}.count{gap:8px}.count>.muted:first-child{display:none}
 .route ol{display:grid;grid-template-columns:1fr 1fr;width:100%}
 .route li,.route .stop{border-right:0;margin-right:0;display:block}
 .route li .ico,.route .stop .ico{display:inline-block;vertical-align:-2px;margin-right:6px}

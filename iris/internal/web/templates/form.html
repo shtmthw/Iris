@@ -30,10 +30,21 @@
     <div class="group" role="group" aria-labelledby="g-media">
       <h3 id="g-media">Media</h3>
       <div class="toggles">
-        <label class="tog"><input type="checkbox" id="mt-video" name="media_types" value="video" checked><span>{{template "icon" "done"}}Video</span></label>
-        <label class="tog"><input type="checkbox" id="mt-image" name="media_types" value="image"><span>{{template "icon" "done"}}Images</span></label>
+        <div class="mrow" data-media="video">
+          <label class="tog"><input type="checkbox" id="mt-video" name="media_types" value="video" checked><span>{{template "icon" "done"}}Video</span></label>
+          <div class="count"><span class="muted">up to</span>
+            <span class="stepper"><button type="button" class="step" data-for="max-video" data-d="-1" aria-label="Fewer videos">−</button><input type="number" id="max-video" min="1" max="50" inputmode="numeric" aria-label="Number of videos" value="{{index .Defaults.MaxResults (mt "video")}}"><button type="button" class="step" data-for="max-video" data-d="1" aria-label="More videos">+</button></span>
+            <span class="muted">videos</span></div>
+        </div>
+        <div class="mrow" data-media="image">
+          <label class="tog"><input type="checkbox" id="mt-image" name="media_types" value="image"><span>{{template "icon" "done"}}Images</span></label>
+          <div class="count"><span class="muted">up to</span>
+            <span class="stepper"><button type="button" class="step" data-for="max-image" data-d="-1" aria-label="Fewer images">−</button><input type="number" id="max-image" min="1" max="50" inputmode="numeric" aria-label="Number of images" value="{{index .Defaults.MaxResults (mt "image")}}"><button type="button" class="step" data-for="max-image" data-d="1" aria-label="More images">+</button></span>
+            <span class="muted">images</span></div>
+        </div>
       </div>
       <div class="err" data-for="media_types"></div>
+      <div class="err" data-for="max_results"></div>
     </div>
     <div class="group" role="group" aria-labelledby="g-sources">
       <h3 id="g-sources">Sources</h3>
@@ -46,7 +57,7 @@
       <div class="err" data-for="include_discovery"></div>
     </div>
     <details class="settings">
-      <summary><b>Settings</b><span class="muted" id="sum">Search terms, orientation, sizes, clip length and counts</span><span class="chev">{{template "icon" "chevron"}}</span></summary>
+      <summary><b>Settings</b><span class="muted" id="sum">Search terms, orientation, sizes and clip length</span><span class="chev">{{template "icon" "chevron"}}</span></summary>
       <div class="field"><label for="search_terms">Search terms <span class="muted">(optional; made from the description if empty)</span></label>
         <input type="text" id="search_terms" name="search_terms" maxlength="200">
         <div class="err" data-for="search_terms"></div></div>
@@ -69,11 +80,6 @@
         <div class="field"><label for="clips-per">Clips per source video</label><input type="number" id="clips-per" min="1" max="5" value="{{.Defaults.ClipsPerAsset}}"></div>
       </div>
       <div class="err" data-for="clip_length"></div><div class="err" data-for="clips_per_asset"></div>
-      <div class="row">
-        <div class="field"><label for="max-video">Video results</label><input type="number" id="max-video" min="1" max="50" value="{{index .Defaults.MaxResults (mt "video")}}"></div>
-        <div class="field"><label for="max-image">Image results</label><input type="number" id="max-image" min="1" max="50" value="{{index .Defaults.MaxResults (mt "image")}}"></div>
-      </div>
-      <div class="err" data-for="max_results"></div>
     </details>
     <div class="err" data-for="form" role="alert"></div>
   </div>
@@ -108,8 +114,8 @@
   function summarize(){
     const mts = chosen(), parts = [];
     const o = $('orientation'); parts.push(o.value === 'any' ? 'any orientation' : o.options[o.selectedIndex].text.toLowerCase());
-    if (mts.includes('video')) parts.push('clips ' + $('clip-min').value + '–' + $('clip-max').value + ' s', $('clips-per').value + ' per video', 'up to ' + $('max-video').value + ' videos');
-    if (mts.includes('image')) parts.push('images ' + $('min-image').value + ' px and up', 'up to ' + $('max-image').value + ' images');
+    if (mts.includes('video')) parts.push('clips ' + $('clip-min').value + '–' + $('clip-max').value + ' s', $('clips-per').value + ' per video');
+    if (mts.includes('image')) parts.push('images ' + $('min-image').value + ' px and up');
     if ($('search_terms').value.trim()) parts.unshift('terms “' + $('search_terms').value.trim() + '”');
     $('sum').textContent = parts.join(' · ');
   }
@@ -126,9 +132,36 @@
       input.disabled = !ok; row.classList.toggle('off', !ok);
       why.textContent = ok ? '' : (mts.includes('image') && row.dataset.image !== 'true' ? 'has no images' : 'not for this media type');
     });
+    // A count belongs to its media toggle; it is greyed out, not hidden, when
+    // that media is off, so the editor still sees what they would get.
+    f.querySelectorAll('.mrow').forEach(row=>{
+      const on = mts.includes(row.dataset.media);
+      row.classList.toggle('off', !on);
+      row.querySelectorAll('.stepper input, .stepper button').forEach(x => x.disabled = !on);
+      if (on) stepState(row.querySelector('.stepper input'));
+    });
     $('pixabay-hint').hidden = !(mts.includes('image') && $('src-pixabay') && $('src-pixabay').checked && !$('src-pixabay').disabled);
     summarize();
   }
+  function clamp(inp){
+    const lo = Number(inp.min), hi = Number(inp.max), n = Math.round(Number(inp.value));
+    inp.value = isFinite(n) && inp.value !== '' ? Math.min(hi, Math.max(lo, n)) : lo;
+  }
+  function stepState(inp){
+    const n = Number(inp.value);
+    f.querySelectorAll('.step[data-for="'+inp.id+'"]').forEach(b =>
+      b.disabled = Number(b.dataset.d) < 0 ? n <= Number(inp.min) : n >= Number(inp.max));
+  }
+  f.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => {
+    const inp = $(b.dataset.for); clamp(inp);
+    inp.value = Math.min(Number(inp.max), Math.max(Number(inp.min), Number(inp.value) + Number(b.dataset.d)));
+    stepState(inp); summarize();
+    if (b.disabled) inp.focus();
+  }));
+  f.querySelectorAll('.stepper input').forEach(inp => {
+    inp.addEventListener('input', () => stepState(inp));
+    inp.addEventListener('change', () => { clamp(inp); stepState(inp); });
+  });
   f.addEventListener('change', refresh); f.addEventListener('input', summarize); refresh();
   const d = $('description');
   d.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } });
