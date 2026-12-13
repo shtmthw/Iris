@@ -37,7 +37,7 @@ No admin rights are needed on any system.
 ## For Matt
 
 - **Publishing a version:** commit, then `scripts/release.sh v0.2.0 "what changed"`. It builds all five platforms and creates the GitHub release. Teammates get it the next time they run the install command.
-- **The key server URL** is in `~/.config/clipfinder-keyserver/server-url`. It is secret: anyone with it gets every key, so never commit it, and share the command only privately.
+- **The commands to send** are printed by `keyserver/scripts/team-command.sh`. The key server URL is in `~/.config/clipfinder-keyserver/server-url`. It is secret: anyone with it gets every key, so never commit it, and share the command only privately.
 - **The default model** is in `SCORE_MODEL`/`STEER_MODEL` at the top of `install.sh` and `$ScoreModel`/`$SteerModel` in `install.ps1`. After changing them, release, and teammates rerun the command.
 
 ## Tested
