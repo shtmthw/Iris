@@ -1,4 +1,4 @@
-# clipfinder: video and image finder pipeline
+# Iris: video and image finder pipeline
 
 Build spec for Claude Code. Written 2026-12-12, revised the same day with Matt's decisions on the LLM backend, US users and Openverse. Read this together with `SPEC.md` in the same folder.
 
@@ -24,7 +24,7 @@ Matt's requirements for this pipeline (from his messages, in his words where pos
 
 ## 1. Purpose and scope
 
-`clipfinder` is an internal Go service with a web dashboard. A team member describes what they need (for example "drone shot over rice fields at sunrise"), picks video, image or both, and gets back:
+`iris` is an internal Go service with a web dashboard. A team member describes what they need (for example "drone shot over rice fields at sunrise"), picks video, image or both, and gets back:
 - **Video:** short clips cut from openly licensed source videos, each with a credit line, plus a list of YouTube Creative Commons videos as links only (discovery, never downloaded).
 - **Image:** openly licensed images, downloaded at a usable resolution, each with a credit line.
 
@@ -628,7 +628,7 @@ Scoring output, per backend:
 - **DeepSeek:** `"response_format":{"type":"json_object"}`. Its docs describe JSON mode only, not `json_schema`, so the schema in the system prompt (4.5) is what guides it, and the prompt contains the word "json" as DeepSeek requires. DeepSeek may return content that is only spaces when the output isn't valid JSON; treat that as invalid (retry once, 4.5).
 
 Backend extras:
-- **OpenRouter:** optional headers `HTTP-Referer` and `X-OpenRouter-Title` (`Config.LLM.OpenRouter.AppTitle` **[DEFAULT "clipfinder"]**). `provider.data_collection: "deny"` **[DEFAULT]** (routes only to providers that don't store or train on request data). `reasoning: {"effort": "low"}` for scoring and `{"effort": "medium"}` for steering **[DEFAULT]**. Re-send `reasoning_details` unchanged and in order (OpenRouter's reasoning docs say the blocks can't be rearranged or modified). Claude Opus 5.5's own rules still apply through OpenRouter, for example no forced `tool_choice`, which this adapter never sends.
+- **OpenRouter:** optional headers `HTTP-Referer` and `X-OpenRouter-Title` (`Config.LLM.OpenRouter.AppTitle` **[DEFAULT "Iris"]**). `provider.data_collection: "deny"` **[DEFAULT]** (routes only to providers that don't store or train on request data). `reasoning: {"effort": "low"}` for scoring and `{"effort": "medium"}` for steering **[DEFAULT]**. Re-send `reasoning_details` unchanged and in order (OpenRouter's reasoning docs say the blocks can't be rearranged or modified). Claude Opus 5.5's own rules still apply through OpenRouter, for example no forced `tool_choice`, which this adapter never sends.
 - **OpenAI:** nothing extra.
 - **DeepSeek:** thinking is on by default; leave it on **[DEFAULT]**. In conversations with tools, every assistant message's `reasoning_content` MUST be re-sent, or the API returns 400.
 
@@ -675,7 +675,7 @@ Pre-checks, answered with an error result in `clipcut`'s format and without call
 
 ### 8.1 User-Agent
 
-Every outgoing request to a media source: `clipfinder/<version> (+<Config.ContactURL>; <Config.ContactEmail>)`, plus `model=<name>` for the Internet Archive. Commons and the Archive ask for contact details, so these are plain config fields with no built-in value; the example config shows placeholders to replace. When both are empty, the User-Agent is sent without the contact part and a warning is logged at startup.
+Every outgoing request to a media source: `iris/<version> (+<Config.ContactURL>; <Config.ContactEmail>)`, plus `model=<name>` for the Internet Archive. Commons and the Archive ask for contact details, so these are plain config fields with no built-in value; the example config shows placeholders to replace. When both are empty, the User-Agent is sent without the contact part and a warning is logged at startup.
 
 ### 8.2 Limits per source
 
@@ -728,13 +728,13 @@ type Provider interface {
 }
 ```
 
-- v1 ships one implementation for **development only**: `EnvProvider` reading `CLIPFINDER_<NAME>` environment variables. It is not a decision on how the team gets keys.
+- v1 ships one implementation for **development only**: `EnvProvider` reading `IRIS_<NAME>` environment variables. It is not a decision on how the team gets keys.
 - Only the key of the configured LLM backend is needed; the other three LLM names stay unused.
 - Rules that hold whatever is chosen: keys are never written to any file the pipeline creates, never logged (a redacting `slog` handler and a test enforce it), never sent to an LLM, never shown in the dashboard, and never embedded in the binary or committed to the repo.
 - A source whose secret is `ErrNotConfigured` is disabled with a visible note. If the configured LLM backend's key is missing, the server starts but refuses new requests with a clear message.
 - Options to decide later (none is picked here):
-  1. A shared server: `clipfinder` runs on one machine that holds the keys, and the team uses its dashboard over the network (needs dashboard auth, section 16 item 2).
-  2. Per-user keys: each team member runs `clipfinder` with their own keys (OS keychain or a config file outside the repo).
+  1. A shared server: `iris` runs on one machine that holds the keys, and the team uses its dashboard over the network (needs dashboard auth, section 16 item 2).
+  2. Per-user keys: each team member runs `iris` with their own keys (OS keychain or a config file outside the repo).
   3. A mix, for example one shared LLM key on a server and per-user source keys.
 - Things that bear on the choice: an LLM key spends money (OpenRouter returns 402 when the account runs out of credits), so a shared key means shared spending; Europeana's terms say personal keys are for individual, non-production use and can't be shared without Europeana's agreement; each source's terms should be read for key sharing before picking option 1.
 
@@ -787,7 +787,7 @@ Titles, descriptions, tags and chapter names are written by strangers. Rules:
   requests/<request_id>/assets.json    AssetStore (has absolute paths; never served)
   cache/http/<source>/<hash>           24 h response cache
   quota/youtube.json, pexels.json
-  logs/clipfinder.log                  JSON lines, rotated [DEFAULT 10 files x 10 MB]
+  logs/iris.log                  JSON lines, rotated [DEFAULT 10 files x 10 MB]
 ```
 
 ### 11.1 Ownership
@@ -911,7 +911,7 @@ type Config struct {
         ScoreEffort, SteerEffort string // "low", "medium": OpenRouter reasoning.effort and
                                       // Anthropic output_config.effort; OpenAI and DeepSeek keep their own defaults [DEFAULT]
         MaxTokens  int           // 16000                               [DEFAULT]
-        OpenRouter struct{ AppTitle, Referer, DataCollection string } // "clipfinder", "", "deny" [DEFAULT]
+        OpenRouter struct{ AppTitle, Referer, DataCollection string } // "iris", "", "deny" [DEFAULT]
     }
     Clipcut clipcut.Config        // InputRoot/OutputRoot/ClientMode copied in; rest as SPEC.md
     Limits  map[string]RateLimit  // section 8.2                       [DEFAULT]
@@ -922,11 +922,11 @@ Loaded from a JSON file given with `-config` (standard library only) **[DEFAULT 
 
 ### 13.3 Packages
 
-Module path **[DEFAULT]** `github.com/shtmthw/clipfinder`. Go 1.24+. Dependencies: `clipcut`, `golang.org/x/time/rate`, `golang.org/x/image` (draw, webp), `golang.org/x/net/html`, `github.com/anthropics/anthropic-sdk-go` (Anthropic backend only; the other three use `net/http`). Nothing else without a reason in the PR.
+Module path **[DEFAULT]** `github.com/shtmthw/Iris/iris`. Go 1.24+. Dependencies: `clipcut`, `golang.org/x/time/rate`, `golang.org/x/image` (draw, webp), `golang.org/x/net/html`, `github.com/anthropics/anthropic-sdk-go` (Anthropic backend only; the other three use `net/http`). Nothing else without a reason in the PR.
 
 ```
-clipfinder/
-  cmd/clipfinder/main.go     serve | run -request req.json (one request from the CLI, prints results.json path)
+iris/
+  cmd/iris/main.go     serve | run -request req.json (one request from the CLI, prints results.json path)
   internal/config/           Config, load, validate
   internal/secrets/          Provider, EnvProvider (dev only)
   internal/request/          Request, validation, ids, states, notes, queue, runner (stage orchestration)

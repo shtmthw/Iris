@@ -1,8 +1,8 @@
-# Iris (clipfinder) installer for Windows. No admin rights needed.
+# Iris (Iris) installer for Windows. No admin rights needed.
 #
 #   powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/shtmthw/Iris/releases/latest/download/install.ps1))) 'KEY-SERVER-URL'"
 #
-# Downloads clipfinder and ffmpeg/ffprobe 6.1.1, writes the config, and starts
+# Downloads Iris and ffmpeg/ffprobe 6.1.1, writes the config, and starts
 # the dashboard on localhost now and at every logon. Running it again updates
 # everything in place and keeps your clips. Pass -Uninstall instead of the URL
 # to remove it (your clips in %USERPROFILE%\Iris are kept).
@@ -15,7 +15,9 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = 'shtmthw/Iris'
-$FfmpegRelease = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1'
+# The download bases and the LLM address can be overridden for testing only.
+$Download = if ($env:IRIS_DOWNLOAD) { $env:IRIS_DOWNLOAD } else { "https://github.com/$Repo/releases/latest/download" }
+$FfmpegRelease = if ($env:IRIS_FFMPEG_DOWNLOAD) { $env:IRIS_FFMPEG_DOWNLOAD } else { 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1' }
 $Ports = 47812..47820
 $ScoreModel = 'meta/muse-ember-1.1:free'
 $SteerModel = 'meta/muse-ember-1.1:free'
@@ -23,8 +25,8 @@ $SteerModel = 'meta/muse-ember-1.1:free'
 $App = Join-Path $env:LOCALAPPDATA 'Iris'
 $Bin = Join-Path $App 'bin'
 $Out = Join-Path $env:USERPROFILE 'Iris'
-$Cfg = Join-Path $App 'clipfinder.json'
-$Exe = Join-Path $Bin 'clipfinder.exe'
+$Cfg = Join-Path $App 'iris.json'
+$Exe = Join-Path $Bin 'iris.exe'
 $Task = 'Iris'
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Iris.lnk'
 
@@ -33,7 +35,7 @@ function Die($m) { Write-Host "Iris install failed: $m" -ForegroundColor Red; ex
 
 function Stop-Iris {
     Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue
-    Get-Process clipfinder -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+    Get-Process iris -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
     Start-Sleep -Milliseconds 500
 }
 
@@ -74,8 +76,8 @@ Say "Installing Iris into $App"
 New-Item -ItemType Directory -Force -Path $Bin, (Join-Path $App 'in'), (Join-Path $App 'data'), $Out | Out-Null
 Stop-Iris
 
-Say 'Downloading clipfinder (windows/amd64)'
-Fetch "https://github.com/$Repo/releases/latest/download/clipfinder-windows-amd64.exe" $Exe
+Say 'Downloading iris (windows/amd64)'
+Fetch "$Download/iris-windows-amd64.exe" $Exe
 
 foreach ($tool in 'ffmpeg', 'ffprobe') {
     $path = Join-Path $Bin "$tool.exe"
@@ -117,21 +119,27 @@ $config = [ordered]@{
         max_tokens   = 16000
         openrouter   = [ordered]@{ app_title = 'Iris'; referer = ''; data_collection = 'deny' }
     }
-    clipcut                     = [ordered]@{
+}
+if ($env:IRIS_LLM_BASE_URL) { $config.llm['base_url'] = $env:IRIS_LLM_BASE_URL }
+$config += [ordered]@{
+    clipcut = [ordered]@{
         ffmpeg_path  = (Join-Path $Bin 'ffmpeg.exe')
         ffprobe_path = (Join-Path $Bin 'ffprobe.exe')
     }
-    keys                        = [ordered]@{ server_url = $ServerUrl; cache_fetched = $true }
+    keys    = [ordered]@{ server_url = $ServerUrl; file = (Join-Path $App 'keys.json'); cache_fetched = $true }
 }
 # UTF-8 without a byte-order mark: Windows PowerShell's Set-Content would add one.
 [IO.File]::WriteAllText($Cfg, ($config | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 
 Say 'Checking the configuration'
 & $Exe check -config $Cfg
-if ($LASTEXITCODE -ne 0) { Die 'clipfinder rejected the configuration' }
+if ($LASTEXITCODE -ne 0) { Die 'iris rejected the configuration' }
 
 Say 'Starting Iris now and at every logon'
-$runArgs = "serve -config `"$Cfg`""
+# supervise restarts serve whenever it exits: Task Scheduler only retries a
+# failed launch, not a program that crashed.
+$runArgs = "supervise -config `"$Cfg`""
+$Mode = Join-Path $App 'data\autostart.txt'
 $registered = $false
 try {
     $action = New-ScheduledTaskAction -Execute $Exe -Argument $runArgs -WorkingDirectory $App
@@ -143,6 +151,19 @@ try {
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $Task
     $registered = $true
+    Set-Content -Path $Mode -Value 'task'
+    # A logon task can't always start outside a desktop session (remote or
+    # service sessions); start Iris directly then, and the task still runs
+    # at the next logon.
+    $running = $false
+    for ($i = 0; $i -lt 10 -and -not $running; $i++) {
+        Start-Sleep 1
+        $running = [bool](Get-Process iris -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })
+    }
+    if (-not $running) {
+        Start-Process -FilePath $Exe -ArgumentList $runArgs -WorkingDirectory $App -WindowStyle Hidden
+        Set-Content -Path $Mode -Value 'task-registered-started-directly'
+    }
 } catch {
     Say "Scheduled task not allowed here; using the Startup folder instead"
 }
@@ -155,6 +176,7 @@ if (-not $registered) {
     $lnk.WindowStyle = 7
     $lnk.Save()
     Start-Process -FilePath $Exe -ArgumentList $runArgs -WorkingDirectory $App -WindowStyle Hidden
+    Set-Content -Path $Mode -Value 'startup-folder'
 }
 
 $Url = "http://127.0.0.1:$Port"
@@ -163,7 +185,7 @@ $up = $false
 for ($i = 0; $i -lt 60; $i++) {
     try { Invoke-WebRequest -UseBasicParsing -Uri "$Url/" -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 }
 }
-if (-not $up) { Die "the dashboard did not start; its log is in $App\data\logs\clipfinder.log" }
+if (-not $up) { Die "the dashboard did not start; its log is in $App\data\logs\iris.log" }
 
 Say "Iris is running: $Url   (clips are saved in $Out)"
-Start-Process $Url
+if (-not $env:IRIS_NO_BROWSER) { Start-Process $Url }

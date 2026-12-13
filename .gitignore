@@ -5,9 +5,9 @@ testdata/fixtures/
 /bin/
 *.test
 *.out
-/clipfinder/clipfinder
+/iris/iris
 
-# API keys: never commit (clipfinder/KEY-ROUTING.md 4.3)
+# API keys: never commit (iris/KEY-ROUTING.md 4.3)
 keys.json
 # Rust build output
 /keyserver/target/

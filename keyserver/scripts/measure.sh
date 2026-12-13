@@ -15,7 +15,7 @@ echo "binary: $size bytes ($((size / 1024)) KiB)"
 
 tmp=$(mktemp -d)
 trap 'kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-cp ../clipfinder/keys.example.json "$tmp/keys.json"
+cp ../iris/keys.example.json "$tmp/keys.json"
 chmod 600 "$tmp/keys.json"
 port=$((20000 + RANDOM % 20000))
 "$bin" --file "$tmp/keys.json" --listen "127.0.0.1:$port" 2>/dev/null &

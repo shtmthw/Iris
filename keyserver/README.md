@@ -1,6 +1,6 @@
 # keyserver
 
-Serves clipfinder's key document to the team with a plain GET. The spec is [`../clipfinder/KEY-SERVER.md`](../clipfinder/KEY-SERVER.md), and the document format is `KEY-ROUTING.md` section 3. Standard library only, one thread, one connection at a time.
+Serves Iris's key document to the team with a plain GET. The spec is [`../iris/KEY-SERVER.md`](../iris/KEY-SERVER.md), and the document format is `KEY-ROUTING.md` section 3. Standard library only, one thread, one connection at a time.
 
 ```
 keyserver --file <path> [--listen 127.0.0.1:8790] [--path /keys] [--allow-non-loopback]
@@ -17,10 +17,10 @@ Build under a memory cap, as with everything on Matt's machine:
 ```sh
 systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 cargo build --release
 install -Dm755 target/release/keyserver ~/.local/bin/keyserver
-mkdir -p ~/.config/clipfinder-keyserver && chmod 700 ~/.config/clipfinder-keyserver
-cp ../clipfinder/keys.example.json ~/.config/clipfinder-keyserver/keys.json   # then fill in the keys
-chmod 600 ~/.config/clipfinder-keyserver/keys.json
-keyserver --check --file ~/.config/clipfinder-keyserver/keys.json
+mkdir -p ~/.config/iris-keyserver && chmod 700 ~/.config/iris-keyserver
+cp ../iris/keys.example.json ~/.config/iris-keyserver/keys.json   # then fill in the keys
+chmod 600 ~/.config/iris-keyserver/keys.json
+keyserver --check --file ~/.config/iris-keyserver/keys.json
 
 install -Dm644 keyserver.service ~/.config/systemd/user/keyserver.service
 systemctl --user daemon-reload
@@ -29,13 +29,13 @@ loginctl enable-linger "$USER"
 curl -s http://127.0.0.1:6969/healthz
 ```
 
-The unit file here listens on **127.0.0.1:6969** (Matt's choice) and serves `/keys`. On Matt's machine, the installed copy (`~/.config/systemd/user/keyserver.service`) also has `--path /k-<32 random hex>`: the repo is public, so the key path is a secret kept only there and in `~/.config/clipfinder-keyserver/server-url` (mode 600). `/keys` answers 404. To change the secret, edit `--path` in the installed unit, run `systemctl --user daemon-reload && systemctl --user restart keyserver`, update `server-url`, and send the team a new install command. Teammates' installs keep their cached keys until then.
+The unit file here listens on **127.0.0.1:6969** (Matt's choice) and serves `/keys`. On Matt's machine, the installed copy (`~/.config/systemd/user/keyserver.service`) also has `--path /k-<32 random hex>`: the repo is public, so the key path is a secret kept only there and in `~/.config/iris-keyserver/server-url` (mode 600). `/keys` answers 404. To change the secret, edit `--path` in the installed unit, run `systemctl --user daemon-reload && systemctl --user restart keyserver`, update `server-url`, and send the team a new install command. Teammates' installs keep their cached keys until then.
 
 Teammates don't edit anything. They run the one-line installer (`../install/README.md`) with that URL.
 
 ## Tunnel on anon14none.dpdns.org
 
-Installed on Matt's machine 2026-12-13: `keyserver.service` (user service, linger on) answers on `127.0.0.1:6969` from `~/.config/clipfinder-keyserver/keys.json`. Matt's own `~/clipfinder.json` uses the server URL and falls back to that same file (`keys.file`, `cache_fetched: false`), so it works without the tunnel.
+Installed on Matt's machine 2026-12-13: `keyserver.service` (user service, linger on) answers on `127.0.0.1:6969` from `~/.config/iris-keyserver/keys.json`. Matt's own `~/iris.json` uses the server URL and falls back to that same file (`keys.file`, `cache_fetched: false`), so it works without the tunnel.
 
 The domain's nameservers were ClouDNS (`ns71-74.cloudns.*`, checked 2026-12-13), not Cloudflare. A named tunnel's hostname must be in a Cloudflare zone, so section 9's "nameservers already point to Cloudflare" doesn't hold yet. `dpdns.org` is on the Public Suffix List, so Cloudflare accepts `anon14none.dpdns.org` as a domain of its own:
 
@@ -43,9 +43,11 @@ The domain's nameservers were ClouDNS (`ns71-74.cloudns.*`, checked 2026-12-13),
 2. DigitalPlat dashboard → the domain → nameservers → replace the ClouDNS ones with Cloudflare's two. Wait until Cloudflare shows the zone as Active.
 3. Cloudflare → Security → Bots: Bot Fight Mode off, and no custom rule that challenges `keys.anon14none.dpdns.org`.
 4. `cloudflared tunnel login`, choosing `anon14none.dpdns.org` in the browser.
-5. `scripts/setup-tunnel.sh anon14none.dpdns.org`: creates tunnel `clipfinder-keys`, writes `~/.cloudflared/config.yml`, adds the DNS record, starts `cloudflared-keys.service` and waits for `https://keys.anon14none.dpdns.org/healthz`.
+5. `scripts/setup-tunnel.sh anon14none.dpdns.org`: creates tunnel `iris-keys`, writes `~/.cloudflared/config.yml`, adds the DNS record, starts `cloudflared-keys.service` and waits for `https://keys.anon14none.dpdns.org/healthz`.
 
-**Live since 2026-12-13.** The zone turned Active and Universal SSL was issued about 6 minutes after the tunnel was created. From outside, the secret key URL returns the file byte for byte (`application/json`, `cf-cache-status: DYNAMIC`, no challenge), and clipfinder logs "Keys from the key server". Plain `http://` is served too, so turn on SSL/TLS → Edge Certificates → **Always Use HTTPS** in Cloudflare. clipfinder itself only uses https.
+**Live since 2026-12-13.** The zone turned Active and Universal SSL was issued about 6 minutes after the tunnel was created. From outside, the secret key URL returns the file byte for byte (`application/json`, `cf-cache-status: DYNAMIC`, no challenge), and Iris logs "Keys from the key server". Plain `http://` is served too, so turn on SSL/TLS → Edge Certificates → **Always Use HTTPS** in Cloudflare. Iris itself only uses https.
+
+**Tunnel name:** the tunnel created on 2026-12-13 is still called `clipfinder-keys` in Cloudflare (the rename to Iris came later). The name is internal and only matters to `cloudflared`. To rename it, run `scripts/setup-tunnel.sh anon14none.dpdns.org`: it creates `iris-keys` and points the DNS record at it. Then `cloudflared tunnel delete clipfinder-keys`.
 
 cloudflared runs as a **user** service (`cloudflared.service` here, installed as `cloudflared-keys.service`) instead of section 9's `sudo cloudflared service install`, so no root is needed. Linger keeps it running while logged out.
 

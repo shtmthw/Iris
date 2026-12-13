@@ -1,6 +1,6 @@
 # Installing Iris
 
-One command installs Iris (clipfinder), keeps it running in the background on your computer, and starts it again every time the computer starts. Nothing needs configuring: the API keys come from Matt's key server.
+One command installs Iris (Iris), keeps it running in the background on your computer, and starts it again every time the computer starts. Nothing needs configuring: the API keys come from Matt's key server.
 
 Matt sends you the command with the key server address already filled in. It looks like this, with `KEY-SERVER-URL` replaced:
 
@@ -28,16 +28,16 @@ When it finishes, the dashboard opens at **http://127.0.0.1:47812**. If somethin
 | Program | `%LOCALAPPDATA%\Iris` | `~/Library/Application Support/Iris` | `~/.local/share/iris` |
 | Clips and images | `%USERPROFILE%\Iris` | `~/Iris` | `~/Iris` |
 | Starts at | logon (scheduled task `Iris`, restarted if it stops; the Startup folder if tasks aren't allowed) | login (LaunchAgent `org.shtmthw.iris`, kept alive) | boot (systemd user service `iris` with linger; login if linger isn't allowed; XDG autostart without systemd) |
-| Log | `%LOCALAPPDATA%\Iris\data\logs\clipfinder.log` | `.../Iris/data/logs/clipfinder.log` | `~/.local/share/iris/data/logs/clipfinder.log` |
+| Log | `%LOCALAPPDATA%\Iris\data\logs\iris.log` | `.../Iris/data/logs/iris.log` | `~/.local/share/iris/data/logs/iris.log` |
 
-It downloads clipfinder from this repo's latest release, plus ffmpeg and ffprobe 6.1.1 from [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1), which clipcut needs. The config is written for you; everyone uses the same model settings as Matt. The keys are fetched from the key server at start and every 10 minutes, and a copy is kept (readable only by you), so Iris still starts when Matt's PC is off.
+It downloads Iris from this repo's latest release, plus ffmpeg and ffprobe 6.1.1 from [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1), which clipcut needs. The config is written for you; everyone uses the same model settings as Matt. The keys are fetched from the key server at start and every 10 minutes, and a copy is kept in the program folder as `keys.json` (readable only by you), so Iris still starts when Matt's PC is off. Uninstalling removes it.
 
 No admin rights are needed on any system.
 
 ## For Matt
 
 - **Publishing a version:** commit, then `scripts/release.sh v0.2.0 "what changed"`. It builds all five platforms and creates the GitHub release. Teammates get it the next time they run the install command.
-- **The commands to send** are printed by `keyserver/scripts/team-command.sh`. The key server URL is in `~/.config/clipfinder-keyserver/server-url`. It is secret: anyone with it gets every key, so never commit it, and share the command only privately.
+- **The commands to send** are printed by `keyserver/scripts/team-command.sh`. The key server URL is in `~/.config/iris-keyserver/server-url`. It is secret: anyone with it gets every key, so never commit it, and share the command only privately.
 - **The default model** is in `SCORE_MODEL`/`STEER_MODEL` at the top of `install.sh` and `$ScoreModel`/`$SteerModel` in `install.ps1`. After changing them, release, and teammates rerun the command.
 
 ## Tested

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 domain=${1:?usage: setup-tunnel.sh <domain> [subdomain]}
 host="${2:-keys}.$domain"
-name=clipfinder-keys
+name=iris-keys
 cfdir="$HOME/.cloudflared"
 
 [ -f "$cfdir/cert.pem" ] || { echo "No $cfdir/cert.pem: run 'cloudflared tunnel login' and pick $domain first." >&2; exit 1; }

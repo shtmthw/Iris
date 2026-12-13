@@ -1,4 +1,4 @@
-//! keyserver answers `GET /keys` with the clipfinder key document, byte for
+//! keyserver answers `GET /keys` with the Iris key document, byte for
 //! byte, and nothing else (KEY-SERVER.md). One thread, one connection at a
 //! time, standard library only.
 

@@ -1,9 +1,9 @@
 [Unit]
-Description=clipfinder key server
+Description=Iris key server
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/keyserver --file %h/.config/clipfinder-keyserver/keys.json --listen 127.0.0.1:6969
+ExecStart=%h/.local/bin/keyserver --file %h/.config/iris-keyserver/keys.json --listen 127.0.0.1:6969
 Restart=always
 RestartSec=2
 MemoryMax=16M

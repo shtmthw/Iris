@@ -1,0 +1,159 @@
+# VM tests on GitHub's hosted virtual machines: Linux, Windows and macOS.
+#
+# installer-e2e: builds Iris and the key server on each VM, serves fake keys
+#   through a Cloudflare quick tunnel (real https), runs the real installer and
+#   checks it acts as promised (install/test/e2e.sh and e2e.ps1).
+# unit-tests: every Go and Rust test suite, with ffmpeg 6.1.1 (the version the
+#   installers bundle).
+#
+# macOS must be Tahoe 26.7.3 (Matt, 2026-12-13). GitHub's macos-26 image may
+# lag behind; the job then still runs every test but fails at the end with the
+# version it found. To use another macOS machine, for example a self-hosted
+# runner in a 26.7.3 VM, set the repository variable MACOS_RUNNER to its label.
+# No secrets are used: every key here is fake.
+name: VM tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MACOS_REQUIRED: "26.7.3"
+  FFMPEG_RELEASE: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+
+jobs:
+  installer-e2e:
+    name: installer e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, runner: ubuntu-24.04 }
+          - { os: windows, runner: windows-2025 }
+          - { os: macos, runner: macos-26 }
+    runs-on: ${{ matrix.os == 'macos' && (vars.MACOS_RUNNER || 'macos-26') || matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: VM details
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            macos) echo "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)" ;;
+            linux) . /etc/os-release; echo "$PRETTY_NAME, $(uname -m)" ;;
+            windows) powershell -NoProfile -c '[Environment]::OSVersion.VersionString' ;;
+          esac
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: iris/go.mod
+          cache-dependency-path: iris/go.sum
+
+      - name: Build Iris for this VM
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp install/install.sh install/install.ps1 dist/
+          goos=$(go env GOOS) goarch=$(go env GOARCH) ext= ldflags="-s -w"
+          if [ "$goos" = windows ]; then ext=.exe; ldflags="$ldflags -H=windowsgui"; fi
+          cd iris && CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "../dist/iris-$goos-$goarch$ext" ./cmd/iris
+          ls -l ../dist
+
+      - name: Build the key server
+        run: cargo build --release --manifest-path keyserver/Cargo.toml
+
+      - name: Get cloudflared
+        shell: bash
+        run: |
+          base=https://github.com/cloudflare/cloudflared/releases/latest/download
+          mkdir -p "$RUNNER_TEMP/cf"
+          case "${{ matrix.os }}" in
+            linux) curl -fsSL -o "$RUNNER_TEMP/cf/cloudflared" "$base/cloudflared-linux-amd64"; chmod +x "$RUNNER_TEMP/cf/cloudflared" ;;
+            macos) curl -fsSL "$base/cloudflared-darwin-arm64.tgz" | tar xz -C "$RUNNER_TEMP/cf" ;;
+            windows) curl -fsSL -o "$RUNNER_TEMP/cf/cloudflared.exe" "$base/cloudflared-windows-amd64.exe" ;;
+          esac
+
+      - name: Start a systemd user manager (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          uid=$(id -u)
+          for i in $(seq 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
+
+      - name: Installer end-to-end (Linux, macOS)
+        if: matrix.os != 'windows'
+        run: install/test/e2e.sh dist keyserver/target/release/keyserver "$RUNNER_TEMP/cf/cloudflared"
+
+      - name: Installer end-to-end (Windows)
+        if: matrix.os == 'windows'
+        shell: powershell
+        run: install\test\e2e.ps1 dist keyserver\target\release\keyserver.exe "$env:RUNNER_TEMP\cf\cloudflared.exe"
+
+      - name: Require macOS Tahoe ${{ env.MACOS_REQUIRED }}
+        if: always() && matrix.os == 'macos'
+        run: |
+          v=$(sw_vers -productVersion)
+          if [ "$v" != "$MACOS_REQUIRED" ]; then
+            echo "::error::This VM runs macOS $v ($(sw_vers -buildVersion)); the tests must run on $MACOS_REQUIRED. GitHub's macos-26 image hasn't caught up yet, or set MACOS_RUNNER to a runner on $MACOS_REQUIRED."
+            exit 1
+          fi
+          echo "macOS $v as required"
+
+  unit-tests:
+    name: unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, runner: ubuntu-24.04, ff: linux-x64, race: "-race" }
+          - { os: windows, runner: windows-2025, ff: win32-x64, race: "" }
+          - { os: macos, runner: macos-26, ff: darwin-arm64, race: "-race" }
+    runs-on: ${{ matrix.os == 'macos' && (vars.MACOS_RUNNER || 'macos-26') || matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: iris/go.mod
+          cache-dependency-path: iris/go.sum
+
+      - name: ffmpeg 6.1.1
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/ffmpeg"; mkdir -p "$d"
+          ext=; [ "${{ matrix.os }}" = windows ] && ext=.exe
+          for t in ffmpeg ffprobe; do
+            curl -fsSL "$FFMPEG_RELEASE/$t-${{ matrix.ff }}.gz" | gunzip > "$d/$t$ext"
+            chmod +x "$d/$t$ext"
+          done
+          echo "$d" >> "$GITHUB_PATH"
+          "$d/ffmpeg$ext" -hide_banner -version | head -1
+
+      - name: clipcut (root module)
+        shell: bash
+        run: go vet ./... && go test ${{ matrix.race }} -count=1 ./...
+
+      - name: Iris
+        shell: bash
+        working-directory: iris
+        run: go vet ./... && go test ${{ matrix.race }} -count=1 ./...
+
+      - name: key server
+        run: cargo test --manifest-path keyserver/Cargo.toml
+
+      - name: Require macOS Tahoe ${{ env.MACOS_REQUIRED }}
+        if: always() && matrix.os == 'macos'
+        run: |
+          v=$(sw_vers -productVersion)
+          if [ "$v" != "$MACOS_REQUIRED" ]; then
+            echo "::error::This VM runs macOS $v; the tests must run on $MACOS_REQUIRED."
+            exit 1
+          fi

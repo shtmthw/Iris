@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds clipfinder for every platform and publishes a GitHub release with the
+# Builds Iris for every platform and publishes a GitHub release with the
 # two installers. Teammates' install command always fetches the latest one.
 #
 #   scripts/release.sh v0.2.0 "What changed"
@@ -12,7 +12,7 @@ notes=${2:-"Iris $tag"}
 
 dist=$(mktemp -d)
 trap 'rm -rf "$dist"' EXIT
-cd clipfinder
+cd iris
 for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
   os=${t%/*} arch=${t#*/} ext= ldflags="-s -w"
   if [ "$os" = windows ]; then ext=.exe; ldflags="$ldflags -H=windowsgui"; fi  # no console window
@@ -20,7 +20,7 @@ for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
   # Memory cap: the Anthropic SDK build can exhaust RAM on this machine.
   systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 \
     env CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOMEMLIMIT=2GiB GOMAXPROCS=2 GOFLAGS="-p=1 -gcflags=all=-c=1" \
-    go build -trimpath -ldflags "$ldflags" -o "$dist/clipfinder-$os-$arch$ext" ./cmd/clipfinder
+    go build -trimpath -ldflags "$ldflags" -o "$dist/iris-$os-$arch$ext" ./cmd/iris
 done
 cd ..
 cp install/install.sh install/install.ps1 "$dist/"

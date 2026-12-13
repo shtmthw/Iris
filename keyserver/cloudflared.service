@@ -1,7 +1,7 @@
 # User-level cloudflared for the key tunnel: no root needed (KEY-SERVER.md 9,
 # step 7 uses a system service instead). Installed by scripts/setup-tunnel.sh.
 [Unit]
-Description=Cloudflare Tunnel for the clipfinder key server
+Description=Cloudflare Tunnel for the Iris key server
 After=network-online.target keyserver.service
 Wants=network-online.target
 

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Iris (clipfinder) installer for Linux and macOS.
+# Iris (Iris) installer for Linux and macOS.
 #
 #   curl -fsSL https://github.com/shtmthw/Iris/releases/latest/download/install.sh | sh -s -- '<key server URL>'
 #
-# Downloads clipfinder and ffmpeg/ffprobe 6.1.1, writes the config, and starts
+# Downloads Iris and ffmpeg/ffprobe 6.1.1, writes the config, and starts
 # the dashboard on localhost now and at every login/boot. Running it again
 # updates everything in place and keeps your clips. Matt gives the team the
 # key server URL; it is never stored in the repo.
@@ -35,7 +35,7 @@ case "$(uname -m)" in
 esac
 OUT="$HOME/Iris"
 BIN="$APP/bin"
-CFG="$APP/clipfinder.json"
+CFG="$APP/iris.json"
 LABEL="org.shtmthw.iris"
 UNIT="$HOME/.config/systemd/user/iris.service"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -46,7 +46,7 @@ stop_service() {
   elif [ "$goos" = darwin ]; then
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   fi
-  pkill -f "$BIN/clipfinder serve" 2>/dev/null || true
+  pkill -f "$BIN/iris serve" 2>/dev/null || true
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
@@ -83,9 +83,9 @@ say "Installing Iris into $APP"
 mkdir -p "$BIN" "$APP/in" "$APP/data" "$OUT"
 stop_service
 
-say "Downloading clipfinder ($goos/$goarch)"
-fetch "$DOWNLOAD/clipfinder-$goos-$goarch" "$BIN/clipfinder"
-chmod 755 "$BIN/clipfinder"
+say "Downloading iris ($goos/$goarch)"
+fetch "$DOWNLOAD/iris-$goos-$goarch" "$BIN/iris"
+chmod 755 "$BIN/iris"
 
 for tool in ffmpeg ffprobe; do
   if [ -x "$BIN/$tool" ] && "$BIN/$tool" -version 2>/dev/null | head -1 | grep -q 'version 6\.1\.1'; then
@@ -116,6 +116,12 @@ json() { # escape a string for JSON
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
+LLM_BASE=""
+if [ -n "${IRIS_LLM_BASE_URL:-}" ]; then   # testing only: a stand-in for OpenRouter
+  LLM_BASE="
+    \"base_url\": \"$(json "$IRIS_LLM_BASE_URL")\","
+fi
+
 say "Writing the configuration (dashboard on port $PORT)"
 umask 077
 cat > "$CFG.tmp" <<EOF
@@ -135,7 +141,7 @@ cat > "$CFG.tmp" <<EOF
     "steer_model": "$STEER_MODEL",
     "score_effort": "low",
     "steer_effort": "medium",
-    "max_tokens": 16000,
+    "max_tokens": 16000,$LLM_BASE
     "openrouter": {"app_title": "Iris", "referer": "", "data_collection": "deny"}
   },
   "clipcut": {
@@ -144,6 +150,7 @@ cat > "$CFG.tmp" <<EOF
   },
   "keys": {
     "server_url": "$(json "$SERVER_URL")",
+    "file": "$(json "$APP/keys.json")",
     "cache_fetched": true
   }
 }
@@ -152,7 +159,7 @@ mv "$CFG.tmp" "$CFG"
 umask 022
 
 say "Checking the configuration"
-"$BIN/clipfinder" check -config "$CFG" || die "clipfinder rejected the configuration"
+"$BIN/iris" check -config "$CFG" || die "iris rejected the configuration"
 
 say "Starting Iris now and at every login"
 if [ "$goos" = linux ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
@@ -164,7 +171,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart="$BIN/clipfinder" serve -config "$CFG"
+ExecStart="$BIN/iris" serve -config "$CFG"
 Restart=always
 RestartSec=5
 
@@ -183,11 +190,11 @@ elif [ "$goos" = linux ]; then
 [Desktop Entry]
 Type=Application
 Name=Iris
-Exec="$BIN/clipfinder" serve -config "$CFG"
+Exec="$BIN/iris" serve -config "$CFG"
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOF
-  nohup "$BIN/clipfinder" serve -config "$CFG" >/dev/null 2>&1 &
+  nohup "$BIN/iris" serve -config "$CFG" >/dev/null 2>&1 &
 else
   mkdir -p "$(dirname "$PLIST")"
   cat > "$PLIST" <<EOF
@@ -198,7 +205,7 @@ else
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$BIN/clipfinder</string><string>serve</string><string>-config</string><string>$CFG</string>
+    <string>$BIN/iris</string><string>serve</string><string>-config</string><string>$CFG</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -215,11 +222,12 @@ say "Waiting for the dashboard"
 i=0
 until curl -fs -o /dev/null "$URL/"; do
   i=$((i + 1))
-  [ $i -lt 60 ] || die "the dashboard did not start; its log is in $APP/data/logs/clipfinder.log"
+  [ $i -lt 60 ] || die "the dashboard did not start; its log is in $APP/data/logs/iris.log"
   sleep 1
 done
 
 say "Iris is running: $URL   (clips are saved in $OUT)"
-if [ "$goos" = darwin ]; then open "$URL" 2>/dev/null || true
+if [ -n "${IRIS_NO_BROWSER:-}" ]; then :
+elif [ "$goos" = darwin ]; then open "$URL" 2>/dev/null || true
 else (xdg-open "$URL" >/dev/null 2>&1 &) || true
 fi

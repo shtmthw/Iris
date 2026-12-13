@@ -1,0 +1,392 @@
+// Package config loads and validates Iris's JSON configuration
+// (PIPELINE.md 13.2). Secrets are never in this file.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/iris/internal/keys"
+	"github.com/shtmthw/Iris/iris/internal/request"
+	"github.com/shtmthw/Iris/iris/internal/sources"
+)
+
+// Duration is a time.Duration written as "18s" in JSON.
+type Duration time.Duration
+
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string like \"18s\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// RateLimit is one source's limits (section 8.2).
+type RateLimit struct {
+	Every       Duration `json:"every"`
+	Burst       int      `json:"burst"`
+	Concurrency int      `json:"concurrency"`
+}
+
+// OpenRouterOptions are OpenRouter-only request settings.
+type OpenRouterOptions struct {
+	AppTitle       string `json:"app_title"`
+	Referer        string `json:"referer"`
+	DataCollection string `json:"data_collection"`
+}
+
+// LLM is the backend configuration.
+type LLM struct {
+	Backend     string            `json:"backend"` // "openrouter" | "anthropic" | "openai" | "deepseek"
+	ScoreModel  string            `json:"score_model"`
+	SteerModel  string            `json:"steer_model"`
+	ScoreEffort string            `json:"score_effort"`
+	SteerEffort string            `json:"steer_effort"`
+	MaxTokens   int               `json:"max_tokens"`
+	BaseURL     string            `json:"base_url,omitempty"` // override, e.g. a gateway
+	OpenRouter  OpenRouterOptions `json:"openrouter"`
+	// For OpenAI (no capability endpoint is used): whether the configured
+	// models take images. Steering needs it.
+	ImageInput bool `json:"image_input,omitempty"`
+}
+
+// ClipcutOptions are the clipcut settings the JSON file may override.
+// InputRoot, OutputRoot and ClientMode are copied in from Config.
+type ClipcutOptions struct {
+	FFmpegPath        string  `json:"ffmpeg_path,omitempty"`
+	FFprobePath       string  `json:"ffprobe_path,omitempty"`
+	MaxCutsPerRequest int     `json:"max_cuts_per_request,omitempty"`
+	MaxInputDuration  float64 `json:"max_input_duration,omitempty"`
+	Concurrency       int     `json:"concurrency,omitempty"`
+}
+
+// FormDefaults are the [DEFAULT] request values (section 3.1).
+type FormDefaults struct {
+	Orientation       string  `json:"orientation"`
+	VideoMinShortSide int     `json:"video_min_short_side"`
+	ImageMinShortSide int     `json:"image_min_short_side"`
+	ClipMin           float64 `json:"clip_min"`
+	ClipMax           float64 `json:"clip_max"`
+	VideoMaxResults   int     `json:"video_max_results"`
+	ImageMaxResults   int     `json:"image_max_results"`
+	ClipsPerAsset     int     `json:"clips_per_asset"`
+}
+
+// Keys configures where API keys come from and how long calls wait for a
+// rate-limited key (KEY-ROUTING.md section 4). The server URL is not a key
+// and may live here; the keys themselves never do.
+type Keys struct {
+	ServerURL     string              `json:"server_url"`      // e.g. "https://keys.example.com/keys"; "" = no key server
+	File          string              `json:"file"`            // "" = os.UserConfigDir()/iris/keys.json
+	CacheFetched  bool                `json:"cache_fetched"`   // save fetched keys to File [DEFAULT true]
+	Refresh       Duration            `json:"refresh"`         // re-fetch interval [DEFAULT 10m]
+	SourceMaxWait Duration            `json:"source_max_wait"` // [DEFAULT 30s]
+	LLMMaxWait    Duration            `json:"llm_max_wait"`    // [DEFAULT 60s]
+	SteerPinWait  Duration            `json:"steer_pin_wait"`  // [DEFAULT 60s]
+	Cooldown      map[string]Duration `json:"cooldown"`        // per service, when the API gives no hint
+}
+
+// Config is the whole configuration.
+type Config struct {
+	InputRoot  string `json:"input_root"`
+	OutputRoot string `json:"output_root"`
+	DataRoot   string `json:"data_root"`
+	Listen     string `json:"listen"`
+
+	ContactURL   string `json:"contact_url"`
+	ContactEmail string `json:"contact_email"`
+
+	ClientMode bool `json:"client_mode"`
+	// KeepUnknownLicenceVideos keeps videos whose licence is unknown (Matt,
+	// 2026-12-13), flagged licence_unknown. Off by default (PIPELINE.md 4.3).
+	KeepUnknownLicenceVideos bool                           `json:"keep_unknown_licence_videos"`
+	DefaultSources           map[sources.MediaType][]string `json:"default_sources"`
+	DisabledSources          []string                       `json:"disabled_sources"`
+	SourcePriority           []string                       `json:"source_priority"`
+	PageSize                 int                            `json:"page_size"`
+	CommonsFiletypeKeyword   bool                           `json:"commons_filetype_keyword"`
+	Form                     FormDefaults                   `json:"form"`
+
+	MaxConcurrentRequests int     `json:"max_concurrent_requests"`
+	MaxSourceDuration     float64 `json:"max_source_duration"`
+	MaxScoredPerType      int     `json:"max_scored_per_type"`
+	ScoreBatchSize        int     `json:"score_batch_size"`
+	ScoreConcurrency      int     `json:"score_concurrency"`
+	ScoreWithThumbnails   bool    `json:"score_with_thumbnails"`
+	KeepThreshold         int     `json:"keep_threshold"`
+	MaxDiscovery          int     `json:"max_discovery"`
+	TargetShortSide       int     `json:"target_short_side"`
+	MaxVideoBytes         int64   `json:"max_video_bytes"`
+	MaxImageBytes         int64   `json:"max_image_bytes"`
+	MaxImagePixels        int64   `json:"max_image_pixels"`
+	ThumbSize             int     `json:"thumb_size"`
+	CutConcurrency        int     `json:"cut_concurrency"`
+	CutMaxRounds          int     `json:"cut_max_rounds"`
+	CutMaxFrames          int     `json:"cut_max_frames"`
+	FetchConcurrency      int     `json:"fetch_concurrency"`
+
+	LLM     LLM                  `json:"llm"`
+	Keys    Keys                 `json:"keys"`
+	Clipcut ClipcutOptions       `json:"clipcut"`
+	Limits  map[string]RateLimit `json:"limits"`
+}
+
+// Default models per backend [DEFAULT]. OpenAI has none on purpose.
+var DefaultModels = map[string]string{
+	"openrouter": "anthropic/claude-opus-5.5",
+	"anthropic":  "claude-opus-5-5",
+	"deepseek":   "deepseek-flash",
+}
+
+// Default returns the configuration with every [DEFAULT] filled in.
+func Default() Config {
+	return Config{
+		Listen:     "127.0.0.1:8787",
+		ClientMode: true,
+		DefaultSources: map[sources.MediaType][]string{
+			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.InternetArchive, sources.Europeana, sources.YouTube},
+			sources.Image: {sources.Pexels, sources.Pixabay, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.Openverse},
+		},
+		DisabledSources:        []string{sources.Europeana}, // until a project key exists (16, item 5)
+		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Coverr, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.InternetArchive, sources.Openverse},
+		PageSize:               30,
+		CommonsFiletypeKeyword: true,
+		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1000, ClipMin: 3, ClipMax: 15,
+			VideoMaxResults: 10, ImageMaxResults: 20, ClipsPerAsset: 2},
+		MaxConcurrentRequests: 1,
+		MaxSourceDuration:     1800,
+		MaxScoredPerType:      150,
+		ScoreBatchSize:        10,
+		ScoreConcurrency:      4,
+		KeepThreshold:         60,
+		MaxDiscovery:          5,
+		TargetShortSide:       1080,
+		MaxVideoBytes:         2 << 30,
+		MaxImageBytes:         50_000_000,
+		MaxImagePixels:        50_000_000,
+		ThumbSize:             480,
+		CutConcurrency:        2,
+		CutMaxRounds:          15,
+		CutMaxFrames:          32,
+		FetchConcurrency:      2,
+		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", MaxTokens: 16000,
+			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
+		Keys: Keys{CacheFetched: true, Refresh: Duration(10 * time.Minute), SourceMaxWait: Duration(30 * time.Second),
+			LLMMaxWait: Duration(60 * time.Second), SteerPinWait: Duration(60 * time.Second)},
+		Limits: map[string]RateLimit{
+			sources.Pexels:            {Every: Duration(18 * time.Second), Burst: 10, Concurrency: 2},
+			sources.Pixabay:           {Every: Duration(600 * time.Millisecond), Burst: 5, Concurrency: 2},
+			sources.Commons:           {Every: Duration(200 * time.Millisecond), Burst: 1, Concurrency: 1},
+			"wikimedia_commons_media": {Concurrency: 2},
+			sources.NASA:              {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
+			sources.InternetArchive:   {Every: Duration(time.Second), Burst: 1, Concurrency: 2},
+			sources.Europeana:         {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
+			sources.YouTube:           {Concurrency: 1},
+			// Demo keys: 50 requests an hour for Coverr and Unsplash; Openverse
+			// anonymous: 100 a minute, 1000 a day (all read 2026-12-13).
+			sources.Coverr:    {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
+			sources.Unsplash:  {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
+			sources.Openverse: {Every: Duration(time.Second), Burst: 5, Concurrency: 2},
+		},
+	}
+}
+
+// Load reads a JSON config over the defaults. Unknown keys are errors.
+func Load(path string) (Config, error) {
+	c := Default()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("config %s: %w", path, err)
+	}
+	c.fillModels()
+	return c, nil
+}
+
+func (c *Config) fillModels() {
+	if c.LLM.ScoreModel == "" {
+		c.LLM.ScoreModel = DefaultModels[c.LLM.Backend]
+	}
+	if c.LLM.SteerModel == "" {
+		c.LLM.SteerModel = DefaultModels[c.LLM.Backend]
+	}
+}
+
+// Validate checks the roots and the LLM settings. Warnings are returned for
+// things that work but deserve a look.
+func (c *Config) Validate() (warnings []string, err error) {
+	c.fillModels()
+	var problems []string
+	roots := map[string]*string{"input_root": &c.InputRoot, "output_root": &c.OutputRoot, "data_root": &c.DataRoot}
+	for name, p := range roots {
+		if *p == "" {
+			problems = append(problems, name+" is required")
+			continue
+		}
+		abs, err := filepath.Abs(*p)
+		if err == nil {
+			abs, err = filepath.EvalSymlinks(abs)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		*p = abs
+		if err := writable(abs); err != nil {
+			problems = append(problems, fmt.Sprintf("%s is not writable: %v", name, err))
+		}
+	}
+	if len(problems) == 0 {
+		in, out := c.InputRoot, c.OutputRoot
+		if in == out || within(in, out) || within(out, in) {
+			problems = append(problems, "input_root and output_root must be different directories, neither inside the other")
+		}
+		if within(c.DataRoot, c.OutputRoot) || c.DataRoot == c.OutputRoot {
+			problems = append(problems, "data_root must not be inside output_root (assets.json holds absolute paths)")
+		}
+	}
+	switch c.LLM.Backend {
+	case "openrouter", "anthropic", "deepseek":
+	case "openai":
+		if c.LLM.ScoreModel == "" || c.LLM.SteerModel == "" {
+			problems = append(problems, "llm: the openai backend needs score_model and steer_model (no default)")
+		}
+		if !c.LLM.ImageInput {
+			problems = append(problems, "llm: set image_input true once you have checked the openai models take images; steering needs it")
+		}
+	default:
+		problems = append(problems, fmt.Sprintf("llm.backend %q: use openrouter, anthropic, openai or deepseek", c.LLM.Backend))
+	}
+	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {
+		warnings = append(warnings, "llm: deepseek steering model "+c.LLM.SteerModel+" may not accept images")
+	}
+	for _, e := range []string{c.LLM.ScoreEffort, c.LLM.SteerEffort} {
+		switch e {
+		case "", "low", "medium", "high", "xhigh", "max":
+		default:
+			problems = append(problems, fmt.Sprintf("llm: unknown effort %q", e))
+		}
+	}
+	if c.Form.ClipMin < 0.5 || c.Form.ClipMax > 120 || c.Form.ClipMin >= c.Form.ClipMax {
+		problems = append(problems, "form clip lengths must be within clipcut's 0.5 to 120 s, min < max")
+	}
+	if u := c.Keys.ServerURL; u != "" {
+		pu, err := url.Parse(u)
+		if err != nil || pu.Scheme != "https" || pu.Host == "" {
+			problems = append(problems, "keys.server_url must be an https URL")
+		}
+	}
+	for name, d := range c.Keys.Cooldown {
+		if !keys.Known(keys.Service(name)) {
+			problems = append(problems, fmt.Sprintf("keys.cooldown: unknown service %q", name))
+		} else if d <= 0 {
+			problems = append(problems, fmt.Sprintf("keys.cooldown.%s must be positive", name))
+		}
+	}
+	for name, d := range map[string]Duration{"refresh": c.Keys.Refresh, "source_max_wait": c.Keys.SourceMaxWait,
+		"llm_max_wait": c.Keys.LLMMaxWait, "steer_pin_wait": c.Keys.SteerPinWait} {
+		if d < 0 {
+			problems = append(problems, "keys."+name+" must not be negative")
+		}
+	}
+	if c.ContactURL == "" && c.ContactEmail == "" {
+		warnings = append(warnings, "contact_url and contact_email are empty; Wikimedia and the Internet Archive ask for contact details in the User-Agent")
+	}
+	if c.KeepUnknownLicenceVideos {
+		warnings = append(warnings, "keep_unknown_licence_videos is on: videos with no recognised licence are kept and flagged licence_unknown; check each before use")
+	}
+	if !c.ClientMode {
+		warnings = append(warnings, "client_mode is off: NonCommercial and NoDerivatives licences will be kept")
+	}
+	if host := strings.Split(c.Listen, ":")[0]; host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]" {
+		problems = append(problems, "listen must be a localhost address: serving on the network needs auth first (PIPELINE.md 16, item 2)")
+	}
+	if len(problems) > 0 {
+		return warnings, errors.New(strings.Join(problems, "; "))
+	}
+	return warnings, nil
+}
+
+func within(p, dir string) bool {
+	return strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+func writable(dir string) error {
+	f, err := os.CreateTemp(dir, ".iris-write-check-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	f.Close()
+	return os.Remove(name)
+}
+
+// ClipcutConfig builds clipcut's config: defaults from clipcut, the roots and
+// client mode copied in, and the JSON overrides.
+func (c *Config) ClipcutConfig() clipcut.Config {
+	cc := clipcut.DefaultConfig(c.InputRoot, c.OutputRoot)
+	cc.ClientMode = c.ClientMode
+	o := c.Clipcut
+	if o.FFmpegPath != "" {
+		cc.FFmpegPath = o.FFmpegPath
+	}
+	if o.FFprobePath != "" {
+		cc.FFprobePath = o.FFprobePath
+	}
+	if o.MaxCutsPerRequest > 0 {
+		cc.MaxCutsPerRequest = o.MaxCutsPerRequest
+	}
+	if o.MaxInputDuration > 0 {
+		cc.MaxInputDuration = o.MaxInputDuration
+	}
+	if o.Concurrency > 0 {
+		cc.Concurrency = o.Concurrency
+	}
+	return cc
+}
+
+// RequestDefaults returns the form defaults in the shape request.Validate uses.
+func (c *Config) RequestDefaults() request.Defaults {
+	f := c.Form
+	return request.Defaults{
+		Orientation:   f.Orientation,
+		MinShortSide:  map[sources.MediaType]int{sources.Video: f.VideoMinShortSide, sources.Image: f.ImageMinShortSide},
+		ClipLength:    request.Range{Min: f.ClipMin, Max: f.ClipMax},
+		MaxResults:    map[sources.MediaType]int{sources.Video: f.VideoMaxResults, sources.Image: f.ImageMaxResults},
+		ClipsPerAsset: f.ClipsPerAsset,
+	}
+}
+
+// VideoBytesCap is min(MaxVideoBytes, clipcut MaxInputBytes).
+func (c *Config) VideoBytesCap() int64 {
+	return min(c.MaxVideoBytes, c.ClipcutConfig().MaxInputBytes)
+}
+
+// KeyCooldowns returns Keys.Cooldown as the key registry wants it.
+func (c *Config) KeyCooldowns() map[keys.Service]time.Duration {
+	out := map[keys.Service]time.Duration{}
+	for k, v := range c.Keys.Cooldown {
+		out[keys.Service(k)] = time.Duration(v)
+	}
+	return out
+}

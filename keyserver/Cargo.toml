@@ -2,7 +2,7 @@
 name = "keyserver"
 version = "0.1.0"
 edition = "2024"
-description = "Serves the clipfinder key document to the team over a plain GET (KEY-SERVER.md)"
+description = "Serves the iris key document to the team over a plain GET (KEY-SERVER.md)"
 publish = false
 
 [dependencies]
