@@ -42,5 +42,16 @@ No admin rights are needed on any system.
 
 ## Tested
 
-- **Linux** (2026-12-13): the full flow in an isolated home, with keys fetched live through the tunnel: install, dashboard, keys loaded, rerun as an update, uninstall. Downloads were served locally because the release didn't exist yet. The systemd branch was not run there, only the XDG autostart fallback.
-- **Windows and macOS:** not run; the binaries cross-compile, but `install.ps1` has had no PowerShell available here. Ask a teammate on each to run it first and report anything odd.
+On GitHub's virtual machines (`.github/workflows/vm-tests.yml`), all passing on 2026-12-13 for v0.2.0: Ubuntu 24.04 (x86_64), Windows Server 2025 (10.0.26100) and macOS Tahoe 26.7.3 (25G342, Apple silicon). Each VM serves fake keys over a real https tunnel, runs the real installer, and checks:
+
+- the dashboard moves to the next port when 47812 is taken;
+- keys come from the key server, and the LLM model check passes;
+- the config keeps unlicensed videos and images and has Matt's form defaults;
+- Iris comes back after being killed (systemd / launchd / `iris supervise`);
+- Iris comes back after a simulated boot or logon (systemd user manager restart / LaunchAgent reload / the logon task);
+- Iris starts from its cached keys while the key server is down;
+- running the command again updates in place and keeps the Iris folder;
+- no key is written anywhere but `keys.json`;
+- uninstalling removes the program and autostart and keeps the Iris folder.
+
+Every Go and Rust test suite also runs on all three. Windows 10/11 desktops, Intel Macs and Linux distributions other than Ubuntu have not been tested.
