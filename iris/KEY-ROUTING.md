@@ -10,7 +10,7 @@ What this adds:
 
 It replaces `PIPELINE.md` section 9 (the open options) and section 16, item 1. It changes the parts of sections 8.2, 8.3, 13.1, 13.2 and 13.3 named in section 7 below. Everything else in `PIPELINE.md` stays as built.
 
-**Built 2026-12-13.** The code follows this file except where `README.md` ("Where the build differs") says otherwise. Coverr and Unsplash, which the pipeline gained after this file was first written, were added to sections 2, 3 and 6 while building.
+**Built 2026-12-13.** The code follows this file except where `README.md` ("Where the build differs") says otherwise. Coverr and Unsplash, which the pipeline gained after this file was first written, were added to sections 2, 3 and 6 while building. DVIDS and NARA were added to the same sections from `../SOURCES-US-GOV.md` section 6 on 2026-12-14.
 
 Markers as in `PIPELINE.md`: **[DEFAULT]** is a value picked here that Matt can change; **[CONFIRM]** is a detail to check against the live API while building.
 
@@ -39,6 +39,8 @@ Markers as in `PIPELINE.md`: **[DEFAULT]** is a value picked here that Matt can 
 | `europeana` | **1** | The source stays off until there is a project key (`PIPELINE.md` 16, item 5). Europeana's terms say personal keys can't be shared. |
 | `coverr` | 3 | Added while building (the source was added to the pipeline on 2026-12-13). Coverr's API docs (api.coverr.co/docs, read 2026-12-13) say nothing about several keys for one product **[CONFIRM]**. Demo keys allow 50 requests an hour; Production (2,000 an hour) needs a paid plan. |
 | `unsplash` | **1** | Added while building. Unsplash's API Terms, section 12: "You will not attempt to exceed or circumvent automated use or quota restrictions", so rotating keys from several apps to get past the 50-an-hour demo limit is out. One key; apply for Production (5,000 an hour) instead. Section 2 also says "You may not share your Credentials with any third party", the same concern as YouTube's III.D.1.d. |
+| `dvids` | **1** | Added from `SOURCES-US-GOV.md` (2026-12-14). DVIDS's API terms forbid trying to "circumvent automated use-quota restrictions" and using credentials licensed to someone else. |
+| `nara` | **1** | Added from `SOURCES-US-GOV.md` (2026-12-14). One key gives 10,000 queries a month; several keys to get past that would look like circumvention, and exposed or misused keys get deactivated. The `national_archives` source uses this service. |
 | NASA, Commons, Internet Archive, Openverse | none | No key needed. |
 
 Only the configured LLM backend's ring is used; the other three LLM rings can stay empty.
@@ -62,7 +64,9 @@ The key server returns this document, and the local keys file uses the same form
     "coverr":     ["", "", ""],
     "youtube":    [""],
     "europeana":  [""],
-    "unsplash":   [""]
+    "unsplash":   [""],
+    "dvids":      [""],
+    "nara":       [""]
   }
 }
 ```
@@ -265,6 +269,8 @@ Every keyed call ends with a classifier that turns the response into a `Verdict`
 | Europeana (1 slot) | 429 | | | 401 (confirmed live 2026-12-13: `401_key_invalid`) | 60 s |
 | Coverr | 429 (not documented) [CONFIRM] | | | 401 or 403 [CONFIRM] | 60 s |
 | Unsplash (1 slot) | 429, or 403 with `X-Ratelimit-Remaining: 0` or a body saying "Rate Limit Exceeded" (the over-limit answer is not documented) [CONFIRM] | | | 401 ("Invalid Access Token") | 15 min |
+| DVIDS (1 slot) | 429 (no limit is documented). Hint: `Retry-After` | | | 403 on `/search` (missing, invalid or wrong-origin key). A 403 on `/asset` means "asset gone" and is never a key verdict (`ClassifyDVIDSAsset`) | 60 s |
+| NARA (1 slot) | 429 with a `Retry-After` under 1 hour | 429 or 403 whose body mentions a quota or limit [CONFIRM], or the local counter reaching `nara_monthly_stop`: until 00:00 on the 1st of next month, `America/New_York` [CONFIRM] | | 401, or 403 that doesn't mention a quota | 60 s |
 
 Anthropic's `529 overloaded_error` is `NotKey`. So are OpenRouter's 403 (input flagged by moderation), 408, 502 and 503, and OpenAI's 403 "country, region, or territory not supported", because another key wouldn't fix them.
 

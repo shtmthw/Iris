@@ -114,3 +114,27 @@ func TestClassifyRetiredCCPublicDomain(t *testing.T) {
 		t.Errorf("unexpected keep for a versioned variant: %+v", d)
 	}
 }
+
+func TestClassifyDVIDS(t *testing.T) {
+	d := Classify(sources.DVIDS, sources.LicenseRaw{}, nil, true)
+	if !d.Keep || d.License.ID != "DVIDS-PD" || !d.License.AttributionRequired || d.License.URL != DVIDSURL {
+		t.Fatalf("%+v", d)
+	}
+	if d := Classify(sources.DVIDS, sources.LicenseRaw{}, []string{sources.FlagThirdPartyCheck}, true); d.Keep || d.Reason != ReasonThirdParty {
+		t.Fatalf("third party kept in client mode: %+v", d)
+	}
+	if d := Classify(sources.DVIDS, sources.LicenseRaw{}, []string{sources.FlagThirdPartyCheck}, false); !d.Keep {
+		t.Fatal("third party dropped outside client mode")
+	}
+}
+
+func TestThirdPartyWords(t *testing.T) {
+	for _, s := range []string{"© 2020 ACME", "COPYRIGHT ACME", "Courtesy of the Smith family", "used with permission", "All Rights Reserved", "licensed from Getty"} {
+		if !sources.MentionsThirdParty("x", s) {
+			t.Errorf("%q not flagged", s)
+		}
+	}
+	if sources.MentionsThirdParty("Airmen load cargo", "Sgt. A") {
+		t.Error("plain text flagged")
+	}
+}

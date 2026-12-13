@@ -171,8 +171,10 @@ func TestDownloadHostRules(t *testing.T) {
 	if _, err := d.Download(ctx, tgt("/ok", []string{}, "a1b")); !errors.Is(err, ErrHostNotAllowed) {
 		t.Errorf("empty allowlist: %v", err)
 	}
-	if _, err := d.Download(ctx, tgt("/redir-bad", hosts, "a2")); !errors.Is(err, ErrHostNotAllowed) {
-		t.Errorf("redirect to disallowed host: %v", err)
+	_, err := d.Download(ctx, tgt("/redir-bad", hosts, "a2"))
+	var he *HostError
+	if !errors.Is(err, ErrHostNotAllowed) || !errors.As(err, &he) || he.Host != "evil.example.com" || strings.Contains(err.Error(), "x.mp4") {
+		t.Errorf("redirect to disallowed host must name the host only: %v", err)
 	}
 	if _, err := d.Download(ctx, tgt("/redir-http", hosts, "a3")); !errors.Is(err, ErrNotHTTPS) {
 		t.Errorf("redirect to http: %v", err)

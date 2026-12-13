@@ -95,3 +95,18 @@ func TestWriteCredits(t *testing.T) {
 		t.Errorf("dir has %d entries", len(entries))
 	}
 }
+
+func TestMarkdownSourceNotices(t *testing.T) {
+	lic := License{ID: "NARA-Unrestricted", Name: "No known restrictions (U.S. National Archives)", URL: "https://catalog.archives.gov/id/1"}
+	md := Markdown("req_x", []Clip{{ClipID: "c1", File: "f", Mode: "exact", Title: "Apollo", Source: "national_archives", SourceURL: "https://catalog.archives.gov/id/1", License: lic, End: 2}})
+	if !strings.Contains(md, "via U.S. National Archives (https://catalog.archives.gov/id/1)") ||
+		!strings.HasSuffix(md, "\n---\n\nThis product uses the National Archives Catalog API but is not endorsed or certified by the National Archives and Records Administration.\n") {
+		t.Fatal(md)
+	}
+	if strings.Contains(Markdown("req_x", []Clip{{ClipID: "c1", Source: "pexels"}}), "---") {
+		t.Fatal("notice without a NARA clip")
+	}
+	if SourceName("dvids") != "DVIDS" {
+		t.Fatal(SourceName("dvids"))
+	}
+}

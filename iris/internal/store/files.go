@@ -61,6 +61,10 @@ type VideoSource struct {
 	// CutNote is the steering model's last message for a video it did not
 	// cut (plain text, at most 300 characters), so the page can say why.
 	CutNote string `json:"cut_note,omitempty"`
+	// MetaUpdatedAt is set when the source changed the title or credits
+	// after the clips were cut (DVIDS removal check); results.json then
+	// rebuilds the clips' credit lines from these fields.
+	MetaUpdatedAt *time.Time `json:"meta_updated_at,omitempty"`
 }
 
 // Outcome values.
@@ -70,6 +74,7 @@ const (
 	OutcomeNoClips     = "no_clips"
 	OutcomeProbeFailed = "probe_failed"
 	OutcomeLoopFailed  = "loop_failed"
+	OutcomeRemoved     = "removed_by_source" // the source took the video down; its files were deleted
 )
 
 // Chapter is a discovery card's picked chapter.

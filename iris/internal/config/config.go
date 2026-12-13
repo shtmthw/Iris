@@ -100,6 +100,9 @@ type Keys struct {
 	LLMMaxWait    Duration            `json:"llm_max_wait"`    // [DEFAULT 60s]
 	SteerPinWait  Duration            `json:"steer_pin_wait"`  // [DEFAULT 60s]
 	Cooldown      map[string]Duration `json:"cooldown"`        // per service, when the API gives no hint
+	// LocalOnly services take keys only from the keys file or environment,
+	// never from the key server (SOURCES-US-GOV.md 6.3) [DEFAULT empty].
+	LocalOnly []string `json:"local_only"`
 }
 
 // Config is the whole configuration.
@@ -143,6 +146,11 @@ type Config struct {
 	CutMaxFrames          int     `json:"cut_max_frames"`
 	FetchConcurrency      int     `json:"fetch_concurrency"`
 
+	// SOURCES-US-GOV.md 7 and 8.1.
+	CacheDisabled   []string `json:"cache_disabled"`    // sources whose API responses are never cached [DEFAULT ["national_archives"]]
+	NaraMonthlyStop int      `json:"nara_monthly_stop"` // NARA calls a month before the source pauses [DEFAULT 9500]
+	DVIDSSyncHour   int      `json:"dvids_sync_hour"`   // local hour of the daily DVIDS removal check [DEFAULT 3]
+
 	LLM     LLM                  `json:"llm"`
 	Keys    Keys                 `json:"keys"`
 	Clipcut ClipcutOptions       `json:"clipcut"`
@@ -162,11 +170,11 @@ func Default() Config {
 		Listen:     "127.0.0.1:8787",
 		ClientMode: true,
 		DefaultSources: map[sources.MediaType][]string{
-			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.InternetArchive, sources.Europeana, sources.YouTube},
+			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.DVIDS, sources.NationalArchive, sources.InternetArchive, sources.Europeana, sources.YouTube},
 			sources.Image: {sources.Pexels, sources.Pixabay, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.Openverse},
 		},
 		DisabledSources:        []string{sources.Europeana}, // until a project key exists (16, item 5)
-		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Coverr, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.InternetArchive, sources.Openverse},
+		SourcePriority:         []string{sources.Pexels, sources.Pixabay, sources.Coverr, sources.Unsplash, sources.Commons, sources.NASA, sources.DVIDS, sources.NationalArchive, sources.Europeana, sources.InternetArchive, sources.Openverse},
 		PageSize:               30,
 		CommonsFiletypeKeyword: true,
 		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1280, ClipMin: 3, ClipMax: 15,
@@ -187,6 +195,9 @@ func Default() Config {
 		CutMaxRounds:          15,
 		CutMaxFrames:          32,
 		FetchConcurrency:      2,
+		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
+		NaraMonthlyStop:       9500,
+		DVIDSSyncHour:         3,
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", MaxTokens: 16000,
 			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
 		Keys: Keys{CacheFetched: true, Refresh: Duration(10 * time.Minute), SourceMaxWait: Duration(30 * time.Second),
@@ -205,6 +216,10 @@ func Default() Config {
 			sources.Coverr:    {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
 			sources.Unsplash:  {Every: Duration(72 * time.Second), Burst: 10, Concurrency: 1},
 			sources.Openverse: {Every: Duration(time.Second), Burst: 5, Concurrency: 2},
+			// SOURCES-US-GOV.md 7: DVIDS publishes no limit; NARA allows
+			// 10,000 queries a month per key (counted separately).
+			sources.DVIDS:           {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
+			sources.NationalArchive: {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
 		},
 	}
 }
@@ -305,6 +320,17 @@ func (c *Config) Validate() (warnings []string, err error) {
 			problems = append(problems, fmt.Sprintf("keys.cooldown.%s must be positive", name))
 		}
 	}
+	for _, name := range c.Keys.LocalOnly {
+		if !keys.Known(keys.Service(name)) {
+			problems = append(problems, fmt.Sprintf("keys.local_only: unknown service %q", name))
+		}
+	}
+	if c.NaraMonthlyStop < 0 {
+		problems = append(problems, "nara_monthly_stop must not be negative")
+	}
+	if c.DVIDSSyncHour < 0 || c.DVIDSSyncHour > 23 {
+		problems = append(problems, "dvids_sync_hour must be 0 to 23")
+	}
 	for name, d := range map[string]Duration{"refresh": c.Keys.Refresh, "source_max_wait": c.Keys.SourceMaxWait,
 		"llm_max_wait": c.Keys.LLMMaxWait, "steer_pin_wait": c.Keys.SteerPinWait} {
 		if d < 0 {
@@ -385,6 +411,15 @@ func (c *Config) RequestDefaults() request.Defaults {
 // VideoBytesCap is min(MaxVideoBytes, clipcut MaxInputBytes).
 func (c *Config) VideoBytesCap() int64 {
 	return min(c.MaxVideoBytes, c.ClipcutConfig().MaxInputBytes)
+}
+
+// LocalOnlyServices returns Keys.LocalOnly as key services.
+func (c *Config) LocalOnlyServices() []keys.Service {
+	var out []keys.Service
+	for _, n := range c.Keys.LocalOnly {
+		out = append(out, keys.Service(n))
+	}
+	return out
 }
 
 // KeyCooldowns returns Keys.Cooldown as the key registry wants it.

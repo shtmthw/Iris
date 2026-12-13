@@ -133,3 +133,13 @@ func NextUTCMonth(t time.Time) time.Time {
 
 // UTCMonth is the period function for monthly quotas.
 func UTCMonth(t time.Time) string { return t.UTC().Format("2006-01") }
+
+// NewYorkMonth is the period function for NARA's monthly quota: the month in
+// America/New_York [CONFIRM: NARA doesn't say where its month rolls over].
+func NewYorkMonth(t time.Time) string {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		loc = time.FixedZone("EST", -5*3600)
+	}
+	return t.In(loc).Format("2006-01")
+}

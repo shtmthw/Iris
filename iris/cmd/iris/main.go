@@ -104,7 +104,7 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	go loader.Run(ctx)
 
 	client := setup.HTTPClient(&cfg, log, reg)
-	adapters, infos := setup.Adapters(&cfg, reg, client)
+	adapters, infos := setup.Adapters(&cfg, reg, client, log)
 	for _, s := range infos {
 		if !s.Enabled {
 			log.Info("source disabled", "source", s.Name, "reason", s.Reason)

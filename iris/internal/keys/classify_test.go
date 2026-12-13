@@ -84,6 +84,19 @@ func TestClassifiers(t *testing.T) {
 		{"us 403 limit", ClassifyUnsplash, 403, hdr("X-Ratelimit-Remaining", "0"), `Rate Limit Exceeded`, Cooldown, 0},
 		{"us 403 other", ClassifyUnsplash, 403, hdr("X-Ratelimit-Remaining", "12"), `{"errors":["forbidden"]}`, NotKey, 0},
 		{"us 401", ClassifyUnsplash, 401, nil, `{"errors":["OAuth error: The access token is invalid"]}`, Rejected, 0},
+		// DVIDS (SOURCES-US-GOV.md 6.2): 403 on /search is the key, on /asset the asset.
+		{"dv 429", ClassifyDVIDS, 429, hdr("Retry-After", "30"), ``, Cooldown, 30 * time.Second},
+		{"dv search 403", ClassifyDVIDS, 403, nil, `{"errors":["invalid key"]}`, Rejected, 0},
+		{"dv asset 403", ClassifyDVIDSAsset, 403, nil, ``, NotKey, 0},
+		{"dv asset 429", ClassifyDVIDSAsset, 429, nil, ``, Cooldown, 0},
+		{"dv 503", ClassifyDVIDS, 503, nil, ``, NotKey, 0},
+		// NARA
+		{"na 429 short", ClassifyNARA, 429, hdr("Retry-After", "120"), ``, Cooldown, 2 * time.Minute},
+		{"na 429 quota", ClassifyNARA, 429, nil, `{"message":"API rate limit exceeded: monthly quota"}`, Exhausted, NextNewYorkMonth(now).Sub(now)},
+		{"na 403 quota", ClassifyNARA, 403, nil, `Limit Exceeded`, Exhausted, NextNewYorkMonth(now).Sub(now)},
+		{"na 403 key", ClassifyNARA, 403, nil, `Forbidden`, Rejected, 0},
+		{"na 401", ClassifyNARA, 401, nil, ``, Rejected, 0},
+		{"na 429 plain", ClassifyNARA, 429, nil, ``, Cooldown, 0},
 		// Hints longer than an hour are exhaustion.
 		{"long hint", ClassifyCoverr, 429, hdr("Retry-After", "7200"), ``, Exhausted, 2 * time.Hour},
 	}
@@ -127,5 +140,23 @@ func TestYouTubeQuotaAcrossDST(t *testing.T) {
 	got := NextPacificMidnight(now)
 	if want := time.Date(2026, 11, 2, 0, 0, 0, 0, la); !got.Equal(want) || got.Sub(now) != 24*time.Hour+30*time.Minute {
 		t.Fatalf("got %v (%v away)", got, got.Sub(now))
+	}
+}
+
+func TestNARAMonthInNewYork(t *testing.T) {
+	// 03:00 UTC on Jan 1 is still Dec 31 in New York.
+	now := time.Date(2027, 1, 1, 3, 0, 0, 0, time.UTC)
+	got := NextNewYorkMonth(now)
+	if got.Format("2006-01-02 15:04") != "2027-01-01 00:00" || got.Location().String() != NewYork().String() {
+		t.Fatal(got)
+	}
+}
+
+func TestForSource(t *testing.T) {
+	if ForSource("national_archives") != NARA || ForSource("dvids") != DVIDS || ForSource("pexels") != Pexels || Known(ForSource("nasa")) {
+		t.Fatal("source to service mapping")
+	}
+	if Slots[DVIDS] != 1 || Slots[NARA] != 1 {
+		t.Fatal("DVIDS and NARA get one slot each")
 	}
 }

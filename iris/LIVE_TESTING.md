@@ -33,7 +33,7 @@ cap go test -race ./...      # about 30 s; all packages should print ok
 Where Iris gets keys (KEY-ROUTING.md 4.1), first match wins and sources are not merged:
 
 1. the key server, when `keys.server_url` is set and answers;
-2. the keys file: `-keys PATH`, `IRIS_KEYS_FILE`, `keys.file`, or `~/.config/iris/keys.json`. It has the `keys.example.json` format, up to 3 keys per service (1 for YouTube, Europeana and Unsplash). Keep it mode 0600;
+2. the keys file: `-keys PATH`, `IRIS_KEYS_FILE`, `keys.file`, or `~/.config/iris/keys.json`. It has the `keys.example.json` format, up to 3 keys per service (1 for YouTube, Europeana, Unsplash, DVIDS and NARA). Keep it mode 0600;
 3. environment variables, for development: `IRIS_<NAME>_1` to `_3`, where the plain names below count as slot 1.
 
 The startup log line "Keys from ..." and the dashboard's API keys panel say which source was used. For a live test, either fill in a keys file outside the repo and pass `-keys` (or `IRIS_KEYS_FILE` for the scripted test), or export the variables below:
@@ -48,6 +48,8 @@ The startup log line "Keys from ..." and the dashboard's API keys panel say whic
 | `IRIS_EUROPEANA` | Europeana | also switched off in config (`disabled_sources`) until Matt has a project key |
 | `IRIS_COVERR` | Coverr (video), added 2026-12-13 | Coverr greyed out |
 | `IRIS_UNSPLASH` | Unsplash (images), added 2026-12-13 | Unsplash greyed out |
+| `IRIS_DVIDS` | DVIDS (video), added 2026-12-14 | DVIDS greyed out |
+| `IRIS_NARA` | U.S. National Archives (video), added 2026-12-14 | National Archives greyed out |
 
 Wikimedia Commons, NASA, the Internet Archive and Openverse need no key. The smallest useful setup is one LLM key: requests then use Commons, NASA and the Archive.
 
@@ -197,6 +199,10 @@ Each one is marked `[CONFIRM]` in the code. Fix the code if the live behaviour d
 | YouTube quota reset at midnight Pacific | `quota/youtube.json` `date_pt` rolls over | `quota.PacificDate` |
 | OpenRouter `/models` field paths and the `X-OpenRouter-Title` header | the startup check passes; the app title shows in the OpenRouter activity log | `openaicompat.ModelInfo`, `once()` |
 | SSRF guard behind a proxy | only if the deployment uses `HTTPS_PROXY` | `httpx.checkHostResolves` |
+| DVIDS (settled by hand 2026-12-14: `fields` works, the key needs no website, `aspect_ratio` takes ratios so it isn't sent, files and thumbnails pinned to two CloudFront hosts) | a DVIDS video downloads and probes; a `unexpected_download_host` drop means DVIDS added a host: check it and add it to `dvids.FileHosts` | `dvids.FileHosts` |
+| NARA `typeOfMaterials=Moving Images`, `limit`, JSON response, field names (`shotList`, `generalNotes`, `subjects`, `creators`) | search "apollo": the response is JSON and the candidates have titles, descriptions and creators | `sources/nara` |
+| NARA `objectUrl` is a direct file on `catalog.archives.gov`, `objectFileSize` in bytes | download three video objects; each must sniff as MP4/MOV. If most fail the sniff, switch the source off (`disabled_sources`) and report it, don't work around it | `nara.Hosts`, `nara.Renditions` |
+| NARA restriction values, bad-key answer, monthly roll-over | the log has one `national archives: restriction value seen` line per value; try a wrong key once and note the status and body; `quota/nara.json` `month` rolls over on the 1st, New York time | `licence.NARAUnrestricted`, `keys.ClassifyNARA`, `quota.NewYorkMonth` |
 
 Also re-read the spec's provider claims while a backend is live: OpenRouter structured outputs with `provider.require_parameters`, `reasoning_details` re-sent unchanged, image parts in a user message after the tool messages, and DeepSeek `reasoning_content` re-sent. For the Anthropic backend, `fallbacks: "default"` with beta `server-side-fallback-2026-07-01`. A 400 from any of these appears in the log with the provider's message cut to 200 characters.
 

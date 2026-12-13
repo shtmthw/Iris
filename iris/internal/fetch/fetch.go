@@ -36,6 +36,9 @@ const (
 	ReasonProbeFailed     = "probe_failed"
 	ReasonPostProbeFilter = "post_probe_filter"
 	ReasonImageCheck      = "image_check_failed"
+	ReasonUnexpectedHost  = sources.ReasonUnexpectedHost
+	ReasonPostResolve     = sources.ReasonPostResolve
+	ReasonThirdParty      = "third_party_check" // = licence.ReasonThirdParty, found only at Resolve
 )
 
 // DropError means this candidate can't be used; fetch the next one.
@@ -82,6 +85,7 @@ type Params struct {
 	Orientation  string
 	MinShortSide int
 	ClipMin      float64
+	ClientMode   bool
 }
 
 // PickVideo orders renditions to try: the smallest whose short side is at
@@ -153,7 +157,13 @@ func downloadDrop(err error) error {
 	case errors.Is(err, httpx.ErrTooLarge):
 		return drop(ReasonTooLarge, "size cap")
 	case errors.Is(err, httpx.ErrHostNotAllowed):
-		return drop(ReasonDownloadFailed, "host not allowed")
+		// The host (never the URL) goes in the detail, so it can be
+		// reviewed and added on purpose.
+		var he *httpx.HostError
+		if errors.As(err, &he) {
+			return drop(ReasonUnexpectedHost, he.Host)
+		}
+		return drop(ReasonUnexpectedHost, "")
 	case errors.Is(err, httpx.ErrBlockedAddress):
 		return drop(ReasonDownloadFailed, "blocked address")
 	case errors.Is(err, httpx.ErrNotHTTPS):
@@ -195,8 +205,30 @@ func openDir(path string) (*os.Root, error) {
 
 // VideoResult is a registered, probed asset.
 type VideoResult struct {
-	Asset clipcut.Asset
-	Probe clipcut.ProbeResult
+	Asset     clipcut.Asset
+	Probe     clipcut.ProbeResult
+	Candidate sources.Candidate // after Resolve: DVIDS fills credits and flags there
+}
+
+// resolve runs the adapter's Resolve and turns its failures into drops. A
+// third_party_check flag that only Resolve found drops the item in client
+// mode, as the licence filter would have.
+func resolve(ctx context.Context, p Params, c *sources.Candidate, a sources.Adapter) error {
+	hadThirdParty := c.HasFlag(sources.FlagThirdPartyCheck)
+	if err := a.Resolve(ctx, c); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var de *sources.DropError
+		if errors.As(err, &de) {
+			return drop(de.Reason, de.Detail)
+		}
+		return drop(ReasonResolveFailed, c.Source)
+	}
+	if p.ClientMode && !hadThirdParty && c.HasFlag(sources.FlagThirdPartyCheck) {
+		return drop(ReasonThirdParty, "found at resolve")
+	}
+	return nil
 }
 
 // Video fetches one video candidate. A *DropError means fetch the next one;
@@ -205,11 +237,9 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 	if !c.Downloadable || c.Source == sources.YouTube {
 		return VideoResult{}, drop(ReasonDownloadFailed, "discovery only")
 	}
-	if err := a.Resolve(ctx, &c); err != nil {
-		if ctx.Err() != nil {
-			return VideoResult{}, ctx.Err()
-		}
-		return VideoResult{}, drop(ReasonResolveFailed, c.Source)
+	sizeKnown := c.Width > 0 && c.Height > 0
+	if err := resolve(ctx, p, &c, a); err != nil {
+		return VideoResult{}, err
 	}
 	var compatible []sources.Rendition
 	for _, r := range c.Renditions {
@@ -220,6 +250,18 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 	rs := PickVideo(compatible, p.MinShortSide, f.TargetShortSide, f.VideoMaxBytes)
 	if len(rs) == 0 {
 		return VideoResult{}, drop(ReasonNoRendition, "")
+	}
+	// Sizes that only Resolve knew (DVIDS search results carry none): take
+	// the picked rendition's and re-run the orientation and resolution
+	// filters on this one candidate.
+	if !sizeKnown && rs[0].ShortSide() > 0 {
+		c.Width, c.Height = rs[0].Width, rs[0].Height
+		if o := filter.Orientation(c.Width, c.Height); p.Orientation != "" && p.Orientation != "any" && o != "" && o != p.Orientation {
+			return VideoResult{}, drop(ReasonPostResolve, "orientation "+o)
+		}
+		if p.MinShortSide > 0 && c.ShortSide() < p.MinShortSide {
+			return VideoResult{}, drop(ReasonPostResolve, fmt.Sprintf("short side %d < %d", c.ShortSide(), p.MinShortSide))
+		}
 	}
 	dir := filepath.Join(f.InputRoot, p.RequestID)
 	root, err := openDir(dir)
@@ -265,7 +307,7 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		return VideoResult{}, drop(ReasonPostProbeFilter, reason)
 	}
 	f.notify(ctx, a, c)
-	return VideoResult{Asset: asset, Probe: probe}, nil
+	return VideoResult{Asset: asset, Probe: probe, Candidate: c}, nil
 }
 
 func postProbe(pr clipcut.ProbeResult, p Params, maxDur float64) string {
@@ -300,11 +342,8 @@ func ErrorCode(js string) string {
 // Image fetches, verifies and thumbnails one image candidate. Images are
 // never registered in clipcut's AssetStore.
 func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a sources.Adapter) (images.ImageResult, error) {
-	if err := a.Resolve(ctx, &c); err != nil {
-		if ctx.Err() != nil {
-			return images.ImageResult{}, ctx.Err()
-		}
-		return images.ImageResult{}, drop(ReasonResolveFailed, c.Source)
+	if err := resolve(ctx, p, &c, a); err != nil {
+		return images.ImageResult{}, err
 	}
 	rs := PickImage(c.Renditions, f.ImageMaxBytes, f.MaxImagePixels)
 	if len(rs) == 0 {

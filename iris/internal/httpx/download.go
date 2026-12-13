@@ -32,6 +32,13 @@ var (
 	ErrTooManyRedirect = errors.New("too many redirects")
 )
 
+// HostError is ErrHostNotAllowed naming the refused host (never the URL),
+// so a caller can report which host to consider adding.
+type HostError struct{ Host string }
+
+func (e *HostError) Error() string { return ErrHostNotAllowed.Error() + ": " + e.Host }
+func (e *HostError) Unwrap() error { return ErrHostNotAllowed }
+
 // MaxRedirects is the most redirects a download follows.
 const MaxRedirects = 5
 
@@ -165,7 +172,7 @@ func (d *Downloader) checkURL(ctx context.Context, u *url.URL, hosts []string) e
 	host := u.Hostname()
 	if hosts != nil {
 		if !HostAllowed(host, hosts) {
-			return fmt.Errorf("%w: %s", ErrHostNotAllowed, host)
+			return &HostError{Host: strings.ToLower(host)}
 		}
 		return nil
 	}
@@ -228,6 +235,10 @@ func (d *Downloader) open(ctx context.Context, t Target) (*http.Response, error)
 // unwrapURLErr keeps the sentinel errors from CheckRedirect and the dialer
 // visible to errors.Is, without the URL text.
 func unwrapURLErr(err error) error {
+	var he *HostError
+	if errors.As(err, &he) {
+		return he
+	}
 	for _, s := range []error{ErrBlockedAddress, ErrHostNotAllowed, ErrNotHTTPS, ErrTooManyRedirect, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, s) {
 			return s

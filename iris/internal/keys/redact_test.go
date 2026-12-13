@@ -51,3 +51,14 @@ func TestRedactorSetReplacesKeys(t *testing.T) {
 		t.Fatalf("reloaded key not redacted: %q", got)
 	}
 }
+
+func TestRedactsDVIDSAndNARAKeys(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(NewRedactingHandler(slog.NewJSONHandler(&buf, nil), NewRedactor([]string{"nara-secret-1"})))
+	log.Info("dvids", "url", "https://api.dvidshub.net/search?q=x&api_key=dvids-secret-9", "x-api-key", "nara-secret-1",
+		"hdr", "X-Api-Key: nara-secret-1")
+	out := buf.String()
+	if strings.Contains(out, "dvids-secret-9") || strings.Contains(out, "nara-secret-1") || !strings.Contains(out, "q=x") {
+		t.Fatal(out)
+	}
+}

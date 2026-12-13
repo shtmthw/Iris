@@ -101,6 +101,7 @@
   </aside>
 </div>
 </main>
+{{template "footer" .}}
 </form>
 {{define "source-row"}}<div class="check {{if not .Enabled}}off{{end}}" data-source="{{.Name}}" data-video="{{.Video}}" data-image="{{.Image}}" data-enabled="{{.Enabled}}">
         <input type="checkbox" id="src-{{.Name}}" name="sources" value="{{.Name}}" {{if .Enabled}}checked{{else}}disabled{{end}}>

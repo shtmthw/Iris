@@ -45,6 +45,11 @@ const (
 	CodeInternalError       = "internal_error"
 	CodeSearchTermsDerived  = "search_terms_derived"
 	CodeDiscoveryOnly       = "discovery_only"
+	// SOURCES-US-GOV.md 8.3.
+	CodeDVIDSRemoved       = "dvids_removed"        // DVIDS took a video down; its local files were deleted
+	CodeDVIDSUpdated       = "dvids_updated"        // DVIDS changed a used video's title or credits
+	CodeNARAUnexpectedHost = "nara_unexpected_host" // a NARA file is on a host not in DownloadHosts
+	CodeSourceBadResponse  = "source_bad_response"  // a source answered with something other than its JSON
 )
 
 // Notef builds a note.

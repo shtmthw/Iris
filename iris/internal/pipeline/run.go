@@ -39,6 +39,8 @@ type run struct {
 	outcomes store.Outcomes
 	drops    []filter.Drop
 	exact    map[string]int
+
+	hostsNoted map[string]bool // unexpected NARA download hosts already noted
 }
 
 // errAllSourcesFailed fails a request whose every search failed.
@@ -337,7 +339,8 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 		go func(i int, j searchJob) {
 			defer wg.Done()
 			results[i], errs[i] = j.adapter.Search(ctx, sources.Query{RequestID: r.req.ID, Terms: r.req.SearchTerms, MediaType: j.mt,
-				Orientation: r.req.Orientation, Limit: cfg.PageSize, ClientMode: cfg.ClientMode})
+				Orientation: r.req.Orientation, Limit: cfg.PageSize, ClientMode: cfg.ClientMode,
+				MinShortSide: r.req.MinShortSide[j.mt], ClipMin: r.req.ClipLength.Min, MaxSourceDuration: cfg.MaxSourceDuration})
 		}(i, j)
 	}
 	wg.Wait()
@@ -360,6 +363,11 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 			r.note(request.Warn, request.CodeSourceQuota, "YouTube's daily quota is used up; YouTube was skipped.")
 		case name == sources.YouTube && errors.As(errs[i], &al):
 			r.note(request.Warn, request.CodeSourceQuota, "YouTube's daily quota is used up until midnight Pacific time; YouTube was skipped.")
+		case name == sources.NationalArchive && (errors.Is(errs[i], quota.ErrExhausted) ||
+			errors.As(errs[i], &al) && time.Until(al.Until) > keys.LongHint):
+			r.note(request.Warn, request.CodeSourceQuota, "The National Archives' monthly query allowance is used up until the 1st; the National Archives was skipped.")
+		case errors.Is(errs[i], sources.ErrBadResponse):
+			r.note(request.Warn, request.CodeSourceBadResponse, "%s answered with something other than its usual data; it was skipped.", display[name])
 		case errors.As(errs[i], &al):
 			r.note(request.Warn, request.CodeSourceRateLimited, "%s; %s was skipped.", capFirst(al.Error()), display[name])
 		case errors.Is(errs[i], keys.ErrNoKeys):
@@ -447,7 +455,8 @@ func (b *backfill) progress() (int, int) {
 }
 
 func (r *run) params(mt sources.MediaType) fetch.Params {
-	return fetch.Params{RequestID: r.req.ID, Orientation: r.req.Orientation, MinShortSide: r.req.MinShortSide[mt], ClipMin: r.req.ClipLength.Min}
+	return fetch.Params{RequestID: r.req.ID, Orientation: r.req.Orientation, MinShortSide: r.req.MinShortSide[mt], ClipMin: r.req.ClipLength.Min,
+		ClientMode: r.p.d.Cfg.ClientMode}
 }
 
 func (r *run) fetchDrop(c sources.Candidate, err error) error {
@@ -456,7 +465,26 @@ func (r *run) fetchDrop(c sources.Candidate, err error) error {
 		return err
 	}
 	r.p.log.Info("candidate dropped at fetch", "request", r.req.ID, "id", c.ID, "reason", de.Reason, "detail", de.Detail)
+	if c.Source == sources.NationalArchive && de.Reason == fetch.ReasonUnexpectedHost && de.Detail != "" {
+		r.unexpectedHost(de.Detail)
+	}
 	return r.addDrops(filter.NewDrop(c, de.Reason, de.Detail))
+}
+
+// unexpectedHost notes, once per host, a National Archives file on a host
+// not in its DownloadHosts. Only the host is named, never the URL, so Matt
+// can decide whether to add it.
+func (r *run) unexpectedHost(host string) {
+	r.mu.Lock()
+	if r.hostsNoted == nil {
+		r.hostsNoted = map[string]bool{}
+	}
+	seen := r.hostsNoted[host]
+	r.hostsNoted[host] = true
+	r.mu.Unlock()
+	if !seen {
+		r.note(request.Warn, request.CodeNARAUnexpectedHost, "A National Archives file is on %s, which isn't an allowed download host; it was skipped.", host)
+	}
 }
 
 func videoSource(rk score.Ranked, outcome string) store.VideoSource {
@@ -540,6 +568,8 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					continue
 				}
 				bf.done(true)
+				// Resolve may have filled credits and flags (DVIDS).
+				rk.Candidate = res.Candidate
 				done, want := bf.progress()
 				r.status.SetProgress(done, want)
 				fail(r.setVideoOutcome(rk, store.OutcomePending, true))

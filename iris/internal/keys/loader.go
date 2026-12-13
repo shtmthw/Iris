@@ -37,6 +37,11 @@ type LoaderOptions struct {
 	Getenv       func(string) string
 	Logger       *slog.Logger
 	Clock        Clock
+	// LocalOnly services take their keys only from the keys file or the
+	// environment, never from the key server (SOURCES-US-GOV.md 6.3). A
+	// server entry for them is ignored, and saving a fetched document keeps
+	// the file's own entries for them.
+	LocalOnly []Service
 }
 
 // Loader fills a Registry from the key server, the keys file or the
@@ -175,6 +180,26 @@ func (l *Loader) refresh(ctx context.Context) {
 func (l *Loader) useServer(doc []byte) {
 	parsed, warns, _ := Parse(doc) // fetch already parsed it
 	l.logWarnings(warns)
+	if len(l.o.LocalOnly) > 0 {
+		var file, env Doc
+		file, _ = l.parseFileQuiet()
+		env, _ = l.fromEnv()
+		saved := Doc{Keys: map[Service][]string{}}
+		for svc, ks := range parsed.Keys {
+			saved.Keys[svc] = ks
+		}
+		for _, svc := range l.o.LocalOnly {
+			if hasKey(parsed.Keys[svc]) {
+				l.o.Logger.Debug("keys: " + string(svc) + " is local-only; the key server's entry is ignored")
+			}
+			saved.Keys[svc] = file.Keys[svc]
+			parsed.Keys[svc] = file.Keys[svc]
+			if !hasKey(parsed.Keys[svc]) {
+				parsed.Keys[svc] = env.Keys[svc]
+			}
+		}
+		doc = Marshal(saved)
+	}
 	l.reg.Load(parsed, Origin{Kind: OriginServer})
 	if l.o.CacheFetched {
 		if err := l.writeFile(doc); err != nil {
@@ -251,6 +276,30 @@ func (l *Loader) fetch(ctx context.Context) ([]byte, error) {
 		return nil, errors.New("invalid document: " + err.Error())
 	}
 	return body, nil
+}
+
+func hasKey(ks []string) bool {
+	for _, k := range ks {
+		if k != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// parseFileQuiet reads the keys file without logging or touching the
+// change-detection state, for the local-only entries.
+func (l *Loader) parseFileQuiet() (Doc, bool) {
+	st, err := os.Stat(l.o.File)
+	if err != nil || st.Size() > MaxDocBytes {
+		return Doc{}, false
+	}
+	b, err := os.ReadFile(l.o.File)
+	if err != nil {
+		return Doc{}, false
+	}
+	doc, _, err := Parse(b)
+	return doc, err == nil
 }
 
 func (l *Loader) readFile(first bool) (Doc, bool) {

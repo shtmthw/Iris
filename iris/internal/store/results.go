@@ -6,6 +6,7 @@ import (
 	"time"
 
 	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/credits"
 	"github.com/shtmthw/Iris/iris/internal/images"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/sources"
@@ -129,9 +130,24 @@ func Build(in Inputs) Results {
 		r.Request.ClipLength = &cl
 		v := &VideoSection{Clips: []clipcut.ClipResult{}, Sources: []VideoSource{}, CreditsMD: "/files/" + id + "/credits/CREDITS.md"}
 		exact := map[string]int{}
+		bySource := map[string]VideoSource{}
+		for _, s := range in.Outcomes.VideoSources {
+			bySource[s.AssetID] = s
+		}
 		for _, c := range in.Manifest.Clips {
 			if c.RequestID != id {
 				continue
+			}
+			vs, ok := bySource[c.AssetID]
+			if ok && vs.Outcome == OutcomeRemoved {
+				continue // the source took it down and its files are gone
+			}
+			if ok && vs.MetaUpdatedAt != nil {
+				c.Title, c.Creator, c.CreatorURL = vs.Title, vs.Creator, vs.CreatorURL
+				c.Credit = credits.CreditLine(credits.Clip{Title: c.Title, Creator: c.Creator, Source: c.Source, SourceURL: c.SourceURL,
+					License: credits.License{ID: c.License.ID, Name: c.License.Name, URL: c.License.URL,
+						AttributionRequired: c.License.AttributionRequired, ShareAlike: c.License.ShareAlike},
+					Start: c.RequestedStart, End: c.RequestedEnd})
 			}
 			c.File = FileURL(id, c.File)
 			c.Thumbnail = FileURL(id, c.Thumbnail)

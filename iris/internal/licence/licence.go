@@ -17,6 +17,7 @@ const (
 	ReasonNCND            = "nc_nd_client_mode"
 	ReasonRightsStatement = "rights_statement"
 	ReasonThirdParty      = "third_party_check"
+	ReasonUseRestricted   = "use_restricted" // a National Archives record that isn't Unrestricted
 )
 
 // Fixed licence URLs.
@@ -27,7 +28,18 @@ const (
 	NoCUSURL    = "https://rightsstatements.org/vocab/NoC-US/1.0/"
 	CoverrURL   = "https://coverr.co/license"
 	UnsplashURL = "https://unsplash.com/license"
+	DVIDSURL    = "https://api.dvidshub.net/docs/copyright" // [CONFIRM] a public www.dvidshub.net page would be nicer
 )
+
+// NARAUnrestricted is the LicenseRaw.Text the National Archives adapter
+// writes for a record whose use and access restrictions are both
+// "Unrestricted"; every other text is dropped (SOURCES-US-GOV.md 5.4).
+const NARAUnrestricted = "use: Unrestricted; access: Unrestricted"
+
+// NARAText builds the LicenseRaw.Text for a record's two status values.
+func NARAText(use, access string) string {
+	return "use: " + strings.TrimSpace(use) + "; access: " + strings.TrimSpace(access)
+}
 
 // Decision is the outcome of classifying one candidate's licence.
 type Decision struct {
@@ -83,6 +95,25 @@ func Classify(source string, raw sources.LicenseRaw, flags []string, clientMode 
 		// is not (unsplash.com/license, read 2026-12-13). Unsplash+ photos,
 		// under a separate licence, are filtered out by the adapter.
 		return keep(clipcut.License{ID: "Unsplash", Name: "Unsplash License", URL: UnsplashURL})
+	case sources.DVIDS:
+		// "Public domain unless other copyright status is indicated"; the API
+		// has no copyright field, so the adapter flags notices in the text.
+		// Attribution to DVIDS and the producing journalists is required.
+		if has(flags, sources.FlagThirdPartyCheck) && clientMode {
+			return Decision{Reason: ReasonThirdParty}
+		}
+		return keep(clipcut.License{ID: "DVIDS-PD", Name: "Public domain (U.S. government work, via DVIDS)", URL: DVIDSURL, AttributionRequired: true})
+	case sources.NationalArchive:
+		// The record's own restriction fields decide, never free text. Only
+		// the exact pair Unrestricted/Unrestricted is kept, so a value the
+		// docs didn't show fails safe.
+		if raw.Text != NARAUnrestricted {
+			return Decision{Reason: ReasonUseRestricted}
+		}
+		if has(flags, sources.FlagThirdPartyCheck) && clientMode {
+			return Decision{Reason: ReasonThirdParty}
+		}
+		return keep(clipcut.License{ID: "NARA-Unrestricted", Name: "No known restrictions (U.S. National Archives)", URL: strings.TrimSpace(raw.URL)})
 	case sources.NASA:
 		d := keep(clipcut.License{ID: "NASA-Media", Name: "NASA Images and Media Guidelines", URL: NASAURL})
 		if has(flags, sources.FlagThirdPartyCheck) && clientMode {

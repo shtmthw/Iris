@@ -153,8 +153,32 @@ func Template() []byte {
 	var b strings.Builder
 	b.WriteString("{\n  \"version\": 1,\n  \"keys\": {\n")
 	for i, svc := range Services {
-		pad := strings.Repeat(" ", 11-len(svc))
+		pad := strings.Repeat(" ", max(1, 11-len(svc)))
 		b.WriteString(fmt.Sprintf("    %q:%s[%s]", string(svc), pad, strings.TrimSuffix(strings.Repeat(`"", `, Slots[svc]), ", ")))
+		if i < len(Services)-1 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("  }\n}\n")
+	return []byte(b.String())
+}
+
+// Marshal writes d as a format-v1 document in Template's layout. Services
+// d lacks get empty slots.
+func Marshal(d Doc) []byte {
+	var b strings.Builder
+	b.WriteString("{\n  \"version\": 1,\n  \"keys\": {\n")
+	for i, svc := range Services {
+		slots := make([]string, Slots[svc])
+		copy(slots, d.Keys[svc])
+		vals := make([]string, len(slots))
+		for j, k := range slots {
+			q, _ := json.Marshal(k)
+			vals[j] = string(q)
+		}
+		pad := strings.Repeat(" ", max(1, 11-len(svc)))
+		b.WriteString(fmt.Sprintf("    %q:%s[%s]", string(svc), pad, strings.Join(vals, ", ")))
 		if i < len(Services)-1 {
 			b.WriteString(",")
 		}

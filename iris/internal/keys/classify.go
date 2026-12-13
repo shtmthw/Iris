@@ -18,7 +18,7 @@ var Classifiers = map[Service]Classifier{
 	OpenRouter: ClassifyOpenRouter, OpenAI: ClassifyOpenAI, Anthropic: ClassifyAnthropicHTTP,
 	DeepSeek: ClassifyDeepSeek, Pexels: ClassifyPexels, Pixabay: ClassifyPixabay,
 	YouTube: ClassifyYouTube, Europeana: ClassifyEuropeana, Coverr: ClassifyCoverr,
-	Unsplash: ClassifyUnsplash,
+	Unsplash: ClassifyUnsplash, DVIDS: ClassifyDVIDS, NARA: ClassifyNARA,
 }
 
 // LongHint is the hint length past which a cooldown counts as exhaustion.
@@ -346,4 +346,76 @@ func ClassifyUnsplash(status int, h http.Header, body []byte, now time.Time) Ver
 		return Verdict{Kind: Rejected}
 	}
 	return Verdict{Kind: NotKey}
+}
+
+// ClassifyDVIDS is for DVIDS's /search: 429 cools down (no limit is
+// documented; this handles one if it appears) and 403 is a missing, invalid
+// or wrong-origin key. /asset uses ClassifyDVIDSAsset instead.
+func ClassifyDVIDS(status int, h http.Header, body []byte, now time.Time) Verdict {
+	switch {
+	case ok2xx(status):
+		return Verdict{Kind: OK}
+	case status == 429:
+		d, ok := RetryAfter(h.Get("Retry-After"), now)
+		return limited(d, ok, now)
+	case status == 403:
+		return Verdict{Kind: Rejected}
+	}
+	return Verdict{Kind: NotKey}
+}
+
+// ClassifyDVIDSAsset is for DVIDS's /asset, where 403 also means
+// "unpublished asset" (SOURCES-US-GOV.md 4.5). With a key that just worked
+// for search, a 403 there says the asset is gone, not that the key is bad,
+// so it is never a key verdict.
+func ClassifyDVIDSAsset(status int, h http.Header, body []byte, now time.Time) Verdict {
+	if status == 403 {
+		return Verdict{Kind: NotKey}
+	}
+	return ClassifyDVIDS(status, h, body, now)
+}
+
+// ClassifyNARA: a 429 with a Retry-After under an hour cools down; a 429 or
+// 403 whose body mentions a quota or limit is the monthly block, until the
+// 1st of next month in New York [CONFIRM: NARA documents neither the code
+// nor the body]; any other 401 or 403 is rejected.
+func ClassifyNARA(status int, h http.Header, body []byte, now time.Time) Verdict {
+	quotaBody := func() bool {
+		l := bytes.ToLower(body)
+		return bytes.Contains(l, []byte("quota")) || bytes.Contains(l, []byte("limit"))
+	}
+	switch {
+	case ok2xx(status):
+		return Verdict{Kind: OK}
+	case status == 429:
+		if d, ok := RetryAfter(h.Get("Retry-After"), now); ok && d < LongHint {
+			return Verdict{Kind: Cooldown, Until: now.Add(d)}
+		}
+		if quotaBody() {
+			return Verdict{Kind: Exhausted, Until: NextNewYorkMonth(now)}
+		}
+		d, ok := RetryAfter(h.Get("Retry-After"), now)
+		return limited(d, ok, now)
+	case status == 403 && quotaBody():
+		return Verdict{Kind: Exhausted, Until: NextNewYorkMonth(now)}
+	case status == 401, status == 403:
+		return Verdict{Kind: Rejected}
+	}
+	return Verdict{Kind: NotKey}
+}
+
+// NewYork is America/New_York, where NARA's monthly quota is assumed to roll
+// over [CONFIRM].
+func NewYork() *time.Location {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		loc = time.FixedZone("EST", -5*3600)
+	}
+	return loc
+}
+
+// NextNewYorkMonth is 00:00 on the 1st of the month after now, New York time.
+func NextNewYorkMonth(now time.Time) time.Time {
+	t := now.In(NewYork())
+	return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
 }

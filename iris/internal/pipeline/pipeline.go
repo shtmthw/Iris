@@ -143,7 +143,7 @@ func (p *Pipeline) Sources() []request.SourceInfo {
 		return out
 	}
 	for i, s := range out {
-		svc := keys.Service(s.Name)
+		svc := keys.ForSource(s.Name)
 		if !keys.Known(svc) || p.d.Adapters[s.Name] == nil {
 			continue // not keyed, or switched off in the configuration
 		}
@@ -422,14 +422,21 @@ func List(outputRoot string) []Summary {
 	return out
 }
 
-// Janitors runs the hourly HTTP cache sweep and the daily YouTube purge
-// until ctx ends.
+// Janitors runs the hourly HTTP cache sweep, the daily YouTube and National
+// Archives purges, and the daily DVIDS removal check (at DVIDSSyncHour,
+// local time) until ctx ends.
 func (p *Pipeline) Janitors(ctx context.Context, cache *httpx.Cache) {
 	hourly := time.NewTicker(time.Hour)
 	daily := time.NewTicker(24 * time.Hour)
+	sync := time.NewTimer(time.Until(NextAt(time.Now(), p.d.Cfg.DVIDSSyncHour)))
 	defer hourly.Stop()
 	defer daily.Stop()
-	store.PurgeYouTube(p.d.Cfg.OutputRoot, time.Now(), p.log)
+	defer sync.Stop()
+	purge := func() {
+		store.PurgeYouTube(p.d.Cfg.OutputRoot, time.Now(), p.log)
+		store.PurgeNARA(p.d.Cfg.OutputRoot, time.Now(), p.log)
+	}
+	purge()
 	for {
 		select {
 		case <-ctx.Done():
@@ -439,7 +446,36 @@ func (p *Pipeline) Janitors(ctx context.Context, cache *httpx.Cache) {
 				cache.Sweep()
 			}
 		case <-daily.C:
-			store.PurgeYouTube(p.d.Cfg.OutputRoot, time.Now(), p.log)
+			purge()
+		case <-sync.C:
+			p.DVIDSSync(ctx)
+			sync.Reset(time.Until(NextAt(time.Now(), p.d.Cfg.DVIDSSyncHour)))
 		}
+	}
+}
+
+// NextAt is the next time after now that the local clock reads hour:00.
+func NextAt(now time.Time, hour int) time.Time {
+	t := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
+	if !t.After(now) {
+		t = t.AddDate(0, 0, 1)
+	}
+	return t
+}
+
+// DVIDSSync runs the DVIDS removal check once (SOURCES-US-GOV.md 4.6). It
+// does nothing when the DVIDS adapter is switched off.
+func (p *Pipeline) DVIDSSync(ctx context.Context) {
+	rc, ok := p.d.Adapters[sources.DVIDS].(store.Rechecker)
+	if !ok {
+		return
+	}
+	rep, err := store.DVIDSSync(ctx, p.d.Cfg.OutputRoot, p.d.Cfg.InputRoot, p.d.Assets, rc, time.Now(), p.log)
+	if err != nil {
+		p.log.Error("dvids_sync failed", "err", err)
+		return
+	}
+	if rep.Checked > 0 || rep.KeyFailed {
+		p.log.Info("dvids_sync finished", "checked", rep.Checked, "removed", rep.Removed, "updated", rep.Updated, "failed", rep.Failed, "key_failed", rep.KeyFailed)
 	}
 }

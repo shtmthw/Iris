@@ -22,7 +22,9 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/sources/archive"
 	"github.com/shtmthw/Iris/iris/internal/sources/commons"
 	"github.com/shtmthw/Iris/iris/internal/sources/coverr"
+	"github.com/shtmthw/Iris/iris/internal/sources/dvids"
 	"github.com/shtmthw/Iris/iris/internal/sources/europeana"
+	"github.com/shtmthw/Iris/iris/internal/sources/nara"
 	"github.com/shtmthw/Iris/iris/internal/sources/nasa"
 	"github.com/shtmthw/Iris/iris/internal/sources/openverse"
 	"github.com/shtmthw/Iris/iris/internal/sources/pexels"
@@ -40,7 +42,8 @@ func Keys(cfg *config.Config, file string, log *slog.Logger) (*keys.Registry, *k
 		file = cfg.Keys.File
 	}
 	l := keys.NewLoader(reg, keys.LoaderOptions{ServerURL: cfg.Keys.ServerURL, File: file, CacheFetched: cfg.Keys.CacheFetched,
-		Refresh: timeDur(cfg.Keys.Refresh), UserAgent: httpx.UserAgent(cfg.ContactURL, cfg.ContactEmail), Logger: log})
+		Refresh: timeDur(cfg.Keys.Refresh), UserAgent: httpx.UserAgent(cfg.ContactURL, cfg.ContactEmail), Logger: log,
+		LocalOnly: cfg.LocalOnlyServices()})
 	return reg, l
 }
 
@@ -52,7 +55,8 @@ func HTTPClient(cfg *config.Config, log *slog.Logger, reg *keys.Registry) *httpx
 		limits[k] = httpx.Limit{Every: timeDur(v.Every), Burst: v.Burst, Concurrency: v.Concurrency}
 	}
 	return httpx.New(httpx.Options{ContactURL: cfg.ContactURL, ContactEmail: cfg.ContactEmail, Limits: limits,
-		CacheDir: filepath.Join(cfg.DataRoot, "cache", "http"), Logger: log, Keys: reg, KeyWait: timeDur(cfg.Keys.SourceMaxWait)})
+		CacheDir: filepath.Join(cfg.DataRoot, "cache", "http"), CacheDisabled: cfg.CacheDisabled,
+		Logger: log, Keys: reg, KeyWait: timeDur(cfg.Keys.SourceMaxWait)})
 }
 
 // Downloader builds the safe downloader.
@@ -72,13 +76,14 @@ var supports = map[string][]sources.MediaType{
 	sources.InternetArchive: {sources.Video}, sources.Europeana: {sources.Video, sources.Image},
 	sources.YouTube: {sources.Video},
 	sources.Coverr:  {sources.Video}, sources.Unsplash: {sources.Image}, sources.Openverse: {sources.Image},
+	sources.DVIDS: {sources.Video}, sources.NationalArchive: {sources.Video},
 }
 
 // Adapters builds every adapter not switched off in the configuration, and
 // the source list for the form. A keyed source without a usable key is
 // listed as disabled; the pipeline re-checks this at each request, so keys
 // loaded later enable it.
-func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client) (map[string]sources.Adapter, []request.SourceInfo) {
+func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client, log *slog.Logger) (map[string]sources.Adapter, []request.SourceInfo) {
 	quotaDir := filepath.Join(cfg.DataRoot, "quota")
 	build := map[string]func() sources.Adapter{
 		sources.Pexels: func() sources.Adapter {
@@ -107,6 +112,13 @@ func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client) (map[stri
 			return unsplash.New(c, unsplash.Options{PerPage: cfg.PageSize, AppName: cfg.LLM.OpenRouter.AppTitle})
 		},
 		sources.Openverse: func() sources.Adapter { return openverse.New(c, openverse.Options{PageSize: cfg.PageSize}) },
+		sources.DVIDS: func() sources.Adapter {
+			return dvids.New(c, dvids.Options{MaxResults: cfg.PageSize, ThumbWidth: cfg.ThumbSize})
+		},
+		sources.NationalArchive: func() sources.Adapter {
+			q := quota.New(filepath.Join(quotaDir, "nara.json"), "month", quota.NewYorkMonth, map[string]int{nara.QuotaBucket: cfg.NaraMonthlyStop})
+			return nara.New(c, nara.Options{Limit: cfg.PageSize, Quota: q, Logger: log})
+		},
 		sources.YouTube: func() sources.Adapter {
 			return youtube.New(c, youtube.Options{Quota: youtube.NewQuota(filepath.Join(quotaDir, "youtube.json"))})
 		},
@@ -122,7 +134,7 @@ func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client) (map[stri
 			}
 		} else {
 			adapters[name] = build[name]()
-			if svc := keys.Service(name); keys.Known(svc) && !reg.HasUsable(svc) {
+			if svc := keys.ForSource(name); keys.Known(svc) && !reg.HasUsable(svc) {
 				info.Enabled, info.Reason = false, "needs an API key"
 			}
 		}

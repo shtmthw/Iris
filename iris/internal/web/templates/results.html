@@ -85,7 +85,7 @@ See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer
 {{with .R.Image}}<button class="btn secondary small copy" data-url="{{.CreditsMD}}">{{template "icon" "copy"}}<span>Copy all credits{{if and $.R.Video $.Exact}} (images){{end}}</span></button>{{end}}</span></h2>
 <p class="vh" id="copy-msg" role="status"></p>
 <ol class="credit-list">
-{{with .R.Video}}{{$c := 0}}{{range .Clips}}{{if eq .Mode "exact"}}{{$c = inc $c}}<li><b>Clip {{$c}}</b><span>{{.Credit}}</span></li>{{end}}{{end}}{{end}}
+{{with .R.Video}}{{$c := 0}}{{range .Clips}}{{if eq .Mode "exact"}}{{$c = inc $c}}<li><b>Clip {{$c}}</b><span>{{.Credit}}{{if index $.Soundtrack .AssetID}} <em class="hint">Check the soundtrack before commercial use.</em>{{end}}</span></li>{{end}}{{end}}{{end}}
 {{with .R.Image}}{{range $i, $im := .Images}}<li><b>Image {{inc $i}}</b><span>{{.Credit}}</span></li>{{end}}{{end}}
 </ol>
 {{end}}
@@ -93,10 +93,12 @@ See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer
 {{if .Pexels}}<p><a href="https://www.pexels.com" rel="noopener noreferrer">Photos and videos provided by Pexels</a></p>{{end}}
 {{if .Coverr}}<p><a href="https://coverr.co" rel="noopener noreferrer">Videos by Coverr</a></p>{{end}}
 {{if .Unsplash}}<p>Photos from <a href="https://unsplash.com/?utm_source=Iris&amp;utm_medium=referral" rel="noopener noreferrer">Unsplash</a>; each credit names and links the photographer.</p>{{end}}
+{{if .DVIDS}}<p>Video from <a href="https://www.dvidshub.net" rel="noopener noreferrer">DVIDS</a>. Public domain unless marked otherwise. Credit the producing journalists. Don’t use it to imply Defense Department endorsement.</p>{{end}}
 {{if .Openverse}}<p>Some images were found using <a href="https://openverse.org" rel="noopener noreferrer">Openverse</a>. Iris is not endorsed or certified by Openverse, and Openverse does not verify licences: check each one.</p>{{end}}
 </div>
 {{if or .R.Video .R.Image}}</section>{{end}}
 </main>
+{{template "footer" .}}
 <script nonce="{{.Nonce}}">
 (function(){
   const m = document.querySelector('main');

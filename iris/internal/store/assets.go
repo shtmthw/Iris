@@ -4,7 +4,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -83,4 +85,57 @@ func (s *AssetStore) persist(requestID string) error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return atomicfile.WriteJSON(filepath.Join(s.dataRoot, "requests", requestID, "assets.json"), list)
+}
+
+// Rewrite replaces one request's assets with fn's result, on disk and in
+// memory, under the store's lock. It reads assets.json from disk, so it
+// works for requests from before a restart, whose assets aren't in memory.
+// A request with no assets.json is left alone.
+func (s *AssetStore) Rewrite(requestID string, fn func([]clipcut.Asset) []clipcut.Asset) error {
+	if !request.ValidID(requestID) {
+		return fmt.Errorf("store: invalid request id %q", requestID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := filepath.Join(s.dataRoot, "requests", requestID, "assets.json")
+	var list []clipcut.Asset
+	if err := atomicfile.ReadJSON(path, &list); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	out := fn(list)
+	keep := map[string]clipcut.Asset{}
+	for _, a := range out {
+		keep[a.ID] = a
+	}
+	for id, a := range s.assets {
+		if a.RequestID != requestID {
+			continue
+		}
+		if n, ok := keep[id]; ok {
+			s.assets[id] = n
+		} else {
+			delete(s.assets, id)
+		}
+	}
+	if out == nil {
+		out = []clipcut.Asset{}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return atomicfile.WriteJSON(path, out)
+}
+
+// ReadAssets reads one request's assets.json from disk.
+func (s *AssetStore) ReadAssets(requestID string) ([]clipcut.Asset, error) {
+	if !request.ValidID(requestID) {
+		return nil, fmt.Errorf("store: invalid request id %q", requestID)
+	}
+	var list []clipcut.Asset
+	err := atomicfile.ReadJSON(filepath.Join(s.dataRoot, "requests", requestID, "assets.json"), &list)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return list, err
 }

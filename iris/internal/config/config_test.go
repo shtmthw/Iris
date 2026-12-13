@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shtmthw/Iris/iris/internal/sources"
 )
 
 func roots(t *testing.T) Config {
@@ -70,5 +72,41 @@ func TestClipcutConfig(t *testing.T) {
 	cc := c.ClipcutConfig()
 	if !cc.ClientMode || cc.InputRoot != c.InputRoot || cc.MaxCutsPerRequest != 50 || c.VideoBytesCap() != 2<<30 {
 		t.Fatal(cc)
+	}
+}
+
+func TestGovSourceDefaults(t *testing.T) {
+	c := Default()
+	has := func(xs []string, x string) bool {
+		for _, v := range xs {
+			if v == x {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(c.DefaultSources[sources.Video], sources.DVIDS) || !has(c.DefaultSources[sources.Video], sources.NationalArchive) ||
+		has(c.DefaultSources[sources.Image], sources.DVIDS) {
+		t.Fatal(c.DefaultSources)
+	}
+	p := strings.Join(c.SourcePriority, ",")
+	if !strings.Contains(p, "nasa,dvids,national_archives,") {
+		t.Fatal(p)
+	}
+	if strings.Join(c.CacheDisabled, ",") != sources.NationalArchive || c.NaraMonthlyStop != 9500 || c.DVIDSSyncHour != 3 || len(c.Keys.LocalOnly) != 0 {
+		t.Fatalf("%v %d %d", c.CacheDisabled, c.NaraMonthlyStop, c.DVIDSSyncHour)
+	}
+	if _, ok := c.Limits[sources.DVIDS]; !ok {
+		t.Fatal("no DVIDS limit")
+	}
+}
+
+func TestValidateGovFields(t *testing.T) {
+	c := roots(t)
+	c.Keys.LocalOnly = []string{"dvids", "nara", "flickr"}
+	c.DVIDSSyncHour = 24
+	_, err := c.Validate()
+	if err == nil || !strings.Contains(err.Error(), `keys.local_only: unknown service "flickr"`) || !strings.Contains(err.Error(), "dvids_sync_hour") {
+		t.Fatal(err)
 	}
 }

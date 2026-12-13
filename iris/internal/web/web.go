@@ -25,6 +25,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/sources"
+	"github.com/shtmthw/Iris/iris/internal/sources/nara"
 	"github.com/shtmthw/Iris/iris/internal/store"
 )
 
@@ -89,6 +90,7 @@ var flagWords = map[string]string{
 	sources.FlagShareAlike: "Share-alike", sources.FlagUploaderAsserted: "Uploader's claim", sources.FlagThirdPartyCheck: "Check third-party rights",
 	sources.FlagPeopleCheck: "Check people", sources.FlagBrandCheck: "Check brands", sources.FlagWatermark: "Watermark",
 	sources.FlagDiscoveryOnly: "Link only", sources.FlagLicenceUnknown: "Licence unknown", sources.FlagAIGenerated: "AI-generated",
+	sources.FlagSoundtrackCheck: "Check the soundtrack", sources.FlagRemovedBySource: "Removed by the source",
 }
 
 // stateWords are the request states as the dashboard shows them.
@@ -181,11 +183,25 @@ func nonce() string {
 func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	n := nonce()
 	data["Nonce"] = n
+	if s.naraOn() {
+		data["NARANotice"] = nara.Notice // required wording, on every page
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; img-src 'self' data: https://i.ytimg.com; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		s.log.Error("template failed", "page", name, "err", err)
 	}
+}
+
+// naraOn reports whether the National Archives source is enabled: its
+// terms then require their notice on every page (SOURCES-US-GOV.md 5.7).
+func (s *Server) naraOn() bool {
+	for _, si := range s.p.Sources() {
+		if si.Name == sources.NationalArchive {
+			return si.Enabled
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -375,7 +391,8 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 	}
 	// Sources whose terms ask for a visible credit in the app.
 	shown := map[string]bool{}
-	exact, fast := 0, 0 // exact clips and fast-cut previews
+	soundtrack := map[string]bool{} // DVIDS packaged videos: asset ids
+	exact, fast := 0, 0             // exact clips and fast-cut previews
 	if res.Video != nil {
 		for _, c := range res.Video.Clips {
 			shown[c.Source] = true
@@ -387,6 +404,9 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, c := range res.Video.Sources {
 			shown[c.Source] = true
+			if slices.Contains(c.Flags, sources.FlagSoundtrackCheck) {
+				soundtrack[c.AssetID] = true
+			}
 		}
 	}
 	if res.Image != nil {
@@ -395,7 +415,8 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.page(w, "results.html", map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
-		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "Terminal": res.State.Terminal(),
+		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "DVIDS": shown[sources.DVIDS],
+		"Soundtrack": soundtrack, "Terminal": res.State.Terminal(),
 		"Sign": signFor(res), "Route": routeFor(res), "Keys": s.keyReport(), "Exact": exact, "Fast": fast, "Notes": mergeNotes(res.Notes)})
 }
 

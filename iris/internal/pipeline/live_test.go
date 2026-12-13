@@ -54,7 +54,7 @@ func TestLiveSmoke(t *testing.T) {
 	reg.OnReload(red.Set)
 	loader.Start(ctx)
 	client := setup.HTTPClient(&cfg, log, reg)
-	adapters, infos := setup.Adapters(&cfg, reg, client)
+	adapters, infos := setup.Adapters(&cfg, reg, client, log)
 	model, why, err := setup.Model(ctx, &cfg, reg)
 	if err != nil || model == nil {
 		t.Fatal(err, why)

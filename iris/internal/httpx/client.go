@@ -48,6 +48,7 @@ type Options struct {
 	Limits                   map[string]Limit
 	CacheDir                 string        // "" = no cache
 	CacheTTL                 time.Duration // 0 = 24h
+	CacheDisabled            []string      // sources whose responses are never cached (NARA asks not to)
 	Transport                http.RoundTripper
 	Logger                   *slog.Logger
 	ConnectTimeout           time.Duration
@@ -68,6 +69,7 @@ type Client struct {
 
 	mu       sync.Mutex
 	limiters map[string]*limiter
+	noCache  map[string]bool
 }
 
 type limiter struct {
@@ -105,6 +107,10 @@ func New(o Options) *Client {
 		log:      o.Logger,
 		sleep:    o.Sleep,
 		limiters: map[string]*limiter{},
+		noCache:  map[string]bool{},
+	}
+	for _, s := range o.CacheDisabled {
+		c.noCache[s] = true
 	}
 	if c.sleep == nil {
 		c.sleep = sleepCtx
@@ -260,7 +266,7 @@ func (e *StatusError) Error() string {
 
 // Get performs c with rate limiting, retries and caching, and returns the body.
 func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
-	if call.Method != "" && call.Method != http.MethodGet {
+	if call.Method != "" && call.Method != http.MethodGet || c.noCache[call.Source] {
 		call.Cache = false
 	}
 	if c.cache != nil && call.Cache {

@@ -302,3 +302,58 @@ func TestParseWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDVIDSNARAOneSlot(t *testing.T) {
+	doc, warns, err := Parse([]byte(`{"version":1,"keys":{"dvids":["d1","d2"],"nara":["n1"]}}`))
+	if err != nil || doc.Keys[DVIDS][0] != "d1" || len(doc.Keys[DVIDS]) != 1 || doc.Keys[NARA][0] != "n1" {
+		t.Fatal(doc, err)
+	}
+	if len(warns) != 1 || !strings.Contains(string(warns[0]), "dvids: 2 keys given, only the first is used") {
+		t.Fatal(warns)
+	}
+}
+
+// TestLoaderLocalOnly: a local-only service ignores the server's entry and
+// uses the file's (else the environment's), and saving the fetched document
+// keeps the file's entry.
+func TestLoaderLocalOnly(t *testing.T) {
+	srvDoc := `{"version":1,"keys":{"pexels":["srv-p1"],"dvids":["srv-dvids"],"nara":["srv-nara"]}}`
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(srvDoc)) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "keys.json")
+	writeKeys(t, file, `{"version":1,"keys":{"dvids":["file-dvids"],"pexels":["file-p1"]}}`)
+	g := NewRegistry(Options{Logger: quiet()})
+	l := NewLoader(g, LoaderOptions{ServerURL: srv.URL, File: file, CacheFetched: true, HTTPClient: srv.Client(), Logger: quiet(),
+		Getenv: func(k string) string { return map[string]string{"IRIS_NARA_1": "env-nara"}[k] }, LocalOnly: []Service{DVIDS, NARA}})
+	l.Start(context.Background())
+	if g.Origin().Kind != OriginServer {
+		t.Fatal(g.Origin())
+	}
+	lease := func(s Service) string {
+		le, err := g.Acquire(context.Background(), s, 0)
+		if err != nil {
+			t.Fatal(s, err)
+		}
+		return le.Key()
+	}
+	if lease(DVIDS) != "file-dvids" || lease(NARA) != "env-nara" || lease(Pexels) != "srv-p1" {
+		t.Fatal("local-only keys not taken from file/env")
+	}
+	saved, _ := os.ReadFile(file)
+	doc, _, err := Parse(saved)
+	if err != nil || doc.Keys[DVIDS][0] != "file-dvids" || doc.Keys[NARA][0] != "" || doc.Keys[Pexels][0] != "srv-p1" {
+		t.Fatalf("saved file: %s %v", saved, err)
+	}
+	if strings.Contains(string(saved), "srv-dvids") || strings.Contains(string(saved), "srv-nara") || strings.Contains(string(saved), "env-nara") {
+		t.Fatalf("server or env key written for a local-only service: %s", saved)
+	}
+}
+
+func TestMarshalRoundTrip(t *testing.T) {
+	in := Doc{Keys: map[Service][]string{Pexels: {"a", "", "c"}, NARA: {"n\"x"}}}
+	doc, warns, err := Parse(Marshal(in))
+	if err != nil || len(warns) != 0 || doc.Keys[Pexels][2] != "c" || doc.Keys[NARA][0] != `n"x` || len(doc.Keys[OpenRouter]) != 3 {
+		t.Fatal(doc, warns, err) // the quote must survive escaping
+	}
+}

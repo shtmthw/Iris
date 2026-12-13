@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -35,13 +37,15 @@ const (
 	InternetArchive = "internet_archive"
 	Europeana       = "europeana"
 	YouTube         = "youtube"
-	Coverr          = "coverr"    // added 2026-12-13 at Matt's request (not in PIPELINE.md)
-	Unsplash        = "unsplash"  // added 2026-12-13 at Matt's request (not in PIPELINE.md)
-	Openverse       = "openverse" // PIPELINE.md 5.7 left it out; added 2026-12-13 at Matt's request
+	Coverr          = "coverr"            // added 2026-12-13 at Matt's request (not in PIPELINE.md)
+	Unsplash        = "unsplash"          // added 2026-12-13 at Matt's request (not in PIPELINE.md)
+	Openverse       = "openverse"         // PIPELINE.md 5.7 left it out; added 2026-12-13 at Matt's request
+	DVIDS           = "dvids"             // SOURCES-US-GOV.md 4
+	NationalArchive = "national_archives" // SOURCES-US-GOV.md 5; its key service is "nara"
 )
 
 // Names lists every adapter name.
-var Names = []string{Pexels, Pixabay, Coverr, Unsplash, Commons, NASA, InternetArchive, Europeana, Openverse, YouTube}
+var Names = []string{Pexels, Pixabay, Coverr, Unsplash, Commons, NASA, DVIDS, NationalArchive, InternetArchive, Europeana, Openverse, YouTube}
 
 // Rendition is one downloadable file of a candidate.
 type Rendition struct {
@@ -147,6 +151,21 @@ type Query struct {
 	Orientation string
 	Limit       int
 	ClientMode  bool
+	// Optional request limits an API can filter on (DVIDS does); adapters
+	// that can't ignore them, and the filters apply them anyway.
+	MinShortSide      int
+	ClipMin           float64 // seconds
+	MaxSourceDuration float64 // seconds
+}
+
+// ErrBadResponse means a source answered with something that isn't the
+// JSON it documents (NARA answers HTML without its key header). The search
+// gets note source_bad_response.
+var ErrBadResponse = errors.New("source_bad_response")
+
+// RecheckMeta is an item's current metadata, read by a removal check.
+type RecheckMeta struct {
+	Title, Creator, CreatorURL string
 }
 
 // Adapter is one media source.
@@ -157,6 +176,24 @@ type Adapter interface {
 	Resolve(ctx context.Context, c *Candidate) error
 	DownloadHosts() []string // exact hosts or "*.suffix"; nil = SSRF-guarded generic path
 }
+
+// DropError is returned by Resolve when this one candidate can't be used
+// but the source itself is fine (DVIDS: the asset was taken down). The fetch
+// stage drops the candidate with Reason and moves to the next one.
+type DropError struct {
+	Reason string // a stable drop reason, e.g. "source_item_gone"
+	Detail string // short and safe: never a URL, path or key
+}
+
+func (e *DropError) Error() string { return e.Reason + ": " + e.Detail }
+
+// Drop reasons adapters return through DropError (SOURCES-US-GOV.md 8.3).
+const (
+	ReasonItemGone        = "source_item_gone"
+	ReasonUnexpectedHost  = "unexpected_download_host"
+	ReasonPostResolve     = "post_resolve_filter"
+	ReasonNoCompatibleRes = "no_compatible_rendition"
+)
 
 // DownloadNotifier is implemented by adapters whose API terms require a call
 // when a file is actually used (Unsplash's download endpoint, Coverr's
@@ -174,6 +211,42 @@ const (
 	FlagBrandCheck       = "brand_check"
 	FlagWatermark        = "watermark"
 	FlagDiscoveryOnly    = "discovery_only"
-	FlagLicenceUnknown   = "licence_unknown" // kept by keep_unknown_licence_videos/_images; verify before use
-	FlagAIGenerated      = "ai_generated"    // the source marks the item as AI-generated (Coverr)
+	FlagLicenceUnknown   = "licence_unknown"   // kept by keep_unknown_licence_videos/_images; verify before use
+	FlagAIGenerated      = "ai_generated"      // the source marks the item as AI-generated (Coverr)
+	FlagSoundtrackCheck  = "soundtrack_check"  // DVIDS packaged video: may carry a music bed
+	FlagRemovedBySource  = "removed_by_source" // the source took the item down after we used it
 )
+
+// ThirdPartyWords mark a third-party copyright notice in free text
+// (SOURCES-US-GOV.md 4.4, used for DVIDS and the National Archives).
+var ThirdPartyWords = []string{"©", "copyright", "courtesy of", "used with permission", "all rights reserved", "licensed"}
+
+// MentionsThirdParty reports whether any text contains a ThirdPartyWords
+// entry, case-insensitively.
+func MentionsThirdParty(texts ...string) bool {
+	for _, t := range texts {
+		l := strings.ToLower(t)
+		for _, w := range ThirdPartyWords {
+			if strings.Contains(l, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// KeyedURL reports whether raw carries an api_key query parameter. Such a
+// URL is never stored (SOURCES-US-GOV.md 3): the field is dropped, not
+// cleaned.
+func KeyedURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return strings.Contains(strings.ToLower(raw), "api_key")
+	}
+	for k := range u.Query() {
+		if strings.EqualFold(k, "api_key") {
+			return true
+		}
+	}
+	return false
+}

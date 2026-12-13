@@ -43,6 +43,34 @@ var sourceNames = map[string]string{
 	"nasa":              "NASA",
 	"europeana":         "Europeana",
 	"youtube":           "YouTube",
+	"dvids":             "DVIDS",
+	"national_archives": "U.S. National Archives",
+}
+
+// SourceNotices are statements a source's terms require wherever its
+// material is used. CREDITS.md ends with the notice of every source among
+// its clips.
+var SourceNotices = map[string]string{
+	"national_archives": "This product uses the National Archives Catalog API but is not endorsed or certified by the National Archives and Records Administration.",
+}
+
+// Notices returns the SourceNotices for the sources in clips, in source
+// name order, each once.
+func Notices(sourceIDs []string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, s := range sourceIDs {
+		if _, ok := SourceNotices[s]; ok && !seen[s] {
+			seen[s] = true
+			names = append(names, s)
+		}
+	}
+	sort.Strings(names)
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = SourceNotices[n]
+	}
+	return out
 }
 
 // SourceName returns the display name for a source id.
@@ -207,6 +235,17 @@ func Markdown(requestID string, clips []Clip) string {
 				b.WriteString("**[share-alike]** ")
 			}
 			fmt.Fprintf(&b, "`%s` (%s, %s): %s\n", c.ClipID, c.File, c.Mode, CreditLine(c))
+		}
+	}
+	srcs := make([]string, len(clips))
+	for i, c := range clips {
+		srcs[i] = c.Source
+	}
+	if ns := Notices(srcs); len(ns) > 0 {
+		b.WriteString("\n---\n\n")
+		for _, n := range ns {
+			b.WriteString(n)
+			b.WriteString("\n")
 		}
 	}
 	return b.String()
