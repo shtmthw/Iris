@@ -88,14 +88,24 @@ EOF
 chmod 600 "$WORK/keys.json"
 bg keyserver "$KEYSERVER" --file "$WORK/keys.json" --listen 127.0.0.1:6969 --path /k-e2e-test
 KS_PID=${PIDS[${#PIDS[@]}-1]}
-bg cloudflared "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6969
+# trycloudflare.com rate-limits quick tunnels (HTTP 429), and the CI VMs share
+# addresses: retry with back-off.
 TUNNEL=""
-for _ in $(seq 90); do
-  TUNNEL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$WORK/cloudflared.log" | head -1 || true)
+for attempt in 1 2 3 4 5; do
+  bg cloudflared "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6969
+  CF_PID=${PIDS[${#PIDS[@]}-1]}
+  for _ in $(seq 60); do
+    TUNNEL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$WORK/cloudflared.log" | head -1 || true)
+    [ -n "$TUNNEL" ] && break
+    kill -0 "$CF_PID" 2>/dev/null || break   # cloudflared gave up (e.g. 429)
+    sleep 1
+  done
   [ -n "$TUNNEL" ] && break
-  sleep 1
+  kill "$CF_PID" 2>/dev/null || true
+  echo "quick tunnel attempt $attempt failed: $(grep -m1 -E 'failed|ERR' "$WORK/cloudflared.log" || echo timeout); retrying in $((attempt * 30))s"
+  sleep $((attempt * 30))
 done
-[ -n "$TUNNEL" ] || fail "no quick tunnel URL"
+[ -n "$TUNNEL" ] || fail "no quick tunnel URL after 5 attempts"
 # Ask public DNS until the new name exists before the system resolver looks it
 # up: macOS caches "no such name" for a long time.
 host=${TUNNEL#https://}

@@ -76,14 +76,24 @@ $keysDoc = "{""version"": 1, ""keys"": {""openrouter"": [""$OrKey"", """", """"]
 $keysFile = Join-Path $Work 'keys.json'
 [IO.File]::WriteAllText($keysFile, $keysDoc)
 $ks = Bg keyserver $KeyServer @('--file', $keysFile, '--listen', '127.0.0.1:6969', '--path', '/k-e2e-test')
-Bg cloudflared $Cloudflared @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:6969') | Out-Null
+# trycloudflare.com rate-limits quick tunnels (HTTP 429), and the CI VMs share
+# addresses: retry with back-off.
 $tunnel = $null
-for ($i = 0; $i -lt 90 -and -not $tunnel; $i++) {
-    Start-Sleep 1
-    $m = Select-String -Path (Join-Path $Work 'cloudflared.log') -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($m) { $tunnel = $m.Matches[0].Value }
+for ($attempt = 1; $attempt -le 5 -and -not $tunnel; $attempt++) {
+    $cf = Bg "cloudflared$attempt" $Cloudflared @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:6969')
+    for ($i = 0; $i -lt 60 -and -not $tunnel; $i++) {
+        Start-Sleep 1
+        $m = Select-String -Path (Join-Path $Work "cloudflared$attempt.log") -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($m) { $tunnel = $m.Matches[0].Value }
+        elseif ($cf.HasExited) { break }   # cloudflared gave up (e.g. 429)
+    }
+    if (-not $tunnel) {
+        Stop-Process -Id $cf.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "quick tunnel attempt $attempt failed; retrying in $($attempt * 30)s"
+        Start-Sleep ($attempt * 30)
+    }
 }
-if (-not $tunnel) { Fail 'no quick tunnel URL' }
+if (-not $tunnel) { Fail 'no quick tunnel URL after 5 attempts' }
 $tunnelHost = $tunnel -replace '^https://', ''
 WaitFor 180 'quick tunnel name in public DNS' { [bool](Resolve-DnsName -Name $tunnelHost -Server 1.1.1.1 -Type A -DnsOnly -ErrorAction Stop) }
 Clear-DnsClientCache -ErrorAction SilentlyContinue

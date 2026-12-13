@@ -473,7 +473,7 @@ func TestAccept14VideoWalkthrough(t *testing.T) {
 		t.Fatalf("%d assets", len(assets))
 	}
 	for _, a := range assets {
-		if !strings.HasPrefix(a.LocalPath, e.cfg.InputRoot+"/"+id+"/") || a.RequestID != id || a.License.ID == "" || a.Source == sources.YouTube || !a.Downloadable {
+		if !strings.HasPrefix(a.LocalPath, filepath.Join(e.cfg.InputRoot, id)+string(filepath.Separator)) || a.RequestID != id || a.License.ID == "" || a.Source == sources.YouTube || !a.Downloadable {
 			t.Errorf("asset %+v", a)
 		}
 	}

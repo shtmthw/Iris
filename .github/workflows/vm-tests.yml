@@ -22,6 +22,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels a run still in progress.
+concurrency:
+  group: vm-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   MACOS_REQUIRED: "26.7.3"
   FFMPEG_RELEASE: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
