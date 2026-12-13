@@ -85,8 +85,26 @@ func parse(s string) []*html.Node {
 	return nodes
 }
 
-// StripHTML returns the text nodes of an HTML fragment (scripts, styles and
-// similar dropped, entities decoded) as clean plain text.
+// hidden reports an element that is not displayed: the hidden attribute or
+// an inline display:none. Commons appends a hidden machine-readable copy of
+// the author to Artist ("Unknown author<span style="display: none;">Unknown
+// author</span>"), which would otherwise double the name in the credit.
+func hidden(n *html.Node) bool {
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "hidden":
+			return true
+		case "style":
+			if strings.Contains(strings.ReplaceAll(strings.ToLower(a.Val), " ", ""), "display:none") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// StripHTML returns the visible text of an HTML fragment (scripts, styles,
+// hidden elements and similar dropped, entities decoded) as clean plain text.
 func StripHTML(s string) string {
 	if !strings.ContainsAny(s, "<&") {
 		return Clean(s)
@@ -99,7 +117,7 @@ func StripHTML(s string) string {
 			b.WriteString(n.Data)
 			return
 		case html.ElementNode:
-			if skipTags[n.DataAtom] {
+			if skipTags[n.DataAtom] || hidden(n) {
 				return
 			}
 			if blockTags[n.DataAtom] {

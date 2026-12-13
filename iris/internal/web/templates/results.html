@@ -1,90 +1,158 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Results {{.R.RequestID}} · Iris</title>{{template "style" .}}</head>
-<body><main data-id="{{.R.RequestID}}" data-state="{{.R.State}}" data-terminal="{{.Terminal}}">
-<p><a href="/">New request</a></p>
-<h1>{{.R.Request.Description}}</h1>
-<p class="muted">Search terms: {{.R.Request.SearchTerms}}{{if .R.Request.SearchTermsDerived}} (derived; give your own next time to change them){{end}}
- · State: <strong id="state">{{.R.State}}</strong></p>
-{{if not .Terminal}}<p><button class="secondary" id="cancel">Cancel</button></p>{{end}}
+<title>{{.R.Request.Description}} · Iris</title>{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+<section class="sign{{if .Sign.Closed}} closed{{end}}" aria-label="Request status"><div class="wrap">
+  <div class="pict">{{template "icon" .Sign.Icon}}</div>
+  <div><h1>{{.Sign.Title}}</h1>{{with .Sign.Detail}}<p class="detail">{{.}}</p>{{end}}</div>
+  {{if .Sign.Big}}<p class="big">{{.Sign.Big}}<small>{{.Sign.Unit}}</small></p>{{else}}<span></span>{{end}}
+  {{if .Sign.Next}}{{if .Sign.Href}}<a class="next" href="{{.Sign.Href}}"><span class="arr">{{template "icon" "arrow-down"}}</span><span>Then<b>{{.Sign.Next}}</b></span></a>{{else}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{.Sign.Next}}</b></span></p>{{end}}{{end}}
+</div></section>
+<section class="route" aria-label="Pipeline stages"><div class="wrap"><ol>
+{{range .Route}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{if eq .State "done"}}{{template "icon" "done"}}{{end}}{{.Name}}{{with .Detail}} <span class="d">{{.}}</span>{{end}}</li>{{end}}
+</ol></div></section>
+<main class="wrap" data-id="{{.R.RequestID}}" data-state="{{.R.State}}" data-terminal="{{.Terminal}}">
+<p class="muted">Search terms: <strong>{{.R.Request.SearchTerms}}</strong>{{if .R.Request.SearchTermsDerived}} (made from the description; give your own next time to change them){{end}}
+ · State: <strong id="state">{{stateword .R.State}}</strong>
+ {{if not .Terminal}} · <button class="btn secondary small" id="cancel">Cancel</button> <button class="btn secondary small" id="keep" hidden>Keep running</button> <span id="cancel-msg" role="status"></span>{{end}}</p>
 
-{{if .R.Notes}}<h2>Notes</h2><ul>{{range .R.Notes}}<li class="note-{{.Level}}">{{.Message}}</li>{{end}}</ul>{{end}}
+{{if .Notes}}<ul class="notes" aria-label="Notes">{{range .Notes}}<li class="note-{{.Level}}">{{.Message}}{{if gt .Count 1}} ({{.Count}} times){{end}}</li>{{end}}</ul>{{end}}
 
 {{with .R.Video}}
-<h2>Video clips</h2>
-<p>{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} source videos downloaded{{with .Clips}} · {{.}} clips cut{{end}}{{end}}
- · <button class="secondary copy" data-url="{{.CreditsMD}}">Copy all credits</button></p>
+<h2>Video clips <span class="muted">{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} source videos downloaded{{with .Clips}} · {{.}} clips cut{{end}}{{end}}</span></h2>
 <div class="grid">
-{{range .Clips}}{{if eq .Mode "exact"}}<div class="card">
-  {{if .File}}<video controls preload="metadata" src="{{.File}}" {{if .Thumbnail}}poster="{{.Thumbnail}}"{{end}}></video>{{end}}
-  <p><span class="badge">{{.License.Name}}</span>{{if .License.ShareAlike}}<span class="badge warn">share-alike</span>{{end}}
-  {{sec .OutputDuration}} s{{if .Label}} · {{.Label}}{{end}}</p>
-  <p class="credit">{{.Credit}}</p>
-  {{if .File}}<p><a class="button" href="{{.File}}" download>Download</a></p>{{end}}
-</div>{{end}}{{else}}<p class="muted">No clips yet.</p>{{end}}
+{{$n := 0}}{{range .Clips}}{{if eq .Mode "exact"}}{{$n = inc $n}}<article class="item">
+  <div class="media">{{if .File}}<video controls preload="metadata" src="{{.File}}" {{if .Thumbnail}}poster="{{.Thumbnail}}"{{end}} aria-label="Clip {{$n}}: {{if .Label}}{{.Label}}{{else}}{{.Title}}{{end}}"></video>{{end}}<span class="tag">{{$n}}</span></div>
+  <div class="body">
+    <p class="t">{{if .Label}}{{.Label}}{{else}}{{.Title}}{{end}}</p>
+    <p class="m">{{sec .OutputDuration}} s · {{.Creator}} via {{display .Source}}</p>
+    <p class="badges"><span class="lic">{{.License.Name}}</span>{{if .License.ShareAlike}}<span class="lic flag" data-flag="share_alike">Share-alike</span>{{end}}</p>
+    {{if .File}}<div class="foot"><a class="btn small" href="{{.File}}" download>{{template "icon" "download"}}Download</a></div>{{end}}
+  </div>
+</article>{{end}}{{end}}
+{{if not $.Terminal}}<div class="empty" id="more" aria-live="polite">More clips are on the way. This page updates by itself.</div>{{else if eq $n 0}}<p class="empty">{{if .Sources}}No clips were cut. Source videos, below, says why for each one.{{else}}No source video matched well enough to cut.{{end}}</p>{{end}}
 </div>
-<details><summary>Previews (fast cuts)</summary><div class="grid">
-{{range .Clips}}{{if ne .Mode "exact"}}<div class="card">{{if .File}}<video controls preload="none" src="{{.File}}"></video>{{end}}<p class="credit">{{sec .RequestedStart}}–{{sec .RequestedEnd}} s · {{.Title}}</p>{{if .File}}<p><a class="button" href="{{.File}}" download>Download</a></p>{{end}}</div>{{end}}{{end}}
-</div></details>
-<h2>Source videos</h2>
-<table>{{range .Sources}}<tr><td><a href="{{.SourceURL}}" rel="noopener noreferrer">{{.Title}}</a></td><td>{{display .Source}}</td><td>{{.License.Name}}</td><td>score {{.Score}}</td><td>{{.ClipCount}} clip(s)</td><td>{{.Outcome}}</td>
-<td>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</td></tr>
-{{if and (eq .ClipCount 0) .CutNote}}<tr><td colspan="7" class="muted">Why no clip: {{.CutNote}}</td></tr>{{end}}{{end}}</table>
-{{end}}
-
-{{with .R.Discovery}}
-<h2>YouTube Creative Commons videos (links only)</h2>
-<p class="muted">These videos can't be downloaded or cut here. Using one needs the creator's permission or another source.
-See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">Terms of Service</a>.</p>
-<div class="grid">{{range .}}<div class="card">
-  {{if .ThumbnailURL}}<img src="{{.ThumbnailURL}}" alt="" loading="lazy">{{end}}
-  <p><a href="{{.URL}}" rel="noopener noreferrer">{{.Title}}</a></p>
-  <p class="muted">{{.Channel}} · {{.License}} · score {{.Score}}{{with .Chapter}} · chapter “{{.Title}}”{{end}}</p>
-  <p class="credit">{{.Reason}}</p>
-  <p class="hint">Can't be downloaded or cut here.</p>
-</div>{{end}}</div>
+{{if $.Fast}}<details class="more" id="previews"><summary>Previews (fast cuts)</summary><div class="grid">
+{{range .Clips}}{{if ne .Mode "exact"}}<article class="item">{{if .File}}<div class="media"><video controls preload="none" src="{{.File}}" aria-label="Preview: {{.Title}}"></video></div>{{end}}<div class="body"><p class="m">{{sec .RequestedStart}}–{{sec .RequestedEnd}} s · {{.Title}}</p>{{if .File}}<div class="foot"><a class="btn small secondary" href="{{.File}}" download>{{template "icon" "download"}}Download</a></div>{{end}}</div></article>{{end}}{{end}}
+</div></details>{{end}}
+{{if .Sources}}<details class="more" id="sources"><summary>Source videos ({{len .Sources}})</summary>
+<div class="card"><table class="tbl stack">
+<tr class="head"><th>Video</th><th>Source</th><th>Licence</th><th class="num">Score</th><th class="num">Clips</th><th>Outcome</th></tr>
+{{range .Sources}}<tr><td><a href="{{.SourceURL}}" rel="noopener noreferrer">{{.Title}}</a>{{range .Flags}} <span class="lic{{if ne . "share_alike"}} warn{{else}} flag{{end}}" data-flag="{{.}}">{{flagword .}}</span>{{end}}
+{{if and (eq .ClipCount 0) .CutNote}}<br><span class="muted">Why no clip: {{.CutNote}}</span>{{end}}</td>
+<td data-label="Source">{{display .Source}}</td><td data-label="Licence">{{.License.Name}}</td><td class="num" data-label="Score">{{.Score}}</td><td class="num" data-label="Clips">{{.ClipCount}}</td><td data-label="Outcome">{{.Outcome}}</td></tr>{{end}}
+</table></div></details>{{end}}
 {{end}}
 
 {{with .R.Image}}
-<h2>Images</h2>
-<p>{{with index $.R.Counts (mt "image")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}
- · <button class="secondary copy" data-url="{{.CreditsMD}}">Copy all credits</button></p>
-<div class="grid">{{range .Images}}<div class="card">
-  {{if .Thumbnail}}<a href="{{.File}}"><img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy"></a>{{end}}
-  <p><a href="{{.File}}">Open original</a> · {{.Width}}×{{.Height}}</p>
-  <p><span class="badge">{{.License.Name}}</span>{{range .Flags}}<span class="badge {{if ne . "share_alike"}}warn{{end}}">{{.}}</span>{{end}}</p>
-  <p class="credit">{{.Credit}}</p>
-</div>{{else}}<p class="muted">No images yet.</p>{{end}}</div>
+<h2>Images <span class="muted">{{with index $.R.Counts (mt "image")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}</span></h2>
+<div class="grid">{{range $i, $im := .Images}}<article class="item">
+  {{if .Thumbnail}}<div class="media"><a href="{{.File}}"><img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy"></a><span class="tag">{{inc $i}}</span></div>{{end}}
+  <div class="body">
+    {{with .Title}}<p class="t">{{.}}</p>{{end}}
+    <p class="m">{{.Width}} × {{.Height}} · {{with .Creator}}{{.}} via {{end}}{{display .Source}}</p>
+    <p class="badges"><span class="lic">{{.License.Name}}</span>{{range .Flags}}<span class="lic{{if ne . "share_alike"}} warn{{else}} flag{{end}}" data-flag="{{.}}">{{flagword .}}</span>{{end}}</p>
+    <div class="foot"><a class="btn small" href="{{.File}}">{{template "icon" "link"}}Open original</a></div>
+  </div>
+</article>{{else}}<p class="empty">No images yet.</p>{{end}}</div>
 {{end}}
 
+{{with .R.Discovery}}
+<h2>YouTube Creative Commons videos <span class="muted">links only</span></h2>
+<p class="muted">These videos can't be downloaded or cut here. Using one needs the creator's permission or another source.
+See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">Terms of Service</a>.</p>
+<div class="grid spaced">{{range .}}<article class="item">
+  {{if .ThumbnailURL}}<div class="media"><img src="{{.ThumbnailURL}}" alt="" loading="lazy"></div>{{end}}
+  <div class="body">
+    <p class="t"><a href="{{.URL}}" rel="noopener noreferrer">{{.Title}}</a></p>
+    <p class="m">{{.Channel}} · {{.License}} · score {{.Score}}{{with .Chapter}} · chapter “{{.Title}}”{{end}}</p>
+    <p class="credit">{{.Reason}}</p>
+    <p class="hint">Can't be downloaded or cut here.</p>
+  </div>
+</article>{{end}}</div>
+{{end}}
+
+{{if .R.DroppedByReason}}<details class="more" id="dropped"><summary>Dropped items by reason</summary><div class="card"><table class="tbl stack">
+{{range $k, $v := .R.DroppedByReason}}<tr><td>{{$k}}</td><td class="num" data-label="Dropped">{{$v}}</td></tr>{{end}}</table></div></details>{{end}}
+
+{{if or .R.Video .R.Image}}<section class="credits" aria-labelledby="credits">
+<h2 id="credits">Credits <span class="end">{{with .R.Video}}{{if $.Exact}}<button class="btn secondary small copy" data-url="{{.CreditsMD}}">{{template "icon" "copy"}}<span>Copy all credits{{if $.R.Image}} (video){{end}}</span></button>{{end}}{{end}}
+{{with .R.Image}}<button class="btn secondary small copy" data-url="{{.CreditsMD}}">{{template "icon" "copy"}}<span>Copy all credits{{if and $.R.Video $.Exact}} (images){{end}}</span></button>{{end}}</span></h2>
+<p class="vh" id="copy-msg" role="status"></p>
+<ol class="credit-list">
+{{with .R.Video}}{{$c := 0}}{{range .Clips}}{{if eq .Mode "exact"}}{{$c = inc $c}}<li><b>Clip {{$c}}</b><span>{{.Credit}}</span></li>{{end}}{{end}}{{end}}
+{{with .R.Image}}{{range $i, $im := .Images}}<li><b>Image {{inc $i}}</b><span>{{.Credit}}</span></li>{{end}}{{end}}
+</ol>
+{{end}}
+<div class="attrib">
 {{if .Pexels}}<p><a href="https://www.pexels.com" rel="noopener noreferrer">Photos and videos provided by Pexels</a></p>{{end}}
 {{if .Coverr}}<p><a href="https://coverr.co" rel="noopener noreferrer">Videos by Coverr</a></p>{{end}}
 {{if .Unsplash}}<p>Photos from <a href="https://unsplash.com/?utm_source=Iris&amp;utm_medium=referral" rel="noopener noreferrer">Unsplash</a>; each credit names and links the photographer.</p>{{end}}
 {{if .Openverse}}<p>Some images were found using <a href="https://openverse.org" rel="noopener noreferrer">Openverse</a>. Iris is not endorsed or certified by Openverse, and Openverse does not verify licences: check each one.</p>{{end}}
-
-{{if .R.DroppedByReason}}<details><summary>Dropped items by reason</summary><table>
-{{range $k, $v := .R.DroppedByReason}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</table></details>{{end}}
+</div>
+{{if or .R.Video .R.Image}}</section>{{end}}
 </main>
 <script nonce="{{.Nonce}}">
 (function(){
   const m = document.querySelector('main');
   const id = m.dataset.id;
+  const $ = x => document.getElementById(x);
+  // Disclosures stay open across the reloads that bring new results.
+  const key = 'open:' + id;
+  try { (JSON.parse(sessionStorage.getItem(key)) || []).forEach(x => { const d = $(x); if (d) d.open = true; }); } catch (e) {}
   document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', async () => {
-    const r = await fetch(b.dataset.url); if (!r.ok) { b.textContent = 'No credits yet'; return; }
-    await navigator.clipboard.writeText(await r.text()); b.textContent = 'Copied';
+    const label = b.querySelector('span'), msg = $('copy-msg');
+    try {
+      const r = await fetch(b.dataset.url); if (!r.ok) throw new Error('no credits');
+      await navigator.clipboard.writeText(await r.text()); label.textContent = 'Copied';
+    } catch (e) { label.textContent = 'Couldn’t copy'; }
+    if (msg) msg.textContent = label.textContent;
   }));
-  const c = document.getElementById('cancel');
-  if (c) c.addEventListener('click', async () => { await fetch('/api/requests/'+encodeURIComponent(id)+'/cancel', {method:'POST'}); c.disabled = true; });
+  // Cancel takes two clicks: the first asks, the second (within 5 s) stops.
+  const c = $('cancel'), keep = $('keep'), cmsg = $('cancel-msg');
+  let armed = null;
+  const say = (t, err) => { cmsg.textContent = t; cmsg.className = err ? 'note-error' : ''; };
+  const disarm = () => { clearTimeout(armed); armed = null; c.textContent = 'Cancel'; keep.hidden = true; say(''); };
+  if (c) {
+    keep.addEventListener('click', () => { disarm(); c.focus(); });
+    c.addEventListener('click', async () => {
+      if (!armed) { c.textContent = 'Yes, stop it'; keep.hidden = false; say('Stop this request? Anything already finished stays.'); armed = setTimeout(disarm, 5000); return; }
+      disarm(); c.disabled = true; c.textContent = 'Cancelling…';
+      let r = null;
+      try { r = await fetch('/api/requests/'+encodeURIComponent(id)+'/cancel', {method:'POST'}); } catch (e) {}
+      if (r && r.ok) { poll(); return; }
+      c.disabled = false; c.textContent = 'Cancel';
+      say(r && r.status === 409 ? 'Couldn’t cancel: this request isn’t running any more. Reload to see where it stopped.' : 'Couldn’t reach Iris. Try again.', true);
+    });
+  }
   if (m.dataset.terminal === 'true') return;
   const fp = j => [j.state, j.updated_at, j.video ? j.video.clips.length : 0, j.image ? j.image.images.length : 0,
     j.video ? j.video.sources.map(s => s.outcome).join(',') : '', (j.notes || []).length].join('|');
-  let last = null;
-  const poll = async () => {
-    const r = await fetch('/api/requests/'+encodeURIComponent(id)+'/results'); if (!r.ok) return;
-    const f = fp(await r.json());
-    if (last !== null && f !== last) location.reload();
-    last = f;
+  // A reload would stop a clip the editor is watching, so it waits until
+  // no video is playing.
+  const playing = () => [...document.querySelectorAll('video')].some(v => !v.paused && !v.ended);
+  let last = null, waiting = false;
+  const reload = () => {
+    try { sessionStorage.setItem(key, JSON.stringify([...document.querySelectorAll('details[id]')].filter(d => d.open).map(d => d.id))); } catch (e) {}
+    location.reload();
   };
+  const settle = () => { if (waiting && !playing()) reload(); };
+  document.addEventListener('pause', settle, true); document.addEventListener('ended', settle, true);
+  async function poll(){
+    let j; try { const r = await fetch('/api/requests/'+encodeURIComponent(id)+'/results'); if (!r.ok) return; j = await r.json(); } catch (e) { return; }
+    const f = fp(j);
+    if (last !== null && f !== last) {
+      if (!playing()) return reload();
+      waiting = true;
+      const more = $('more'); if (more) more.textContent = 'New results are in. The page updates when the video stops.';
+    }
+    last = f;
+  }
   poll(); setInterval(poll, 3000);
 })();
 </script>

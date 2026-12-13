@@ -11,3 +11,8 @@ testdata/fixtures/
 keys.json
 # Rust build output
 /keyserver/target/
+# Iris run output (downloaded third-party media), browser session logs and
+# design reference frames cut from those clips: never commit
+/req_*/
+/.playwright-mcp/
+/.impeccable/reference/

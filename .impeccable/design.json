@@ -1,0 +1,596 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T18:43:54+00:00",
+  "title": "Design System: Iris",
+  "extensions": {
+    "colorMeta": {
+      "sign-yellow": {
+        "role": "primary",
+        "displayName": "Sign Yellow",
+        "canonical": "#ffcc00",
+        "purpose": "Sign band, current route stop, running chips, dark-mode focus ring, selection.",
+        "tonalRamp": [
+          "#130900",
+          "#352100",
+          "#5b3c00",
+          "#835900",
+          "#a77b00",
+          "#c2a13f",
+          "#dec789",
+          "#fbeeca"
+        ]
+      },
+      "sign-black": {
+        "role": "primary",
+        "displayName": "Sign Black",
+        "canonical": "#0b0b0b",
+        "purpose": "Text and insets on the sign, number tags, top bar.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "sign-error": {
+        "role": "secondary",
+        "displayName": "Sign Error Red",
+        "canonical": "#7a1410",
+        "purpose": "Validation text inside the yellow sign only.",
+        "tonalRamp": [
+          "#180504",
+          "#3f1612",
+          "#6b2b24",
+          "#9b4137",
+          "#c16357",
+          "#da8e84",
+          "#f1bab1",
+          "#ffe6e1"
+        ]
+      },
+      "frame": {
+        "role": "neutral",
+        "displayName": "Frame",
+        "canonical": "#1a1a1a",
+        "purpose": "Route strip, closed sign, banner, rule under the sign.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "frame-ink": {
+        "role": "neutral",
+        "displayName": "Frame Ink",
+        "canonical": "#d9d9d4",
+        "purpose": "Route strip text for reached stops.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#83837e",
+          "#a5a5a2",
+          "#c9c9c7",
+          "#eeeeed"
+        ]
+      },
+      "frame-dim": {
+        "role": "neutral",
+        "displayName": "Frame Dim",
+        "canonical": "#a3a39d",
+        "purpose": "Route strip text for future stops.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#62625d",
+          "#83837d",
+          "#a5a5a1",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "concourse-ground": {
+        "role": "neutral",
+        "displayName": "Concourse Grey",
+        "canonical": "#e4e4e2",
+        "purpose": "Page ground, light.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424241",
+          "#616160",
+          "#828281",
+          "#a5a5a4",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card White",
+        "canonical": "#ffffff",
+        "purpose": "Cards and result items, light.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#cfcfcb",
+        "purpose": "Card borders and row rules, light.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252524",
+          "#424240",
+          "#61615e",
+          "#82827f",
+          "#a5a5a2",
+          "#c9c9c7",
+          "#eeeeed"
+        ]
+      },
+      "field-line": {
+        "role": "neutral",
+        "displayName": "Field Stroke",
+        "canonical": "#7d7d77",
+        "purpose": "Input borders, light.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423e",
+          "#62625c",
+          "#83837d",
+          "#a5a5a1",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#0b0b0b",
+        "purpose": "Text, primary button fill, checked toggle, light.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#55554f",
+        "purpose": "Secondary text, light.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423e",
+          "#62625c",
+          "#83837d",
+          "#a5a5a1",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Ready Green",
+        "canonical": "#1d6b3a",
+        "purpose": "Key-slot ready/in-use text, light.",
+        "tonalRamp": [
+          "#030f05",
+          "#0e2c18",
+          "#1e4d2d",
+          "#307145",
+          "#529365",
+          "#82b38e",
+          "#b1d3b9",
+          "#e1f5e5"
+        ]
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Caution Amber",
+        "canonical": "#8a5300",
+        "purpose": "Hints, warnings, warn badges, light.",
+        "tonalRamp": [
+          "#130801",
+          "#361f04",
+          "#5c390d",
+          "#865517",
+          "#aa763d",
+          "#c59c72",
+          "#e1c3a5",
+          "#fdebda"
+        ]
+      },
+      "err": {
+        "role": "status",
+        "displayName": "Fault Red",
+        "canonical": "#a3231f",
+        "purpose": "Errors, failed states, light.",
+        "tonalRamp": [
+          "#1a0303",
+          "#44110e",
+          "#72231d",
+          "#a5362e",
+          "#cc594f",
+          "#e3887d",
+          "#f9b6ad",
+          "#ffe4de"
+        ]
+      },
+      "concourse-ground-dark": {
+        "role": "neutral",
+        "displayName": "Graphite Ground",
+        "canonical": "#151514",
+        "purpose": "Page ground, dark.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424241",
+          "#616160",
+          "#828281",
+          "#a5a5a4",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Charcoal Card",
+        "canonical": "#212120",
+        "purpose": "Cards, dark.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424241",
+          "#616160",
+          "#828281",
+          "#a5a5a4",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Dark Hairline",
+        "canonical": "#353532",
+        "purpose": "Borders, dark.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252524",
+          "#424240",
+          "#61615e",
+          "#82827f",
+          "#a5a5a3",
+          "#c9c9c7",
+          "#eeeeed"
+        ]
+      },
+      "field-line-dark": {
+        "role": "neutral",
+        "displayName": "Dark Field Stroke",
+        "canonical": "#77776f",
+        "purpose": "Input borders, dark.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423d",
+          "#62625b",
+          "#83837c",
+          "#a5a5a0",
+          "#c9c9c5",
+          "#efefec"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Bone Ink",
+        "canonical": "#ededea",
+        "purpose": "Text and primary button fill, dark.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424240",
+          "#61615f",
+          "#828280",
+          "#a5a5a3",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Dark Muted Ink",
+        "canonical": "#a6a69f",
+        "purpose": "Secondary text, dark.",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423e",
+          "#62625c",
+          "#83837d",
+          "#a5a5a0",
+          "#c9c9c6",
+          "#eeeeec"
+        ]
+      },
+      "ok-dark": {
+        "role": "status",
+        "displayName": "Ready Green (dark)",
+        "canonical": "#74cf98",
+        "purpose": "Key-slot ready text, dark.",
+        "tonalRamp": [
+          "#010f06",
+          "#072d19",
+          "#124e2f",
+          "#1e7347",
+          "#459567",
+          "#7ab590",
+          "#acd5ba",
+          "#def5e5"
+        ]
+      },
+      "warn-dark": {
+        "role": "status",
+        "displayName": "Caution Coral (dark)",
+        "canonical": "#ff9266",
+        "purpose": "Hints and warnings, dark.",
+        "tonalRamp": [
+          "#180501",
+          "#401705",
+          "#6c2c0f",
+          "#9b431b",
+          "#c1653f",
+          "#da9073",
+          "#f1bba6",
+          "#ffe7da"
+        ]
+      },
+      "err-dark": {
+        "role": "status",
+        "displayName": "Fault Pink (dark)",
+        "canonical": "#ff7f8a",
+        "purpose": "Errors, dark.",
+        "tonalRamp": [
+          "#1a0406",
+          "#421218",
+          "#70242e",
+          "#a13745",
+          "#c85a65",
+          "#e0898e",
+          "#f6b6b8",
+          "#ffe4e5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Sign numeral",
+        "purpose": "The monumental count on the overhead sign only; unit in 28px/500 beside it."
+      },
+      "headline": {
+        "displayName": "Sign title",
+        "purpose": "Sign title and the form request label."
+      },
+      "title": {
+        "displayName": "Section title",
+        "purpose": "Concourse section headings with a muted count line."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default text; tabular numerals."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Table headers, state chips, badges."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Notes, source reasons, card credit lines."
+      }
+    },
+    "shadows": [
+      {
+        "name": "current-page-rule",
+        "value": "inset 0 -3px 0 #ffcc00",
+        "purpose": "Underline for the current top-bar link; a rule, not elevation. No other shadows exist."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state-transition",
+        "value": "background-color .15s, color .15s",
+        "purpose": "Button hover colour change only; removed under prefers-reduced-motion."
+      },
+      {
+        "name": "sign-update",
+        "value": "page reload on poll (3 s)",
+        "purpose": "The sign updates in place when the request changes stage."
+      }
+    ],
+    "focus": [
+      {
+        "name": "focus-ring",
+        "value": "outline: 3px solid var(--focus); outline-offset: 2px",
+        "purpose": "Ink in light, sign yellow in dark; sign black inside the sign; sign yellow on black bands."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "1080px"
+      },
+      {
+        "name": "phone",
+        "value": "720px"
+      }
+    ],
+    "scrolling": {
+      "value": "scrollbar-width:none; html::-webkit-scrollbar{display:none}",
+      "purpose": "Page scrollbar hidden by user request; wheel, touch and keyboard scrolling remain."
+    },
+    "constraints": [
+      "Nonce CSP: styles and scripts only in nonce-tagged blocks; no inline style attributes.",
+      "No external assets; Fira Sans 400/500/600/700 (OFL) served only from /fonts/.",
+      "Go html/template; pictograms come from templates/icons.html."
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action on the concourse; Download on result cards.",
+      "html": "<button class=\"ds-btn\"><svg class=\"ds-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5v11M7 10l5 5 5-5M4.5 20h15\"/></svg>Download</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:10px;height:42px;padding:0 18px;border:2px solid var(--ink,#0b0b0b);border-radius:4px;background:var(--ink,#0b0b0b);color:var(--card,#fff);font:600 15px/1.5 \"Fira Sans\",system-ui,sans-serif;cursor:pointer;transition:background-color .15s,color .15s}.ds-ico{width:18px;height:18px}.ds-btn:focus-visible{outline:3px solid var(--focus,#0b0b0b);outline-offset:2px}.ds-btn:disabled{opacity:.45;cursor:not-allowed}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined action: Cancel, Copy all credits, preview downloads.",
+      "html": "<button class=\"ds-btn-sec\">Copy all credits</button>",
+      "css": ".ds-btn-sec{display:inline-flex;align-items:center;height:34px;padding:0 12px;border:2px solid #0b0b0b;border-radius:4px;background:transparent;color:#0b0b0b;font:600 14px/1.5 \"Fira Sans\",system-ui,sans-serif;cursor:pointer;transition:background-color .15s,color .15s}.ds-btn-sec:hover{background:#0b0b0b;color:#fff}.ds-btn-sec:focus-visible{outline:3px solid #0b0b0b;outline-offset:2px}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Concourse input and select.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"rain on a window\">",
+      "css": ".ds-input{width:280px;height:42px;padding:0 12px;border:1.5px solid #7d7d77;border-radius:4px;background:#fff;color:#0b0b0b;font:400 15px/1.5 \"Fira Sans\",system-ui,sans-serif}.ds-input:focus-visible{outline:3px solid #0b0b0b;outline-offset:2px}"
+    },
+    {
+      "name": "Media Toggle",
+      "kind": "chip",
+      "refersTo": "toggle",
+      "description": "Checkbox drawn as a sign panel; checked fills ink and shows a tick.",
+      "html": "<label class=\"ds-tog\"><input type=\"checkbox\" checked><span>Video</span></label> <label class=\"ds-tog\"><input type=\"checkbox\"><span>Images</span></label>",
+      "css": ".ds-tog{position:relative;display:inline-block}.ds-tog input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.ds-tog span{display:flex;align-items:center;justify-content:center;min-width:118px;height:42px;padding:0 16px;border:2px solid #0b0b0b;border-radius:4px;font:600 15px \"Fira Sans\",system-ui,sans-serif;color:#0b0b0b}.ds-tog input:checked+span{background:#0b0b0b;color:#fff}.ds-tog input:focus-visible+span{outline:3px solid #0b0b0b;outline-offset:2px}"
+    },
+    {
+      "name": "State Chip and Licence Badge",
+      "kind": "chip",
+      "refersTo": "state-chip-running",
+      "description": "Request state chips (running fills sign yellow) and outlined licence badges.",
+      "html": "<span class=\"ds-state ds-run\">Cutting</span> <span class=\"ds-state\">Done</span> <span class=\"ds-lic\">CC BY 4.0</span> <span class=\"ds-lic ds-warn\">Check licence</span>",
+      "css": ".ds-state{display:inline-block;font:600 13px \"Fira Sans\",system-ui,sans-serif;padding:2px 8px;border-radius:3px;border:1.5px solid currentColor;color:#0b0b0b}.ds-run{background:#ffcc00;border-color:#ffcc00}.ds-lic{display:inline-block;font:500 13px \"Fira Sans\",system-ui,sans-serif;padding:1px 7px;border:1.5px solid #0b0b0b;border-radius:3px;color:#0b0b0b}.ds-warn{border-color:#8a5300;color:#8a5300}"
+    },
+    {
+      "name": "Top Bar",
+      "kind": "nav",
+      "refersTo": "",
+      "description": "Black top bar; current page gets a sign-yellow underline.",
+      "html": "<nav class=\"ds-top\"><b>Iris</b><a aria-current=\"page\" href=\"#\">Find footage</a></nav>",
+      "css": ".ds-top{display:flex;align-items:center;gap:24px;min-height:52px;padding:0 24px;background:#0b0b0b;color:#fff;font:400 15px \"Fira Sans\",system-ui,sans-serif}.ds-top b{font-size:19px;font-weight:700}.ds-top a{color:#d0d0cb;text-decoration:none;padding:15px 0}.ds-top a:hover{color:#fff}.ds-top a[aria-current]{color:#fff;box-shadow:inset 0 -3px 0 #ffcc00}.ds-top a:focus-visible{outline:3px solid #ffcc00;outline-offset:2px}"
+    },
+    {
+      "name": "Overhead Sign",
+      "kind": "custom",
+      "refersTo": "sign-band",
+      "description": "The single status object: pictogram inset, title, monumental count, next-step arrow inset.",
+      "html": "<section class=\"ds-sign\"><div class=\"ds-pict\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"6.5\" cy=\"17.5\" r=\"3\"/><circle cx=\"17.5\" cy=\"17.5\" r=\"3\"/><path d=\"M8.6 15.3 19 3.5M15.4 15.3 5 3.5\"/></svg></div><h1>Cutting clips for “rainy days”</h1><p class=\"ds-big\">4<small>of 5 videos</small></p><p class=\"ds-next\"><span class=\"ds-arr\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 12h15M13 6l6 6-6 6\"/></svg></span><span>Then<b>Review and download</b></span></p></section>",
+      "css": ".ds-sign{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:20px 28px;padding:24px;background:#ffcc00;color:#0b0b0b;border-bottom:6px solid #1a1a1a;font-family:\"Fira Sans\",system-ui,sans-serif}.ds-sign h1{margin:0;font-size:34px;line-height:1.15;font-weight:600}.ds-pict{width:84px;height:84px;border-radius:4px;background:#0b0b0b;color:#fff;display:grid;place-items:center}.ds-pict svg{width:48px;height:48px}.ds-big{margin:0;font-weight:700;font-size:88px;line-height:.9;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}.ds-big small{font-size:28px;font-weight:500;letter-spacing:0;margin-left:6px}.ds-next{margin:0;display:flex;align-items:center;gap:14px;padding-left:28px;border-left:2px solid #0b0b0b;line-height:1.3}.ds-next b{display:block;font-size:20px;font-weight:600}.ds-arr{width:56px;height:56px;border-radius:4px;background:#0b0b0b;color:#ffcc00;display:grid;place-items:center}.ds-arr svg{width:32px;height:32px}"
+    },
+    {
+      "name": "Route Strip",
+      "kind": "nav",
+      "refersTo": "route-strip",
+      "description": "Pipeline stages under the sign: ticks for done, yellow cell for current, dim for future.",
+      "html": "<ol class=\"ds-route\"><li class=\"ds-done\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m4.5 12.5 5 5 10-11\"/></svg>Download <span>5 downloaded</span></li><li class=\"ds-cur\">Cut <span>4 clips</span></li><li class=\"ds-todo\">Finish</li></ol>",
+      "css": ".ds-route{display:flex;list-style:none;margin:0;padding:0 24px;background:#1a1a1a;color:#d9d9d4;font:400 14px \"Fira Sans\",system-ui,sans-serif}.ds-route li{display:flex;align-items:center;gap:8px;padding:10px 18px 10px 0;margin-right:18px;border-right:1px solid #3a3a38}.ds-route li:last-child{border-right:0}.ds-route svg{width:16px;height:16px;color:#ffcc00}.ds-done{color:#fff}.ds-cur{background:#ffcc00;color:#0b0b0b;font-weight:600;padding:10px 14px!important;border-right:0!important}.ds-cur span{font-weight:400;opacity:.85}.ds-todo{color:#a3a39d}"
+    },
+    {
+      "name": "Result Item",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Media-first result card with number tag, licence badge and Download.",
+      "html": "<article class=\"ds-item\"><div class=\"ds-media\"><span class=\"ds-tag\">1</span></div><div class=\"ds-body\"><p class=\"ds-t\">rainy days - rain ripples in puddle</p><p class=\"ds-m\">9.8 s · Coverr via Coverr</p><p><span class=\"ds-lic2\">Coverr License</span></p></div></article>",
+      "css": ".ds-item{width:300px;background:#fff;border:1px solid #cfcfcb;border-radius:6px;overflow:hidden;font:400 15px/1.5 \"Fira Sans\",system-ui,sans-serif;color:#0b0b0b}.ds-media{position:relative;aspect-ratio:16/9;background:#000}.ds-tag{position:absolute;left:0;top:0;background:#0b0b0b;color:#fff;font-weight:700;font-size:18px;line-height:1;padding:8px 10px;min-width:36px;text-align:center;border-bottom-right-radius:4px}.ds-body{padding:12px 14px 14px}.ds-body p{margin:0 0 6px}.ds-t{font-weight:600}.ds-m{color:#55554f;font-size:14px}.ds-lic2{font-size:13px;font-weight:500;padding:1px 7px;border:1.5px solid #0b0b0b;border-radius:3px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Terminal Concourse",
+    "overview": "A running request is a destination in a terminal. One yellow overhead sign always says where the request is, how far it has got, and what happens next; a black route strip under it lists every stage with ticks and counts; everything below is a quiet concourse of grey ground and plain cards where the editor reviews media. The system is wayfinding signage (the catalog challenger \"terminal yellow wayfinding\", chosen by the user), fused with the facts Iris actually has: stage, counts, licences, credits.\n\nDensity is operational, not decorative. The sign carries one message per line in sentence case, a monumental tabular numeral, and a black arrow inset naming the next step. The concourse follows the operating system's colour scheme: light grey ground with white cards, or graphite ground with charcoal cards for editors working beside a dark NLE in a dim room. Sign colours never change with the theme; only the concourse does.\n\nMotion is nearly absent. The signature interaction is the sign updating in place as polling reloads the page with the new stage. Transitions are 150 ms colour changes on buttons only, and `prefers-reduced-motion` removes them.",
+    "keyCharacteristics": [
+      "One overhead sign per page, always the first thing under the top bar.",
+      "Sign yellow is scarce: sign band, current route stage, running-state chips, dark-mode focus ring, text selection.",
+      "Black square insets carry white line pictograms and arrows.",
+      "Fira Sans throughout, self-hosted; numerals tabular everywhere.",
+      "Flat surfaces, hairline borders, small radii (3, 4, 6 px).",
+      "Media leads each result card; licence and credit sit on the card."
+    ],
+    "rules": [
+      {
+        "name": "The One Sign Rule",
+        "body": "Sign yellow appears only on the sign band, the current route stop, running-state chips, the dark-mode focus ring and selection. It is never a button, a card, a link colour or a decoration. Its rarity is how the eye finds \"where am I\".",
+        "section": "colors"
+      },
+      {
+        "name": "The Fixed Sign Rule",
+        "body": "Sign colours (sign-yellow, sign-black, sign-error, frame) are declared once and never redefined in the dark scheme; only the concourse tokens flip.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "`font-variant-numeric: tabular-nums` is set on the body, so every count, score, duration and time aligns.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Sentence case everywhere, one message per line; no uppercase labels and no letter-spaced captions.",
+        "section": "typography"
+      },
+      {
+        "name": "The Painted Sign Rule",
+        "body": "Surfaces are painted panels, not lifted objects. Separate with colour bands and 1px hairlines; never with shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep exactly one overhead sign per page, directly under the top bar, with the route strip right below it.",
+      "**Do** restrict sign yellow (#ffcc00) to the sign, the current route stop, running-state chips, the dark-mode focus ring and selection.",
+      "**Do** put text on yellow in sign black (#0b0b0b), and error text on yellow in sign-error (#7a1410).",
+      "**Do** draw new pictograms on the 24-unit grid at stroke 2.25 in `currentColor`, inside black square insets on the sign.",
+      "**Do** keep numerals tabular, and make the sign's count the largest type on the page.",
+      "**Do** let the concourse follow `prefers-color-scheme` while sign colours stay fixed.",
+      "**Do** keep notes as small muted text, and keep the results order: clips, images, YouTube links, credits last.",
+      "**Do** keep the page scrollbar hidden while scrolling stays available by wheel, touch and keyboard.",
+      "**Do** serve every asset from the app: fonts only from `/fonts/`, styles and scripts in nonce-tagged blocks."
+    ],
+    "donts": [
+      "**Don't** use inline `style` attributes or external assets; the nonce CSP blocks them.",
+      "**Don't** add drop shadows or lifted cards; separate with bands and hairlines.",
+      "**Don't** use yellow for buttons, links, cards or decoration.",
+      "**Don't** fill with status colours; ok, warn and err are text and outline colours only.",
+      "**Don't** add uppercase or letter-spaced labels above headings.",
+      "**Don't** introduce a second typeface or a system display face."
+    ]
+  }
+}

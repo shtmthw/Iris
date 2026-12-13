@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/form.html"
+        ],
+        "createdAt": "2026-12-13T18:33:21.249Z",
+        "reason": "Claude: false positive; sizes live in the shared style.html define the detector does not load; rendered h1 34px, h2 22px, h3 16px, body 15px (Playwright capture 2026-12-14)"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/results.html"
+        ],
+        "createdAt": "2026-12-13T18:33:21.255Z",
+        "reason": "Claude: false positive; sizes live in the shared style.html define the detector does not load; rendered h1 34px, h2 22px, h3 16px, body 15px (Playwright capture 2026-12-14)"
+      }
+    ]
+  }
+}

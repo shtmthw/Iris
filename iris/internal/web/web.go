@@ -31,6 +31,12 @@ import (
 //go:embed templates/*.html
 var tmplFS embed.FS
 
+// fontFS holds the dashboard's typeface (Fira Sans, OFL; fonts/OFL.txt).
+// The page CSP's default-src 'self' covers fonts served from /fonts/.
+//
+//go:embed fonts/*.woff2
+var fontFS embed.FS
+
 // Server is the dashboard.
 type Server struct {
 	p          *pipeline.Pipeline
@@ -62,9 +68,38 @@ var funcs = template.FuncMap{
 	"display":  pipeline.SourceDisplay,
 	"mt":       func(s string) sources.MediaType { return sources.MediaType(s) },
 	"keystate": keyState,
+	"inc":      func(i int) int { return i + 1 },
+	"flagword": func(f string) string {
+		if w, ok := flagWords[f]; ok {
+			return w
+		}
+		return strings.ReplaceAll(f, "_", " ")
+	},
+	"stateword": func(s request.State) string {
+		if w, ok := stateWords[s]; ok {
+			return w
+		}
+		return string(s)
+	},
 }
 
-// Handler returns the router. Only the routes in PIPELINE.md 12.2 exist.
+// flagWords are the item flags (sources.Flag*) in editors' words. The raw
+// flag stays in the badge's data-flag attribute.
+var flagWords = map[string]string{
+	sources.FlagShareAlike: "Share-alike", sources.FlagUploaderAsserted: "Uploader's claim", sources.FlagThirdPartyCheck: "Check third-party rights",
+	sources.FlagPeopleCheck: "Check people", sources.FlagBrandCheck: "Check brands", sources.FlagWatermark: "Watermark",
+	sources.FlagDiscoveryOnly: "Link only", sources.FlagLicenceUnknown: "Licence unknown", sources.FlagAIGenerated: "AI-generated",
+}
+
+// stateWords are the request states as the dashboard shows them.
+var stateWords = map[request.State]string{
+	request.Queued: "Waiting", request.Searching: "Searching", request.Filtering: "Checking licences",
+	request.Scoring: "Scoring", request.Fetching: "Downloading", request.Cutting: "Cutting",
+	request.Finishing: "Finishing", request.Done: "Done", request.Failed: "Failed", request.Cancelled: "Cancelled",
+}
+
+// Handler returns the router: the routes in PIPELINE.md 12.2, plus
+// /keys/status and /fonts/{name} (iris/README.md lists both).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.form)
@@ -78,7 +113,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /files/{id}/credits/{name}", s.credits)
 	mux.HandleFunc("GET /files/{id}/{kind}/{name}", s.file)
 	mux.HandleFunc("GET /keys/status", s.keyStatus)
+	mux.HandleFunc("GET /fonts/{name}", fontFile)
 	return s.guard(mux)
+}
+
+// fontNames are the only files /fonts/ serves.
+var fontNames = []string{"fira-sans-400.woff2", "fira-sans-500.woff2", "fira-sans-600.woff2", "fira-sans-700.woff2"}
+
+// fontFile serves an embedded font. Fonts never change within a build, so
+// they may be cached, unlike everything else guard marks no-store.
+func fontFile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slices.Contains(fontNames, name) {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fontFS.ReadFile("fonts/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write(b)
 }
 
 // guard applies the checks every response needs.
@@ -318,9 +375,15 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 	}
 	// Sources whose terms ask for a visible credit in the app.
 	shown := map[string]bool{}
+	exact, fast := 0, 0 // exact clips and fast-cut previews
 	if res.Video != nil {
 		for _, c := range res.Video.Clips {
 			shown[c.Source] = true
+			if c.Mode == "exact" {
+				exact++
+			} else {
+				fast++
+			}
 		}
 		for _, c := range res.Video.Sources {
 			shown[c.Source] = true
@@ -332,7 +395,32 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.page(w, "results.html", map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
-		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "Terminal": res.State.Terminal()})
+		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "Terminal": res.State.Terminal(),
+		"Sign": signFor(res), "Route": routeFor(res), "Keys": s.keyReport(), "Exact": exact, "Fast": fast, "Notes": mergeNotes(res.Notes)})
+}
+
+// shownNote is a note on the results page; Count is how many identical
+// notes (same level and message) it stands for.
+type shownNote struct {
+	Level, Message string
+	Count          int
+}
+
+// mergeNotes collapses identical notes into one line with a count, keeping
+// first-seen order. results.json keeps every note.
+func mergeNotes(notes []request.Note) []shownNote {
+	var out []shownNote
+	at := map[[2]string]int{}
+	for _, n := range notes {
+		k := [2]string{string(n.Level), n.Message}
+		if i, ok := at[k]; ok {
+			out[i].Count++
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, shownNote{Level: string(n.Level), Message: n.Message, Count: 1})
+	}
+	return out
 }
 
 var contentTypes = map[string]string{
