@@ -109,7 +109,12 @@ $config = [ordered]@{
     contact_email               = ''
     client_mode                 = $true
     keep_unknown_licence_videos = $true
+    keep_unknown_licence_images = $true
     disabled_sources            = @()
+    form                        = [ordered]@{
+        orientation = 'any'; video_min_short_side = 720; image_min_short_side = 1000
+        clip_min = 3; clip_max = 15; video_max_results = 2; image_max_results = 5; clips_per_asset = 1
+    }
     llm                         = [ordered]@{
         backend      = 'openrouter'
         score_model  = $ScoreModel
@@ -132,8 +137,13 @@ $config += [ordered]@{
 [IO.File]::WriteAllText($Cfg, ($config | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
 
 Say 'Checking the configuration'
-& $Exe check -config $Cfg
-if ($LASTEXITCODE -ne 0) { Die 'iris rejected the configuration' }
+# Native stderr becomes an error record in Windows PowerShell; collect it
+# instead of letting it stop the script, and show it if the check fails.
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$checkOut = (& $Exe check -config $Cfg 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$code = $LASTEXITCODE; $ErrorActionPreference = $prev
+if ($code -ne 0) { Die "Iris rejected the configuration:`n$checkOut" }
+Write-Host $checkOut
 
 Say 'Starting Iris now and at every logon'
 # supervise restarts serve whenever it exits: Task Scheduler only retries a

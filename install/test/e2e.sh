@@ -132,6 +132,14 @@ echo "  $ffv"
 echo "$ffv" | grep -qE 'version (N-|([6-9]|[1-9][0-9])\.)' || fail "bundled ffmpeg is older than 6"
 [ "$(mode_of "$APP/iris.json")" = 600 ] || fail "config is not mode 600"
 pass "program, ffmpeg (6 or newer) and ffprobe in place; config mode 600"
+python3 - "$APP/iris.json" <<'PY' || fail "config does not match Matt's settings"
+import json, sys
+c = json.load(open(sys.argv[1]))
+assert c["keep_unknown_licence_videos"] is True and c["keep_unknown_licence_images"] is True, "unlicensed media not kept"
+assert c["client_mode"] is True and c["disabled_sources"] == [], "sources/client mode differ"
+assert c["form"]["clip_max"] == 15 and c["form"]["image_max_results"] == 5, "form defaults differ"
+PY
+pass "config keeps unlicensed videos and images, with Matt's form defaults"
 origin=$(status_field $PORT 'r["origin"]')
 case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come from the server: $origin" ;; esac
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="openrouter"][0]["slots"][0]["state"]')" = in_use ] || fail "openrouter slot 1 not in use"

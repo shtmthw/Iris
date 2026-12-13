@@ -174,6 +174,6 @@ const (
 	FlagBrandCheck       = "brand_check"
 	FlagWatermark        = "watermark"
 	FlagDiscoveryOnly    = "discovery_only"
-	FlagLicenceUnknown   = "licence_unknown" // kept by keep_unknown_licence_videos; verify before use
+	FlagLicenceUnknown   = "licence_unknown" // kept by keep_unknown_licence_videos/_images; verify before use
 	FlagAIGenerated      = "ai_generated"    // the source marks the item as AI-generated (Coverr)
 )

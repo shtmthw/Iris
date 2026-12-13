@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -63,7 +64,7 @@ func TestLoaderServerOK(t *testing.T) {
 	}
 	st, _ := os.Stat(file)
 	dst, _ := os.Stat(filepath.Dir(file))
-	if st.Mode().Perm() != 0o600 || dst.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && (st.Mode().Perm() != 0o600 || dst.Mode().Perm() != 0o700) { // no Unix modes on Windows
 		t.Fatalf("modes %v %v", st.Mode().Perm(), dst.Mode().Perm())
 	}
 }
@@ -137,7 +138,7 @@ func TestLoaderTemplateAndModes(t *testing.T) {
 		t.Fatalf("slots: %v", doc.Keys)
 	}
 	st, _ := os.Stat(file)
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode().Perm())
 	}
 	if !strings.Contains(logs.String(), file) {
@@ -146,6 +147,9 @@ func TestLoaderTemplateAndModes(t *testing.T) {
 }
 
 func TestLoaderPermissionWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no group/other permission bits; the loader skips this check there")
+	}
 	l, _, logs, file := newLoader(t, "", nil, nil)
 	writeKeys(t, file, `{"version":1,"keys":{"pexels":["p"]}}`)
 	os.Chmod(file, 0o644)

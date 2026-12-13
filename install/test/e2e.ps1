@@ -63,8 +63,10 @@ function InstallIris([string[]]$argList) {
     $env:IRIS_LLM_BASE_URL = 'http://127.0.0.1:28913/api/v1'
     $env:IRIS_NO_BROWSER = '1'
     $log = Join-Path $Work ("install-" + [Guid]::NewGuid() + ".log")
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dist 'install.ps1') @argList *>&1 | Tee-Object -FilePath $log | Write-Host
-    return @{ Code = $LASTEXITCODE; Log = (Get-Content $log -Raw) }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dist 'install.ps1') @argList *>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log | Write-Host
+    $code = $LASTEXITCODE; $ErrorActionPreference = $prev
+    return @{ Code = $code; Log = (Get-Content $log -Raw) }
 }
 
 Step 'Test servers'
@@ -115,6 +117,11 @@ if ($ffv -notmatch 'version (N-|([6-9]|[1-9][0-9])\.)') { Fail 'bundled ffmpeg i
 $cfgBytes = [IO.File]::ReadAllBytes((Join-Path $App 'iris.json'))
 if ($cfgBytes[0] -eq 0xEF) { Fail 'config has a UTF-8 byte-order mark' }
 Pass 'program, ffmpeg (6 or newer) and ffprobe in place; config is plain UTF-8'
+$cfg = Get-Content (Join-Path $App 'iris.json') -Raw | ConvertFrom-Json
+if (-not ($cfg.keep_unknown_licence_videos -and $cfg.keep_unknown_licence_images)) { Fail 'unlicensed media not kept' }
+if (-not $cfg.client_mode -or @($cfg.disabled_sources).Count -ne 0) { Fail 'sources/client mode differ' }
+if ($cfg.form.clip_max -ne 15 -or $cfg.form.image_max_results -ne 5) { Fail 'form defaults differ' }
+Pass "config keeps unlicensed videos and images, with Matt's form defaults"
 $st = Status $Port
 if ($st.origin -notlike 'Keys from the key server*') { Fail "keys did not come from the server: $($st.origin)" }
 if ((Slot $st 'openrouter' 0) -ne 'in_use') { Fail 'openrouter slot 1 not in use' }

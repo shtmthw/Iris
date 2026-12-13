@@ -139,7 +139,18 @@ cat > "$CFG.tmp" <<EOF
   "contact_email": "",
   "client_mode": true,
   "keep_unknown_licence_videos": true,
+  "keep_unknown_licence_images": true,
   "disabled_sources": [],
+  "form": {
+    "orientation": "any",
+    "video_min_short_side": 720,
+    "image_min_short_side": 1000,
+    "clip_min": 3,
+    "clip_max": 15,
+    "video_max_results": 2,
+    "image_max_results": 5,
+    "clips_per_asset": 1
+  },
   "llm": {
     "backend": "openrouter",
     "score_model": "$SCORE_MODEL",

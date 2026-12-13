@@ -186,7 +186,7 @@ func check(cfgPath string) error {
 	}
 	warnings, err := cfg.Validate()
 	for _, w := range warnings {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		fmt.Println("warning:", w)
 	}
 	if err != nil {
 		return err

@@ -115,7 +115,9 @@ type Config struct {
 	ClientMode bool `json:"client_mode"`
 	// KeepUnknownLicenceVideos keeps videos whose licence is unknown (Matt,
 	// 2026-12-13), flagged licence_unknown. Off by default (PIPELINE.md 4.3).
-	KeepUnknownLicenceVideos bool                           `json:"keep_unknown_licence_videos"`
+	KeepUnknownLicenceVideos bool `json:"keep_unknown_licence_videos"`
+	// KeepUnknownLicenceImages does the same for images (Matt, 2026-12-13).
+	KeepUnknownLicenceImages bool                           `json:"keep_unknown_licence_images"`
 	DefaultSources           map[sources.MediaType][]string `json:"default_sources"`
 	DisabledSources          []string                       `json:"disabled_sources"`
 	SourcePriority           []string                       `json:"source_priority"`
@@ -311,6 +313,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.ContactURL == "" && c.ContactEmail == "" {
 		warnings = append(warnings, "contact_url and contact_email are empty; Wikimedia and the Internet Archive ask for contact details in the User-Agent")
+	}
+	if c.KeepUnknownLicenceImages {
+		warnings = append(warnings, "keep_unknown_licence_images is on: images with no recognised licence are kept and flagged licence_unknown; check each before use")
 	}
 	if c.KeepUnknownLicenceVideos {
 		warnings = append(warnings, "keep_unknown_licence_videos is on: videos with no recognised licence are kept and flagged licence_unknown; check each before use")

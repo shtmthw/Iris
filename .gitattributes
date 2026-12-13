@@ -1,0 +1,3 @@
+# Check out text as LF on every OS. Windows' default (CRLF) changed embedded
+# templates and golden files and broke tests there. Binary files are detected.
+* text=auto eol=lf

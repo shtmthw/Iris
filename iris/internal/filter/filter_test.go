@@ -107,7 +107,7 @@ func TestCapRoundRobin(t *testing.T) {
 func TestLicences(t *testing.T) {
 	a := sources.Candidate{ID: "a", Source: "wikimedia_commons", LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-sa/4.0/"}}
 	b := sources.Candidate{ID: "b", Source: "internet_archive", LicenseRaw: sources.LicenseRaw{URL: "https://creativecommons.org/licenses/by-nc/4.0/"}}
-	kept, drops := Licences([]sources.Candidate{a, b}, true, false)
+	kept, drops := Licences([]sources.Candidate{a, b}, true, false, false)
 	if len(kept) != 1 || !kept[0].HasFlag("share_alike") || kept[0].License.ID != "CC-BY-SA-4.0" {
 		t.Fatal(kept)
 	}
@@ -131,7 +131,7 @@ func TestLicencesKeepUnknownVideos(t *testing.T) {
 	img.ID, img.MediaType = "img", sources.Image
 	in := []sources.Candidate{none, odd, nc, inc, yt, img}
 
-	kept, drops := Licences(in, true, true)
+	kept, drops := Licences(in, true, true, false)
 	got := map[string]sources.Candidate{}
 	for _, c := range kept {
 		got[c.ID] = c
@@ -158,7 +158,25 @@ func TestLicencesKeepUnknownVideos(t *testing.T) {
 		}
 	}
 	// Off: every unknown is dropped, as before.
-	if kept, _ := Licences(in, true, false); len(kept) != 0 {
+	if kept, _ := Licences(in, true, false, false); len(kept) != 0 {
 		t.Fatalf("option off kept %v", kept)
+	}
+}
+
+func TestLicencesKeepUnknownImages(t *testing.T) {
+	c := func(id string, mt sources.MediaType, src, u string) sources.Candidate {
+		return sources.Candidate{ID: id, Source: src, MediaType: mt, LicenseRaw: sources.LicenseRaw{URL: u}}
+	}
+	img := c("img", sources.Image, "wikimedia_commons", "")
+	vid := c("vid", sources.Video, "internet_archive", "")
+	inc := c("inc", sources.Image, "europeana", "http://rightsstatements.org/vocab/InC/1.0/")
+	nc := c("nc", sources.Image, "wikimedia_commons", "https://creativecommons.org/licenses/by-nc/4.0/")
+	kept, _ := Licences([]sources.Candidate{img, vid, inc, nc}, true, false, true)
+	if len(kept) != 1 || kept[0].ID != "img" || !kept[0].HasFlag(sources.FlagLicenceUnknown) || kept[0].License.ID != "UNKNOWN" {
+		t.Fatalf("images only: kept %+v", kept)
+	}
+	kept, _ = Licences([]sources.Candidate{img, vid, inc, nc}, true, true, true)
+	if len(kept) != 2 {
+		t.Fatalf("both: kept %d, want img and vid (InC and NC stay dropped)", len(kept))
 	}
 }
