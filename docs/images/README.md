@@ -1,6 +1,6 @@
 # README images
 
-Screenshots of the Iris dashboard, used by the READMEs. They were taken on 2026-12-14 from Iris v0.4.0 running with its own clean data folders, so no real team requests appear in them. The three demo requests searched only NASA and DVIDS, so every photo and video frame in them is NASA media (see [Media credits](#media-credits)).
+Screenshots of the Iris dashboard, used by the READMEs. Most were taken on 2026-12-14 from Iris v0.4.0; the `script-*` shots were taken on 2026-12-15 from v0.5.0. All were taken running with its own clean data folders, so no real team requests appear in them. The demo requests searched only NASA and DVIDS, so every photo and video frame in them is NASA media (see [Media credits](#media-credits)).
 
 | File | Shows |
 |---|---|
@@ -11,6 +11,8 @@ Screenshots of the Iris dashboard, used by the READMEs. They were taken on 2026-
 | `images-light.webp`, `images-dark.webp` | The image grid with View and Download |
 | `viewer.webp` | The full-window image viewer |
 | `credits-light.webp`, `credits-dark.webp` | The credits section with "Copy all credits" |
+| `script-new-light.webp`, `script-new-dark.webp` | The From a script page (`/scripts`): upload box and script list |
+| `script-topics-light.webp`, `script-topics-dark.webp` | A script's topics, the first searched, with footage thumbnails |
 | `phone-form.webp`, `phone-results.webp` | The form and a results page at phone width (390 px) |
 
 The `-light` and `-dark` pairs are shown through `<picture>`, so GitHub picks the one matching the reader's theme.
@@ -41,5 +43,10 @@ These are the credit lines Iris wrote for the media that appears in the screensh
 
 - "Space Shuttle Columbia OV (101) launching from pad 39A begining STS-2" by NASA, via NASA (https://images.nasa.gov/details/S81-39551). Licence: NASA Images and Media Guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/).
 - "Roman Space Telescope Broadcast Launch VAB Roof" by NASA/Kim Shiflett, via NASA (https://images.nasa.gov/details/KSC-20260830-PH-KLS01_0148, `_0121`, `_0138`). Licence: NASA Images and Media Guidelines.
+
+**Script demo** (`script-*`): the script is a short made-up voiceover ("Orbit, episode 1") written for the screenshot. The visible thumbnails come from its rocket-launch topic. The first line below is corrected by hand: Iris cut the title short and wrote the creator as `NASA\ Tony Gray`.
+
+- "Delta II rocket carrying NASA's Dawn spacecraft launches from Pad 17-B" by NASA/Tony Gray, via NASA (https://images.nasa.gov/details/KSC-07PD-2590). Licence: NASA Images and Media Guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/).
+- "KSC-07pd2592", "KSC-07pd2591", "KSC-07pd2590", "KSC-07pd2589" by NASA, via NASA (https://images.nasa.gov/details/KSC-07pd2592 and the neighbouring ids). Licence: NASA Images and Media Guidelines.
 
 NASA media is generally not subject to copyright in the United States. Its use here does not imply NASA endorsement of Iris.

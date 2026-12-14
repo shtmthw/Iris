@@ -10,6 +10,8 @@
 
 **Iris finds b-roll for the shot you describe.** It searches free libraries, drops anything whose licence isn't safe, has an LLM score each candidate against your description, downloads the best ones and cuts the videos into short clips with [`clipcut`](#clipcut). Every clip and image comes with its licence and a credit line you can paste straight into your project.
 
+Have a whole script instead of one shot? Drop it on the **From a script** tab and Iris picks out the topics worth searching for, ready to search one by one or all at once.
+
 It runs on your own computer as a small background service with a dashboard at `http://127.0.0.1:47812`.
 
 <picture>
@@ -56,6 +58,24 @@ Each result's credit line names the title, the creator, the source and the licen
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/credits-dark.webp">
   <img src="docs/images/credits-light.webp" alt="The credits section listing a credit line for every clip and image, with Copy all credits buttons">
 </picture>
+
+### Or start from a script
+
+Open **From a script** and upload a script or paste its text. Iris reads plain text, Markdown, Fountain, Final Draft (`.fdx`), subtitles (`.srt`, `.vtt`), HTML, CSV, TSV, JSON, Word (`.docx`) and OpenDocument (`.odt`) files. A note for the AI, such as "B-roll only" or "no people", steers what it looks for.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-new-dark.webp">
+  <img src="docs/images/script-new-light.webp" alt="The From a script page: an upload box for the script, optional title and note for the AI, and the list of scripts">
+</picture>
+
+The AI turns the script into topics, each with a category (subject, place, action, event or nature), an importance rating, search terms and the places in the script it comes from. Search one topic, tick several, or use **Search all in a category**, which searches them in batches. Every topic becomes an ordinary request, and once it has run its card shows thumbnails of the footage with a link to review it. The strip under the yellow sign tracks the whole route from script to footage.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-topics-dark.webp">
+  <img src="docs/images/script-topics-light.webp" alt="A script page: six topics found in a voiceover script, the first already searched with thumbnails of NASA launch photos, the others ready to search">
+</picture>
+
+Scripts stay on your computer, in Iris's own data folder. Their text is sent only to the AI model Iris is set up with.
 
 ### Works on a phone, in light or dark
 
