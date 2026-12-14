@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>frame</title>
+<style>
+@font-face{font-family:"Fira Sans";font-weight:400;src:url(../../../iris/internal/web/fonts/fira-sans-400.woff2) format("woff2")}
+@font-face{font-family:"Fira Sans";font-weight:500;src:url(../../../iris/internal/web/fonts/fira-sans-500.woff2) format("woff2")}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+.stage{display:inline-block;padding:28px 40px 52px}
+.win{border-radius:12px;overflow:hidden;background:#232322;
+  box-shadow:0 0 0 1px rgba(127,127,127,.30),0 24px 48px -16px rgba(0,0,0,.45),0 8px 16px -8px rgba(0,0,0,.25)}
+.bar{height:38px;display:grid;grid-template-columns:80px 1fr 80px;align-items:center;padding:0 14px;background:#232322}
+.dots{display:flex;gap:8px}
+.dots i{width:12px;height:12px;border-radius:50%;background:#4a4a47;display:block}
+.url{justify-self:center;width:min(560px,100%);height:24px;border-radius:6px;background:#121211;color:#a6a69f;
+  font:400 13px/24px "Fira Sans",sans-serif;text-align:center;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 12px}
+.url b{color:#ededea;font-weight:500}
+img{display:block}
+.win.phone{border-radius:28px;padding:10px;background:#1a1a1a}
+.win.phone img{border-radius:20px}
+</style></head>
+<body>
+<div class="stage" id="stage"><div class="win" id="win"><div class="bar" id="bar"><div class="dots"><i></i><i></i><i></i></div><div class="url" id="url"></div><div></div></div><img id="img" alt=""></div></div>
+<script>
+const q = new URLSearchParams(location.search);
+const img = document.getElementById('img');
+img.style.width = (q.get('w') || '1280') + 'px';
+const u = q.get('url') || '127.0.0.1:47812/';
+const i = u.indexOf('/');
+document.getElementById('url').innerHTML = '<b>' + u.slice(0, i) + '</b>' + u.slice(i).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+if (q.get('phone')) { document.getElementById('win').classList.add('phone'); document.getElementById('bar').remove(); }
+img.src = q.get('img');
+img.decode().then(() => document.body.dataset.ready = '1');
+</script>
+</body></html>

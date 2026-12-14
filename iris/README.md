@@ -2,6 +2,13 @@
 
 The video and image finder pipeline around `clipcut`. A team member describes what they need, picks video, images or both, and gets back openly licensed clips (cut by `clipcut`) and images, each with a credit line. Creative Commons videos on YouTube are listed as links only. The design is in [PIPELINE.md](PIPELINE.md). `clipcut` itself is the parent module (`../`, see `../SPEC.md`), and this module uses it only through its public API.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/results-dark.webp">
+  <img src="../docs/images/results-light.webp" width="800" alt="A finished Iris request: two clips cut from NASA spacewalk footage and four NASA photos, each with a licence badge and a Download button">
+</picture>
+
+More screenshots, from the form to the credits, are in the [repo README](../README.md#how-it-works).
+
 Mostly deterministic Go. LLMs are used only to score candidates (structured JSON) and to steer `clipcut`'s four tools. Nothing an LLM returns becomes a path, URL, shell argument or licence.
 
 ## Build and run

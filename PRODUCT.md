@@ -35,7 +35,7 @@ One request searches many free libraries at once, an LLM judges each candidate a
 
 ## Brand Commitments
 
-Name: Iris. No logo or other visual assets exist.
+Name: Iris. No logo. The README banner and the dashboard screenshots are in `docs/images/` (sources and credits in `docs/images/README.md`).
 
 ## Evidence on Hand
 

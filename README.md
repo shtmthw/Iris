@@ -1,4 +1,94 @@
-# Iris
+<p align="center">
+  <img src="docs/images/banner.png" width="900" alt="Iris. Describe a shot. Get openly licensed video clips and images, cut to length, each with its credit line.">
+</p>
+
+<p align="center">
+  <a href="https://github.com/shtmthw/Iris/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/shtmthw/Iris?style=flat-square&label=release&color=ffcc00&labelColor=0b0b0b"></a>
+  <img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-1a1a1a?style=flat-square">
+  <img alt="Built with Go and ffmpeg" src="https://img.shields.io/badge/built_with-Go_+_ffmpeg-1a1a1a?style=flat-square&logo=go&logoColor=ffcc00">
+</p>
+
+**Iris finds b-roll for the shot you describe.** It searches free libraries, drops anything whose licence isn't safe, has an LLM score each candidate against your description, downloads the best ones and cuts the videos into short clips with [`clipcut`](#clipcut). Every clip and image comes with its licence and a credit line you can paste straight into your project.
+
+It runs on your own computer as a small background service with a dashboard at `http://127.0.0.1:47812`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.webp">
+  <img src="docs/images/results-light.webp" alt="A finished Iris request: two clips cut from NASA spacewalk footage and four NASA photos, each with a licence badge and a Download button">
+</picture>
+
+## How it works
+
+### 1. Describe the shot
+
+Type what you need and choose **Find footage**. Everything else has a sensible default: video, images or both, which sources to search, orientation, clip length and how many results to bring back. Sources that need a key you don't have yet are greyed out until the key arrives.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/form-dark.webp">
+  <img src="docs/images/form-light.webp" alt="The Iris request form: a yellow search bar, media and source options, the request list and the API-key panel">
+</picture>
+
+### 2. Watch it work
+
+The yellow sign says what Iris is doing and what comes next. The strip under it counts each stage as it runs: search, licence check, score, download, cut and finish. The page refreshes itself, and you can cancel a request at any point.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/progress-dark.webp">
+  <img src="docs/images/progress-light.webp" alt="A running request at the cut stage, with the stage strip showing search, licence check, score and download done">
+</picture>
+
+### 3. Review and download
+
+Clips play in the page. Images open in a full-window viewer: step through them with the arrow keys or a swipe, and download from there. Anything that needs a second look, such as share-alike terms, identifiable people or a watermark, carries a flag.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/images-dark.webp">
+  <img src="docs/images/images-light.webp" alt="The image grid: four NASA launch photos with licence badges and View and Download buttons">
+</picture>
+
+<img src="docs/images/viewer.webp" alt="The full-window image viewer showing a rocket launch, with Download and Close buttons and arrows to step through the images">
+
+### 4. Copy the credits
+
+Each result's credit line names the title, the creator, the source and the licence, and for clips it also gives the trim points. **Copy all credits** copies the list in one go, and a `CREDITS.md` is saved next to the files.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/credits-dark.webp">
+  <img src="docs/images/credits-light.webp" alt="The credits section listing a credit line for every clip and image, with Copy all credits buttons">
+</picture>
+
+### Works on a phone, in light or dark
+
+<p align="center">
+  <img src="docs/images/phone-form.webp" width="300" alt="The request form on a phone, in dark mode">
+  &nbsp;&nbsp;
+  <img src="docs/images/phone-results.webp" width="300" alt="A finished request on a phone, in light mode">
+</p>
+
+## Sources
+
+Pexels, Pixabay, Coverr, Unsplash, Wikimedia Commons, NASA, DVIDS, the U.S. National Archives, the Internet Archive, Europeana and Openverse. Creative Commons videos on YouTube are listed as links only and are never downloaded.
+
+Only licences on an allowlist get through. Non-commercial and no-derivatives licences are refused. Items with no recognised licence can be kept, and each one is flagged so you check it before you use it. The attribution lines that Pexels, Coverr, Unsplash and Openverse require are always shown on the results page.
+
+## Install
+
+Iris is installed with one command on Windows, macOS or Linux. Matt sends the command with the key server address filled in, and the dashboard opens when it finishes. [install/README.md](install/README.md) has the commands, the update and uninstall steps, and where everything goes.
+
+## What's in this repo
+
+| Path | What it is |
+|---|---|
+| [`iris/`](iris/README.md) | The pipeline and dashboard: request form, source adapters, licence filter, LLM scoring, downloads, results. Design in [`iris/PIPELINE.md`](iris/PIPELINE.md). |
+| `/` (this module) | [`clipcut`](#clipcut), the Go library that cuts the clips. Design in [SPEC.md](SPEC.md). |
+| [`keyserver/`](keyserver/README.md) | The small Rust server that hands API keys to each install. |
+| [`install/`](install/README.md) | The one-line installers and their end-to-end tests. |
+
+The screenshots on this page show NASA media found by Iris; the credit lines are in [docs/images](docs/images/README.md#media-credits).
+
+---
+
+## clipcut
 
 Go library (plus a small CLI) that lets an LLM cut clips from already-downloaded
 videos through four typed tools: `probe_asset`, `detect_scenes`,
@@ -8,7 +98,7 @@ every ffmpeg argument list. The full design is in [SPEC.md](SPEC.md).
 
 Requires Go 1.22+ and ffmpeg/ffprobe 6.0+ on `PATH`. Standard library only.
 
-## Use from the pipeline
+### Use from the pipeline
 
 ```go
 cfg := clipcut.DefaultConfig("/data/downloads", "/data/clips") // ClientMode on
@@ -27,7 +117,7 @@ svc.CloseRequest(requestID) // deletes sampled frames
 Start from `DefaultConfig`: a zero `Config` has `ClientMode` off, which allows
 NC and ND licences.
 
-## CLI
+### CLI
 
 ```sh
 go build -o clipcut ./cmd/clipcut
@@ -45,7 +135,7 @@ $C credits      # rebuild credits.json / CREDITS.md from the manifest
 `assets.json` is a JSON array of `clipcut.Asset` objects (snake_case keys,
 e.g. `local_path`, `request_id`, `license.share_alike`).
 
-## Tests
+### Tests
 
 ```sh
 go vet ./...
@@ -55,7 +145,7 @@ go test -race ./...
 Fixtures are generated by `testdata/gen.sh` at test time. Integration tests
 (one per acceptance criterion) are skipped when ffmpeg is not installed.
 
-## Where the build differs from SPEC.md
+### Where the build differs from SPEC.md
 
 - **ffprobe has no `-nostdin`.** ffprobe gets `SafeIn` without that flag
   (`ffmpeg.SafeProbeIn`); stdin is closed by the runner anyway.
