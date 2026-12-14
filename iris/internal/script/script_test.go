@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -163,7 +164,8 @@ func TestUploadToTopics(t *testing.T) {
 	// Files: owner-only, original kept as original.bin.
 	for _, name := range []string{ScriptFile, StatusFile, OriginalFile, TextFile, TopicsFile, RunsFile} {
 		fi, err := os.Stat(e.svc.path(id, name))
-		if err != nil || fi.Mode().Perm() != 0o600 {
+		// Windows has no Unix modes (Go reports 0666); the folder's ACL governs there.
+		if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 			t.Errorf("%s: %v %v", name, err, fi)
 		}
 	}

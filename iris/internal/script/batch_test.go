@@ -238,6 +238,9 @@ func TestSearchAllConcurrentStart(t *testing.T) {
 		if started != 1 || e.submitted() != 3 {
 			t.Fatalf("%d runs started, %d requests for 3 topics", started, e.submitted())
 		}
+		// Stop this round's runner now, not at the end of the test: 20 idle
+		// runners polling every 5 ms starve slow file systems (Windows CI).
+		e.svc.Shutdown()
 	}
 }
 
@@ -274,6 +277,7 @@ func TestSearchAllRaceWithRerun(t *testing.T) {
 		if rerunOK {
 			e.wait(t, id)
 		}
+		e.svc.Shutdown() // as above: don't let 30 rounds of runners pile up
 	}
 }
 

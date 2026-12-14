@@ -337,12 +337,18 @@ func TestScriptSearchAll(t *testing.T) {
 	}
 	// The pipeline isn't started, so the first batch's request stays queued
 	// and the run keeps going.
+	// The request folder appears a moment before batch.json and runs.json
+	// record it, so wait for the page itself (slow on Windows CI).
 	deadline := time.Now().Add(5 * time.Second)
-	for len(pipeline.List(e.cfg.OutputRoot)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	running := func(p string) bool {
+		return strings.Contains(p, "Searching every Place topic") && strings.Contains(p, "Stop after this batch") && strings.Contains(p, `data-searched="true"`)
 	}
 	page = send(e.h, "GET", "/scripts/"+id, "", nil, nil).Body.String()
-	if !strings.Contains(page, "Searching every Place topic") || !strings.Contains(page, "Stop after this batch") || !strings.Contains(page, `data-searched="true"`) {
+	for !running(page) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		page = send(e.h, "GET", "/scripts/"+id, "", nil, nil).Body.String()
+	}
+	if !running(page) {
 		t.Errorf("page while running: %q", page[strings.Index(page, "<main"):][:1500])
 	}
 	if w := post(api+"/search_all", `{"kinds":["concept"]}`); w.Code != http.StatusConflict {
@@ -378,13 +384,16 @@ func TestScriptBatchPanelNumbers(t *testing.T) {
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"batches":2`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	// Wait for the panel itself: batch.json records the start a moment
+	// after the request folder appears (slow on Windows CI).
+	want := "1 of 2 searches started · batch 1 of 2,"
 	deadline := time.Now().Add(5 * time.Second)
-	for len(pipeline.List(e.cfg.OutputRoot)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
 	page := send(e.h, "GET", "/scripts/"+id, "", nil, nil).Body.String()
-	if !strings.Contains(page, "1 of 2 searches started · batch 1 of 2,") {
+	for !strings.Contains(page, want) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		page = send(e.h, "GET", "/scripts/"+id, "", nil, nil).Body.String()
+	}
+	if !strings.Contains(page, want) {
 		i := strings.Index(page, `id="batch"`)
 		t.Fatalf("panel: %q", page[i:min(len(page), i+600)])
 	}
