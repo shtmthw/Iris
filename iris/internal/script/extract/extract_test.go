@@ -273,8 +273,13 @@ func TestSafetyLimits(t *testing.T) {
 	if _, err := Extract(ctx, TXT, long, Limits{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancel: %v", err)
 	}
-	// The parse timeout ends a slow parse as unreadable_file.
-	if _, err := Extract(context.Background(), TXT, long, Limits{Timeout: time.Nanosecond}); !isCode(err, request.CodeUnreadableFile) {
+	// The parse timeout ends a slow parse as unreadable_file, naming the
+	// limit. The deadline has already passed, so this doesn't depend on a
+	// 1 ns timer firing before a fast parse ends: Windows timers are coarse
+	// (1-15 ms), and there it often didn't.
+	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelPast()
+	if _, err := Extract(past, TXT, long, Limits{Timeout: time.Nanosecond}); !isCode(err, request.CodeUnreadableFile) || !strings.Contains(err.Error(), "1ns") {
 		t.Errorf("timeout: %v", err)
 	}
 }
