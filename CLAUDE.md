@@ -81,7 +81,7 @@ systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 \
   env GOMEMLIMIT=2GiB GOMAXPROCS=2 GOFLAGS="-p=1 -gcflags=all=-c=1" go test -race ./...
 ```
 
-Status: all unit, integration and dashboard tests pass with `-race`. First live run 2026-12-13 on an OpenRouter free-tier key (`IRIS_LIVE_MODEL=meta/muse-ember-1.1:free`) plus Pixabay, YouTube and Europeana keys: `TestLiveSmoke` passes, and the dashboard walkthrough passed. Pexels and the non-OpenRouter backends are still untested live. Findings and the remaining `[CONFIRM]` items are in `iris/README.md` ("Not done or not checked"). **To run it live or as a user, follow `iris/LIVE_TESTING.md`.**
+Status: all unit, integration and dashboard tests pass with `-race`. First live run 2026-12-13 on an OpenRouter free-tier key (`IRIS_LIVE_MODEL=meta/muse-ember-1.1:free`) plus Pixabay, YouTube and Europeana keys: `TestLiveSmoke` passes, and the dashboard walkthrough passed. Second live run 2026-12-14 with keys from the key server, DVIDS included: seven requests ended `done`. It found and fixed the DVIDS `credit` shape (a string, not a list) and the NASA oversize fallback, and added relaxed search for derived terms, no-clip backfill (`no_clips_backfill`) and shorter credit titles. DVIDS `Courtesy` footage is kept (Matt, 2026-12-14); the unit name replaces "Courtesy" as the creator. Pexels, NARA and the non-OpenRouter backends are still untested live. Findings and the remaining `[CONFIRM]` items are in `iris/README.md` ("Not done or not checked"). **To run it live or as a user, follow `iris/LIVE_TESTING.md`.**
 
 ### API keys (KEY-ROUTING.md, KEY-SERVER.md, built 2026-12-13)
 

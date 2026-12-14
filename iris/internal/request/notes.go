@@ -44,6 +44,7 @@ const (
 	CodeCancelled           = "cancelled"
 	CodeInternalError       = "internal_error"
 	CodeSearchTermsDerived  = "search_terms_derived"
+	CodeSearchTermsRelaxed  = "search_terms_relaxed" // a source found nothing for the derived terms; a shorter query was used
 	CodeDiscoveryOnly       = "discovery_only"
 	// SOURCES-US-GOV.md 8.3.
 	CodeDVIDSRemoved       = "dvids_removed"        // DVIDS took a video down; its local files were deleted

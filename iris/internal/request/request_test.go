@@ -1,6 +1,7 @@
 package request
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,17 @@ func TestStatusFile(t *testing.T) {
 	s.SetState(Done) // terminal states stick
 	if st, _ := LoadStatus(dir); st.State != Failed {
 		t.Fatal(st.State)
+	}
+}
+
+func TestRelaxTerms(t *testing.T) {
+	if got := RelaxTerms("red bicycle leaning painted wall"); !slices.Equal(got, []string{"red bicycle leaning", "red bicycle"}) {
+		t.Fatal(got)
+	}
+	if got := RelaxTerms("waves beach"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := RelaxTerms("drone rice fields"); !slices.Equal(got, []string{"drone rice"}) {
+		t.Fatal(got)
 	}
 }

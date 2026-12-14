@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -177,23 +178,24 @@ func downloadDrop(err error) error {
 }
 
 // download tries renditions in order, moving on only when one is too large.
-func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.Adapter, rs []sources.Rendition, root *os.Root, kinds []httpx.Kind, maxBytes int64) (httpx.Result, error) {
+// It returns the index in rs of the rendition it saved.
+func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.Adapter, rs []sources.Rendition, root *os.Root, kinds []httpx.Kind, maxBytes int64) (httpx.Result, int, error) {
 	src := c.Source
 	if c.Source == sources.Commons {
 		src = "wikimedia_commons_media"
 	}
 	var last error
-	for _, r := range rs {
+	for i, r := range rs {
 		res, err := f.DL.Download(ctx, httpx.Target{Source: src, URL: r.URL, Hosts: a.DownloadHosts(), MaxBytes: maxBytes, Kinds: kinds, Dir: root, Name: c.ID})
 		if err == nil {
-			return res, nil
+			return res, i, nil
 		}
 		last = err
 		if !errors.Is(err, httpx.ErrTooLarge) {
 			break
 		}
 	}
-	return httpx.Result{}, downloadDrop(last)
+	return httpx.Result{}, -1, downloadDrop(last)
 }
 
 func openDir(path string) (*os.Root, error) {
@@ -213,7 +215,7 @@ type VideoResult struct {
 // resolve runs the adapter's Resolve and turns its failures into drops. A
 // third_party_check flag that only Resolve found drops the item in client
 // mode, as the licence filter would have.
-func resolve(ctx context.Context, p Params, c *sources.Candidate, a sources.Adapter) error {
+func (f *Fetcher) resolve(ctx context.Context, p Params, c *sources.Candidate, a sources.Adapter) error {
 	hadThirdParty := c.HasFlag(sources.FlagThirdPartyCheck)
 	if err := a.Resolve(ctx, c); err != nil {
 		if ctx.Err() != nil {
@@ -222,6 +224,9 @@ func resolve(ctx context.Context, p Params, c *sources.Candidate, a sources.Adap
 		var de *sources.DropError
 		if errors.As(err, &de) {
 			return drop(de.Reason, de.Detail)
+		}
+		if f.Log != nil { // the cause, which the drop detail leaves out (keys are masked by the handler)
+			f.Log.Warn("fetch: resolve failed", "source", c.Source, "id", c.ID, "err", err)
 		}
 		return drop(ReasonResolveFailed, c.Source)
 	}
@@ -238,7 +243,7 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		return VideoResult{}, drop(ReasonDownloadFailed, "discovery only")
 	}
 	sizeKnown := c.Width > 0 && c.Height > 0
-	if err := resolve(ctx, p, &c, a); err != nil {
+	if err := f.resolve(ctx, p, &c, a); err != nil {
 		return VideoResult{}, err
 	}
 	var compatible []sources.Rendition
@@ -269,7 +274,7 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		return VideoResult{}, err
 	}
 	defer root.Close()
-	res, err := f.download(ctx, c, a, rs, root, httpx.VideoKinds, f.VideoMaxBytes)
+	res, _, err := f.download(ctx, c, a, rs, root, httpx.VideoKinds, f.VideoMaxBytes)
 	if err != nil {
 		return VideoResult{}, err
 	}
@@ -342,7 +347,7 @@ func ErrorCode(js string) string {
 // Image fetches, verifies and thumbnails one image candidate. Images are
 // never registered in clipcut's AssetStore.
 func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a sources.Adapter) (images.ImageResult, error) {
-	if err := resolve(ctx, p, &c, a); err != nil {
+	if err := f.resolve(ctx, p, &c, a); err != nil {
 		return images.ImageResult{}, err
 	}
 	rs := PickImage(c.Renditions, f.ImageMaxBytes, f.MaxImagePixels)
@@ -355,15 +360,27 @@ func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a so
 		return images.ImageResult{}, err
 	}
 	defer root.Close()
-	res, err := f.download(ctx, c, a, rs, root, httpx.ImageKinds, f.ImageMaxBytes)
-	if err != nil {
-		return images.ImageResult{}, err
-	}
-	path := filepath.Join(reqDir, "images", res.Name)
-	cfg, err := images.Verify(path, res.Kind, f.MaxImagePixels, p.MinShortSide)
-	if err != nil {
+	// A rendition whose real size is over MaxImagePixels (NASA's ~orig.jpg
+	// often lists no size) falls back to the next one, as ~large.jpg (5.4).
+	var res httpx.Result
+	var cfg image.Config
+	var path string
+	for {
+		var used int
+		res, used, err = f.download(ctx, c, a, rs, root, httpx.ImageKinds, f.ImageMaxBytes)
+		if err != nil {
+			return images.ImageResult{}, err
+		}
+		path = filepath.Join(reqDir, "images", res.Name)
+		cfg, err = images.Verify(path, res.Kind, f.MaxImagePixels, p.MinShortSide)
+		if err == nil {
+			break
+		}
 		root.Remove(res.Name)
-		return images.ImageResult{}, drop(ReasonImageCheck, err.Error())
+		if !errors.Is(err, images.ErrTooManyPixels) || used+1 >= len(rs) {
+			return images.ImageResult{}, drop(ReasonImageCheck, err.Error())
+		}
+		rs = rs[used+1:]
 	}
 	thumbName := c.ID + ".jpg"
 	if err := images.Thumbnail(path, filepath.Join(reqDir, "image_thumbs", thumbName), f.ThumbSize); err != nil {

@@ -134,6 +134,14 @@ const (
 	MaxCreator     = 300
 )
 
+// Credit-line titles for sources with no real title field (Pixabay's tag
+// list, Unsplash's free-text description) [DEFAULT]: at most
+// CreditTitleTags tags, or CreditTitleLen runes cut at a word.
+const (
+	CreditTitleTags = 4
+	CreditTitleLen  = 100
+)
+
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // CandidateID returns "a_" + lowercase base32(sha256(request, source, source id))[:20].

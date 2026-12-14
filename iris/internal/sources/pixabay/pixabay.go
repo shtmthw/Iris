@@ -147,7 +147,7 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 		tags := sources.SplitTags(h.Tags)
 		c := sources.Candidate{
 			Source: sources.Pixabay, SourceID: strconv.FormatInt(h.ID, 10), SourceURL: sources.HTTPS(h.PageURL),
-			Title: strings.Join(tags, ", "), Description: strings.Join(tags, ", "), Tags: tags,
+			Title: strings.Join(tags[:min(len(tags), sources.CreditTitleTags)], ", "), Description: strings.Join(tags, ", "), Tags: tags,
 			Creator: h.User, CreatorURL: CreatorURL(h.User, h.UserID), Downloadable: true,
 		}
 		if q.MediaType == sources.Video {

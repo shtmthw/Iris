@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -333,19 +334,54 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 	}
 	results := make([][]sources.Candidate, len(jobs))
 	errs := make([]error, len(jobs))
+	relaxed := make([]string, len(jobs))
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
 		go func(i int, j searchJob) {
 			defer wg.Done()
-			results[i], errs[i] = j.adapter.Search(ctx, sources.Query{RequestID: r.req.ID, Terms: r.req.SearchTerms, MediaType: j.mt,
+			q := sources.Query{RequestID: r.req.ID, Terms: r.req.SearchTerms, MediaType: j.mt,
 				Orientation: r.req.Orientation, Limit: cfg.PageSize, ClientMode: cfg.ClientMode,
-				MinShortSide: r.req.MinShortSide[j.mt], ClipMin: r.req.ClipLength.Min, MaxSourceDuration: cfg.MaxSourceDuration})
+				MinShortSide: r.req.MinShortSide[j.mt], ClipMin: r.req.ClipLength.Min, MaxSourceDuration: cfg.MaxSourceDuration}
+			results[i], errs[i] = j.adapter.Search(ctx, q)
+			// Derived terms that found nothing are retried shorter, as a
+			// person would. Typed terms are searched as typed, and YouTube
+			// is never retried (each search costs 100 quota units).
+			if errs[i] != nil || len(results[i]) > 0 || !r.req.SearchTermsDerived || j.adapter.Name() == sources.YouTube {
+				return
+			}
+			for _, t := range request.RelaxTerms(q.Terms) {
+				q.Terms = t
+				res, err := j.adapter.Search(ctx, q)
+				if err != nil {
+					r.p.log.Info("relaxed search failed", "request", r.req.ID, "source", j.adapter.Name(), "media_type", j.mt, "err", err)
+					return
+				}
+				if len(res) > 0 {
+					results[i], relaxed[i] = res, t
+					return
+				}
+			}
 		}(i, j)
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	byTerms := map[string][]string{}
+	var termOrder []string
+	for i, j := range jobs {
+		if t := relaxed[i]; t != "" {
+			if byTerms[t] == nil {
+				termOrder = append(termOrder, t)
+			}
+			if n := display[j.adapter.Name()]; !slices.Contains(byTerms[t], n) {
+				byTerms[t] = append(byTerms[t], n)
+			}
+		}
+	}
+	for _, t := range termOrder {
+		r.note(request.Info, request.CodeSearchTermsRelaxed, "%s found nothing for the full search terms, so searched for \"%s\" instead.", joinNames(byTerms[t]), t)
 	}
 	failed := 0
 	var out []sources.Candidate
@@ -398,12 +434,16 @@ func (p *Pipeline) thumbs(ctx context.Context, c sources.Candidate) ([]byte, err
 }
 
 // backfill hands out ranked indices until want items succeeded or the list
-// runs out; failed items are replaced from further down.
+// runs out; failed items are replaced from further down. A video counts as
+// pending between its download and its cut; a cut with no clips frees its
+// slot again, up to retries times.
 type backfill struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
 	next, n  int
 	ok, busy int
+	pending  int
+	retries  int
 	want     int
 	stopped  bool
 }
@@ -421,7 +461,7 @@ func (b *backfill) take() (int, bool) {
 		if b.stopped || b.ok >= b.want || b.next >= b.n {
 			return 0, false
 		}
-		if b.ok+b.busy < b.want {
+		if b.ok+b.busy+b.pending < b.want {
 			i := b.next
 			b.next++
 			b.busy++
@@ -441,6 +481,29 @@ func (b *backfill) done(success bool) {
 	b.cond.Broadcast()
 }
 
+// fetched marks a download that now waits for its cut.
+func (b *backfill) fetched() {
+	b.mu.Lock()
+	b.busy--
+	b.pending++
+	b.mu.Unlock()
+	b.cond.Broadcast()
+}
+
+// cut settles a pending video. A cut with no clips frees its slot for the
+// next ranked video while retries are left; otherwise it counts as done.
+func (b *backfill) cut(clips bool) {
+	b.mu.Lock()
+	b.pending--
+	if clips || b.retries <= 0 {
+		b.ok++
+	} else {
+		b.retries--
+	}
+	b.mu.Unlock()
+	b.cond.Broadcast()
+}
+
 func (b *backfill) stop() {
 	b.mu.Lock()
 	b.stopped = true
@@ -451,7 +514,7 @@ func (b *backfill) stop() {
 func (b *backfill) progress() (int, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.ok, b.want
+	return min(b.ok+b.pending, b.want), b.want
 }
 
 func (r *run) params(mt sources.MediaType) fetch.Params {
@@ -539,6 +602,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 	}
 	shared := &cutter.Shared{ExactClips: r.exactClips}
 	bf := newBackfill(len(ranked), r.req.MaxResults[sources.Video])
+	bf.retries = cfg.NoClipsBackfill
 	stopWatch := context.AfterFunc(ctx, bf.stop)
 	defer stopWatch()
 	readyCh := make(chan ready)
@@ -567,7 +631,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					fail(r.fetchDrop(rk.Candidate, err))
 					continue
 				}
-				bf.done(true)
+				bf.fetched()
 				// Resolve may have filled credits and flags (DVIDS).
 				rk.Candidate = res.Candidate
 				done, want := bf.progress()
@@ -602,6 +666,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					Score: it.rk.Score.Score, Reason: it.rk.Score.Reason}
 				out, err := loop.Run(ctx, r.req.ID, r.req.Description, a, shared)
 				if err != nil {
+					bf.cut(true)
 					fail(err)
 					continue
 				}
@@ -623,6 +688,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					r.note(request.Warn, request.CodeCutLoopStopped, "Cutting stopped early for one video (%s).", out.Stop)
 				}
 				if out.Stop == cutter.StopLimit {
+					bf.stop() // no replacement could be cut either
 					limitOnce.Do(func() {
 						r.note(request.Warn, request.CodeLimitReached, "The request reached clipcut's cut limit; remaining videos were not cut.")
 					})
@@ -632,6 +698,9 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 					note = out.Summary
 				}
 				fail(r.setVideoOutcomeNote(it.rk, outcome, false, note))
+				// Only a video the model found no match in is replaced; a
+				// failed loop (rate limit, refusal) would likely fail again.
+				bf.cut(outcome != store.OutcomeNoClips)
 			}
 		}()
 	}
@@ -719,6 +788,14 @@ func (r *run) imageBranch(ctx context.Context, ranked []score.Ranked) error {
 func SourceDisplay(source string) string { return credits.SourceName(source) }
 
 // capFirst upper-cases the first letter of s.
+// joinNames joins names as "A", "A and B" or "A, B and C".
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 func capFirst(s string) string {
 	if s == "" {
 		return s

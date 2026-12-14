@@ -145,6 +145,10 @@ type Config struct {
 	CutMaxRounds          int     `json:"cut_max_rounds"`
 	CutMaxFrames          int     `json:"cut_max_frames"`
 	FetchConcurrency      int     `json:"fetch_concurrency"`
+	// Extra videos fetched and cut, per request, to replace videos whose cut
+	// loop found nothing that matched (outcome no_clips); 0 = never
+	// [DEFAULT 2].
+	NoClipsBackfill int `json:"no_clips_backfill"`
 
 	// SOURCES-US-GOV.md 7 and 8.1.
 	CacheDisabled   []string `json:"cache_disabled"`    // sources whose API responses are never cached [DEFAULT ["national_archives"]]
@@ -195,6 +199,7 @@ func Default() Config {
 		CutMaxRounds:          15,
 		CutMaxFrames:          32,
 		FetchConcurrency:      2,
+		NoClipsBackfill:       2,
 		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
 		NaraMonthlyStop:       9500,
 		DVIDSSyncHour:         3,

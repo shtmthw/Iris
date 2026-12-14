@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,6 +135,11 @@ type fakeAdapter struct {
 	hosts   []string
 	items   map[sources.MediaType][]sources.Candidate
 	resolve func(c *sources.Candidate) error
+	// maxWords > 0: searches with more words find nothing, as real
+	// sources AND every word. Every query's terms are recorded.
+	maxWords int
+	mu       sync.Mutex
+	queries  []string
 }
 
 func (a *fakeAdapter) Name() string { return a.name }
@@ -153,6 +159,12 @@ func (a *fakeAdapter) Resolve(_ context.Context, c *sources.Candidate) error {
 	return nil
 }
 func (a *fakeAdapter) Search(_ context.Context, q sources.Query) ([]sources.Candidate, error) {
+	a.mu.Lock()
+	a.queries = append(a.queries, q.Terms)
+	a.mu.Unlock()
+	if a.maxWords > 0 && len(strings.Fields(q.Terms)) > a.maxWords {
+		return nil, nil
+	}
 	var out []sources.Candidate
 	for _, c := range a.items[q.MediaType] {
 		sources.Finish(&c, q, time.Now())
@@ -604,3 +616,31 @@ func TestSubmitRefusedWithoutModel(t *testing.T) {
 }
 
 var _ = atomic.Int32{}
+
+// A source that finds nothing for the derived terms is searched again with
+// fewer words; typed terms are searched only as typed.
+func TestRelaxedSearch(t *testing.T) {
+	e := newEnv(t)
+	commons := e.p.d.Adapters[sources.Commons].(*fakeAdapter)
+	commons.maxWords = 2
+	_, res := e.run(t, request.Form{Description: "red bicycle leaning against a painted wall", MediaTypes: []string{"image"}, Sources: []string{sources.Commons}})
+	if res.State != request.Done || res.Image == nil || len(res.Image.Images) == 0 {
+		t.Fatalf("state %s notes %+v", res.State, res.Notes)
+	}
+	if want := []string{"red bicycle leaning painted wall", "red bicycle leaning", "red bicycle"}; !slices.Equal(commons.queries, want) {
+		t.Fatal(commons.queries)
+	}
+	found := false
+	for _, n := range res.Notes {
+		found = found || n.Code == request.CodeSearchTermsRelaxed && strings.Contains(n.Message, `"red bicycle"`)
+	}
+	if !found {
+		t.Fatalf("no relaxed note: %+v", res.Notes)
+	}
+
+	commons.queries = nil
+	_, res = e.run(t, request.Form{Description: "red bicycle", SearchTerms: "red bicycle painted wall", MediaTypes: []string{"image"}, Sources: []string{sources.Commons}})
+	if len(commons.queries) != 1 || res.Image == nil || len(res.Image.Images) != 0 {
+		t.Fatal(commons.queries, res.Notes)
+	}
+}

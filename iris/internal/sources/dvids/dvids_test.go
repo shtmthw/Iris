@@ -238,3 +238,34 @@ func TestNoKeyInWrittenFiles(t *testing.T) {
 		t.Fatalf("expected cache files and candidates, found %d files", n)
 	}
 }
+
+// The live /asset answer (2026-12-14) sends credit as a string or null, not
+// the documented list. Every form resolves; "Courtesy" is never the creator,
+// and the asset is kept unflagged (Matt, 2026-12-14).
+func TestCreditShapesLive(t *testing.T) {
+	files := `"files":[{"src":"https://d34w7g4gy10iej.cloudfront.net/v.mp4","type":"video/mp4","width":1920,"height":1080,"size":5696601,"bitrate":112}]`
+	for _, tc := range []struct {
+		credit, creator string
+		thirdParty      bool
+	}{
+		{`"Sgt Travis Gershaneck"`, "Sgt Travis Gershaneck", false},
+		{`"Courtesy"`, "Natochannel", false},
+		{`null`, "Natochannel", false},
+		{`""`, "Natochannel", false},
+		{`[{"id":1,"name":"Stephen Dornbos","rank":"Sgt.","url":"https://www.dvidshub.net/portfolio/1"}]`, "Sgt. Stephen Dornbos", false},
+	} {
+		body := `{"results":{"id":"video:631886","title":"Fighter jets","unit_name":"Natochannel","time_start":4.24,"duration":278,
+		 "thumbnail":{"url":"https://d1ldvf68ux039x.cloudfront.net/t.jpg","width":122,"height":92},"credit":` + tc.credit + `,` + files + `}}`
+		a, _ := adapter(t, map[string]string{"/asset": body})
+		c := sources.Candidate{SourceID: "video:631886"}
+		if err := a.Resolve(context.Background(), &c); err != nil {
+			t.Fatal(tc.credit, err)
+		}
+		if c.Creator != tc.creator || c.HasFlag(sources.FlagThirdPartyCheck) != tc.thirdParty || len(c.Renditions) != 1 {
+			t.Fatal(tc.credit, c.Creator, c.Flags, c.Renditions)
+		}
+	}
+	if !IsCourtesy(" Courtesy Video ") || IsCourtesy("Courtesy of ACME News") {
+		t.Fatal("IsCourtesy")
+	}
+}

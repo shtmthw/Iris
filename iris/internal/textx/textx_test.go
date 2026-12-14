@@ -42,3 +42,20 @@ func TestCutAndAngles(t *testing.T) {
 		t.Fatal("NoAngles")
 	}
 }
+
+func TestShortTitle(t *testing.T) {
+	long := "An aerial view of a sprawling green rice paddy field in the heart of Bangladesh. The meticulously cultivated plots of land showcase the crop."
+	for _, tc := range []struct{ in, want string }{
+		{"Above the paddy fields", "Above the paddy fields"},
+		{long, "An aerial view of a sprawling green rice paddy field in the heart of Bangladesh"},
+		{"one two three four five six seven eight nine ten eleven", "one two three four five six…"},
+	} {
+		n := 100
+		if tc.in[0] == 'o' {
+			n = 30
+		}
+		if got := ShortTitle(tc.in, n); got != tc.want {
+			t.Errorf("%q: got %q", tc.in, got)
+		}
+	}
+}

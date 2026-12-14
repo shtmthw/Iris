@@ -23,10 +23,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shtmthw/Iris/iris/internal/httpx"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/sources"
+	"github.com/shtmthw/Iris/iris/internal/textx"
 )
 
 // DefaultBaseURL is the Unsplash API root.
@@ -175,10 +177,13 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 		if p.ID == "" || p.Premium || p.Plus || !sources.AllowedURL(p.URLs.Full, Hosts) {
 			continue
 		}
+		// The description can be a paragraph; the alt text is a short
+		// caption, so it wins when the description is too long for a title.
 		title := p.Description
-		if title == "" {
+		if title == "" || (utf8.RuneCountInString(title) > sources.CreditTitleLen && p.AltDescription != "") {
 			title = p.AltDescription
 		}
+		title = textx.ShortTitle(title, sources.CreditTitleLen)
 		if title == "" {
 			title = "Photo by " + p.User.Name
 		}

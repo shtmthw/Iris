@@ -313,6 +313,25 @@ var stopwords = func() map[string]bool {
 	return m
 }()
 
+// RelaxedTermWords are the shorter queries tried, in order, when a source
+// finds nothing for derived terms: the first 3 words, then the first 2
+// [DEFAULT]. Sources AND every word, so 4 to 8 derived words often match
+// nothing on Commons, NASA or the Archive.
+var RelaxedTermWords = []int{3, 2}
+
+// RelaxTerms returns the shorter queries to try after derived terms found
+// nothing, longest first, each shorter than terms.
+func RelaxTerms(terms string) []string {
+	w := strings.Fields(terms)
+	var out []string
+	for _, n := range RelaxedTermWords {
+		if n > 0 && n < len(w) {
+			out = append(out, strings.Join(w[:n], " "))
+		}
+	}
+	return out
+}
+
 // DeriveTerms makes search terms from a description in plain Go: lowercase,
 // keep letters, digits and spaces, drop stopwords and words shorter than two
 // letters, keep the first eight remaining words.

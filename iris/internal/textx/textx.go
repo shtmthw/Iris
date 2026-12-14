@@ -54,6 +54,23 @@ func Cut(s string, n int) string {
 	return s
 }
 
+// ShortTitle returns s when it has at most n runes. A longer s is cut to its
+// first sentence when that fits, else at the last space before n, with "…".
+func ShortTitle(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if n <= 0 || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	if i := strings.Index(s, ". "); i > 0 && utf8.RuneCountInString(s[:i]) <= n {
+		return s[:i]
+	}
+	c := Cut(s, n-1)
+	if i := strings.LastIndexByte(c, ' '); i > n/2 {
+		c = c[:i]
+	}
+	return strings.TrimRight(c, " ,;:-") + "…"
+}
+
 // NoAngles replaces < and > with single angle quotation marks, so text placed
 // inside a prompt cannot close a <tag>.
 func NoAngles(s string) string {

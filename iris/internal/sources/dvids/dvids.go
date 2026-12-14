@@ -15,6 +15,7 @@
 package dvids
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,6 +143,50 @@ type Credit struct {
 	URL  string `json:"url"`
 }
 
+// credits is an asset's credit field. The docs show a list of {id, name,
+// rank, url}, but the live API (2026-12-14) sends a plain string ("Sgt
+// Travis Gershaneck", "Courtesy") or null. All three decode; a string is one
+// entry with only a name.
+type credits []Credit
+
+func (c *credits) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	switch {
+	case len(b) == 0 || string(b) == "null":
+		*c = nil
+		return nil
+	case b[0] == '"':
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		if s = strings.TrimSpace(s); s == "" {
+			*c = nil
+		} else {
+			*c = credits{{Name: s}}
+		}
+		return nil
+	}
+	var l []Credit
+	if err := json.Unmarshal(b, &l); err != nil {
+		return err
+	}
+	*c = l
+	return nil
+}
+
+// IsCourtesy reports whether a credit name is DVIDS's bare "Courtesy"
+// marker: the asset was supplied by someone outside the posting unit (an
+// allied force, a contractor, NATO Channel). It is never used as a creator
+// name; the unit name stands in. The asset is kept and not flagged (Matt,
+// 2026-12-14). Text such as "courtesy of ACME News" still sets
+// third_party_check (SOURCES-US-GOV.md 4.4).
+func IsCourtesy(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	n = strings.TrimSuffix(strings.TrimSuffix(n, " video"), " photo")
+	return n == "courtesy"
+}
+
 type file struct {
 	Src     string    `json:"src"`
 	Type    string    `json:"type"`
@@ -155,7 +200,7 @@ type asset struct {
 	ID          string    `json:"id"`
 	Title       string    `json:"title"`
 	Description string    `json:"description"`
-	Credit      []Credit  `json:"credit"`
+	Credit      credits   `json:"credit"`
 	UnitName    string    `json:"unit_name"`
 	Duration    flexFloat `json:"duration"`
 	TimeStart   flexFloat `json:"time_start"`
@@ -262,6 +307,9 @@ func (a *Adapter) Search(ctx context.Context, q sources.Query) ([]sources.Candid
 func CreatorOf(cs []Credit, unit string) string {
 	var names []string
 	for _, c := range cs {
+		if IsCourtesy(c.Name) {
+			continue
+		}
 		n := strings.TrimSpace(strings.TrimSpace(c.Rank) + " " + strings.TrimSpace(c.Name))
 		if n != "" {
 			names = append(names, n)
