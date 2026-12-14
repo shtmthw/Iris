@@ -51,15 +51,25 @@
 
 {{with .R.Image}}
 <h2>Images <span class="muted">{{with index $.R.Counts (mt "image")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} downloaded{{end}}</span></h2>
-<div class="grid">{{range $i, $im := .Images}}<article class="item">
-  {{if .Thumbnail}}<div class="media"><a href="{{.File}}"><img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy"></a><span class="tag">{{inc $i}}</span></div>{{end}}
+<div class="grid" id="images">{{range $i, $im := .Images}}<article class="item" data-n="{{inc $i}}">
+  {{if .Thumbnail}}<div class="media">{{if .File}}<a class="zoom" href="{{.File}}" data-view aria-label="View image {{inc $i}} full screen"><img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy"></a>{{else}}<img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy">{{end}}<span class="tag">{{inc $i}}</span></div>{{end}}
   <div class="body">
     {{with .Title}}<p class="t">{{.}}</p>{{end}}
     <p class="m">{{.Width}} × {{.Height}} · {{with .Creator}}{{.}} via {{end}}{{display .Source}}</p>
     <p class="badges"><span class="lic">{{.License.Name}}</span>{{range .Flags}}<span class="lic{{if ne . "share_alike"}} warn{{else}} flag{{end}}" data-flag="{{.}}">{{flagword .}}</span>{{end}}</p>
-    <div class="foot"><a class="btn small" href="{{.File}}">{{template "icon" "link"}}Open original</a></div>
+    {{if .File}}<div class="foot"><a class="btn small secondary" href="{{.File}}" data-view>{{template "icon" "expand"}}View</a><a class="btn small" href="{{.File}}" download>{{template "icon" "download"}}Download</a></div>{{end}}
   </div>
 </article>{{else}}<p class="empty">No images yet.</p>{{end}}</div>
+<dialog class="lb" id="lightbox" aria-label="Image viewer">
+  <div class="lb-bar">
+    <p class="lb-count" id="lb-count" aria-live="polite"></p>
+    <a class="lb-btn" id="lb-dl" download>{{template "icon" "download"}}<span>Download</span></a>
+    <button class="lb-btn close" id="lb-close" type="button" autofocus>{{template "icon" "close"}}<span>Close</span></button>
+  </div>
+  <figure class="lb-fig" id="lb-fig"><img id="lb-img" alt=""><figcaption><b id="lb-t"></b> <span id="lb-m"></span></figcaption></figure>
+  <button class="lb-nav lb-prev" id="lb-prev" type="button" aria-label="Previous image">{{template "icon" "chevron-left"}}</button>
+  <button class="lb-nav lb-next" id="lb-next" type="button" aria-label="Next image">{{template "icon" "chevron-right"}}</button>
+</dialog>
 {{end}}
 
 {{with .R.Discovery}}
@@ -132,18 +142,92 @@ See YouTube's <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer
       say(r && r.status === 409 ? 'Couldn’t cancel: this request isn’t running any more. Reload to see where it stopped.' : 'Couldn’t reach Iris. Try again.', true);
     });
   }
+  // Image viewer: a full-window dialog. Close, Escape, the browser's back
+  // button, a tap beside the picture or a swipe down return to the page;
+  // the arrows, arrow keys and side swipes step through the images.
+  let idle = () => {};
+  const lb = $('lightbox');
+  const viewing = () => !!(lb && lb.open);
+  if (lb && lb.showModal) {
+    const cards = [...document.querySelectorAll('#images .item')].filter(c => c.querySelector('[data-view]'));
+    const total = document.querySelectorAll('#images .item').length;
+    const img = $('lb-img'), fig = $('lb-fig'), dl = $('lb-dl');
+    let at = 0;
+    const show = i => {
+      at = (i + cards.length) % cards.length;
+      const c = cards[at], full = c.querySelector('[data-view]').getAttribute('href');
+      const th = c.querySelector('img'), thumb = th ? th.getAttribute('src') : '';
+      const t = c.querySelector('.t'), meta = c.querySelector('.m');
+      // The thumbnail shows at once; the full image replaces it when loaded.
+      img.alt = th ? th.alt : '';
+      img.src = thumb || full;
+      if (thumb) { const pre = new Image(); pre.onload = () => { if (lb.open && cards[at] === c) img.src = full; }; pre.src = full; }
+      $('lb-count').textContent = 'Image ' + c.dataset.n + ' of ' + total;
+      $('lb-t').textContent = t ? t.textContent : '';
+      $('lb-m').textContent = meta ? meta.textContent : '';
+      dl.href = full;
+    };
+    $('lb-prev').hidden = $('lb-next').hidden = cards.length < 2;
+    cards.forEach((c, i) => c.querySelectorAll('[data-view]').forEach(a => a.addEventListener('click', e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab or window: the browser's job
+      e.preventDefault();
+      show(i);
+      document.documentElement.classList.add('lb-open');
+      lb.showModal();
+      // An entry for the viewer, so the back button closes it instead of leaving the page.
+      try { history.pushState({lb: 1}, ''); } catch (e) {}
+    })));
+    const step = d => { if (cards.length > 1) show(at + d); };
+    $('lb-prev').addEventListener('click', () => step(-1));
+    $('lb-next').addEventListener('click', () => step(1));
+    $('lb-close').addEventListener('click', () => lb.close());
+    lb.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    });
+    // A tap on the black around the picture closes; one on the picture doesn't.
+    const onPicture = e => {
+      const r = img.getBoundingClientRect(), w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h) return true;
+      const s = Math.min(r.width / w, r.height / h), x = r.left + (r.width - w * s) / 2, y = r.top + (r.height - h * s) / 2;
+      return e.clientX >= x && e.clientX <= x + w * s && e.clientY >= y && e.clientY <= y + h * s;
+    };
+    fig.addEventListener('click', e => { if (e.target === fig || (e.target === img && !onPicture(e))) lb.close(); });
+    // One-finger swipes; pinch zoom and panning a zoomed view are left alone.
+    let x0 = null, y0 = 0;
+    lb.addEventListener('touchstart', e => {
+      const zoomed = window.visualViewport && visualViewport.scale > 1.01;
+      x0 = e.touches.length === 1 && !zoomed ? e.touches[0].clientX : null;
+      if (x0 !== null) y0 = e.touches[0].clientY;
+    }, {passive: true});
+    lb.addEventListener('touchend', e => {
+      if (x0 === null || e.touches.length) return;
+      const p = e.changedTouches[0], dx = p.clientX - x0, dy = p.clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+      else if (dy > 80 && dy > 1.5 * Math.abs(dx)) lb.close();
+    }, {passive: true});
+    lb.addEventListener('close', () => {
+      document.documentElement.classList.remove('lb-open');
+      img.removeAttribute('src');
+      // Closed by the button, Escape or a gesture: drop the viewer's history entry.
+      if (history.state && history.state.lb) history.back(); else idle();
+    });
+    addEventListener('popstate', () => { if (lb.open) lb.close(); else idle(); });
+  }
   if (m.dataset.terminal === 'true') return;
   const fp = j => [j.state, j.updated_at, j.video ? j.video.clips.length : 0, j.image ? j.image.images.length : 0,
     j.video ? j.video.sources.map(s => s.outcome).join(',') : '', (j.notes || []).length].join('|');
-  // A reload would stop a clip the editor is watching, so it waits until
-  // no video is playing.
-  const playing = () => [...document.querySelectorAll('video')].some(v => !v.paused && !v.ended);
+  // A reload would stop a clip the editor is watching or close the image
+  // they are looking at, so it waits until neither is happening.
+  const playing = () => viewing() || [...document.querySelectorAll('video')].some(v => !v.paused && !v.ended);
   let last = null, waiting = false;
   const reload = () => {
     try { sessionStorage.setItem(key, JSON.stringify([...document.querySelectorAll('details[id]')].filter(d => d.open).map(d => d.id))); } catch (e) {}
     location.reload();
   };
   const settle = () => { if (waiting && !playing()) reload(); };
+  idle = settle;
   document.addEventListener('pause', settle, true); document.addEventListener('ended', settle, true);
   async function poll(){
     let j; try { const r = await fetch('/api/requests/'+encodeURIComponent(id)+'/results'); if (!r.ok) return; j = await r.json(); } catch (e) { return; }

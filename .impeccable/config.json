@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-12-13T18:33:21.255Z",
         "reason": "Claude: false positive; sizes live in the shared style.html define the detector does not load; rendered h1 34px, h2 22px, h3 16px, body 15px (Playwright capture 2026-12-14)"
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/results.html"
+        ],
+        "createdAt": "2026-12-14T00:53:48.513Z",
+        "reason": "Claude: lightbox <img id=lb-img> sits in a closed <dialog>; JS sets src before showModal, so it never renders empty"
       }
     ]
   }

@@ -256,7 +256,7 @@ Flat. There are no drop shadows. Depth is conveyed by band colour (black bar, ye
 
 Square-shouldered and small-radiused: 3px for chips and badges, 4px for buttons, inputs, toggles and pictogram insets, 6px for cards, result items, the empty state and the banner. Borders are structural: 1px hairlines for cards and rows, 1.5px for fields, chips and badges, 2px for buttons, toggles and the sign's request box. The sign carries a 6px frame-coloured bottom rule. Result media is clipped to 16:9 inside the card.
 
-Pictograms are drawn on a 24-unit grid with one stroke weight (2.25, round caps and joins) in `currentColor`, inlined as SVG from one template set: search, licence, score, download, cut, finish, done, failed, cancelled, queued, arrow, arrow-down, copy, link, key.
+Pictograms are drawn on a 24-unit grid with one stroke weight (2.25, round caps and joins) in `currentColor`, inlined as SVG from one template set: search, licence, score, download, cut, finish, done, failed, cancelled, queued, arrow, arrow-down, copy, link, key, close, expand, chevron-left, chevron-right.
 
 ## Components
 
@@ -296,7 +296,10 @@ Solid, square-cornered and plain.
 The page's single status object. Pictogram inset (84px sign-black square, white 48px pictogram), headline title quoting the request, optional detail line, the display numeral with its unit, and a "Then / next step" block with a 56px sign-black arrow inset carrying a yellow arrow. When the next step is on the page (Copy the credits) the block is a link with a down arrow. A failed or cancelled request closes the sign: frame background, yellow text and bottom rule, yellow pictogram inset.
 
 ### Result Item
-Media first: 16:9 video or image on black, a sign-black number tag (18px/700) in the top-left corner squared to the media, then title (600), muted meta line, licence badges, and a right-aligned small Download button. YouTube items carry a warn-coloured "Can't be downloaded or cut here." line instead.
+Media first: 16:9 video or image on black, a sign-black number tag (18px/700) in the top-left corner squared to the media, then title (600), muted meta line, licence badges, and a right-aligned small Download button. Image items put a small secondary View button (expand pictogram) before Download, and their thumbnail is a zoom-in link to the same viewer. YouTube items carry a warn-coloured "Can't be downloaded or cut here." line instead.
+
+### Image Viewer
+A modal `<dialog>` that fills the window in sign black; the page behind does not scroll. A 60px bar holds the count ("Image 3 of 12", 18px/700) on the left and two 44px buttons on the right: Download (2px white outline, fills white on hover) and Close (white fill, sign-black text, focused on open). The picture is centred with `object-fit: contain`; the thumbnail shows at once and the full file replaces it when loaded. The title (600, white) and meta line (frame ink) sit centred under it. Previous and next are 48 by 64 translucent black panels with chevrons at mid-height on each side (40 by 56 on phones), shown only when there are two or more images. Under 420px the bar buttons show only their pictograms and keep their names for screen readers. Close, Escape, the browser's back button, a tap on the black beside the picture or a swipe down closes it; arrow keys and side swipes step through, wrapping at the ends. No yellow and no motion. While it is open the results page does not reload itself; a pending reload waits until it closes.
 
 ### Credits
 A section at the end of results under a 2px ink rule: title with Copy all credits buttons on the right, then a list of 72px bold labels ("Clip 1", "Image 2") beside each credit line, separated by hairlines, then the required source attributions in muted 14px text.
