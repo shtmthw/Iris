@@ -36,13 +36,13 @@ No admin rights are needed on any system.
 
 ## For Matt
 
-- **Publishing a version:** commit, then `scripts/release.sh v0.2.0 "what changed"`. It builds all five platforms and creates the GitHub release. Teammates get it the next time they run the install command.
+- **Publishing a version:** commit, then `scripts/release.sh vX.Y.Z "what changed"`. It builds all five platforms and creates the GitHub release. Teammates get it the next time they run the install command. The command installs the newest *release*, not `main`, so a pushed commit reaches nobody until you release it.
 - **The commands to send** are printed by `keyserver/scripts/team-command.sh`. The key server URL is in `~/.config/iris-keyserver/server-url`. It is secret: anyone with it gets every key, so never commit it, and share the command only privately.
 - **The default model** is in `SCORE_MODEL`/`STEER_MODEL` at the top of `install.sh` and `$ScoreModel`/`$SteerModel` in `install.ps1`. After changing them, release, and teammates rerun the command.
 
 ## Tested
 
-On GitHub's virtual machines (`.github/workflows/vm-tests.yml`), all passing on 2026-12-13 for v0.2.0: Ubuntu 24.04 (x86_64), Windows Server 2025 (10.0.26100) and macOS Tahoe 26.7.3 (25G342, Apple silicon). Each VM serves fake keys over a real https tunnel, runs the real installer, and checks:
+On GitHub's virtual machines (`.github/workflows/vm-tests.yml`), all passing for v0.2.0 (2026-12-13) and v0.3.0 (2026-12-14): Ubuntu 24.04 (x86_64), Windows Server 2025 (10.0.26100) and macOS Tahoe 26.7.3 (25G342, Apple silicon). Each VM serves fake keys over a real https tunnel, runs the real installer, and checks:
 
 - the dashboard moves to the next port when 47812 is taken;
 - keys come from the key server, and the LLM model check passes;
