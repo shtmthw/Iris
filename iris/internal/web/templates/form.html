@@ -4,7 +4,7 @@
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/">Iris</a>
-  <nav aria-label="Main"><a href="/" aria-current="page">Find footage</a></nav>
+  <nav aria-label="Main"><a href="/" aria-current="page">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}</nav>
   {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
 </div></header>
 <form id="f" novalidate>
@@ -12,7 +12,7 @@
   <div class="pict">{{template "icon" "search"}}</div>
   <div class="ask">
     <h1><label for="description">What shot do you need?</label></h1>
-    <div><textarea id="description" name="description" maxlength="1000" rows="1" placeholder="drone shot over rice fields at sunrise" aria-required="true" aria-describedby="err-description"></textarea>
+    <div><textarea id="description" name="description" maxlength="1000" rows="1" placeholder="drone shot over rice fields at sunrise" aria-required="true" aria-describedby="err-description">{{with .Prefill}}{{.Description}}{{end}}</textarea>
     <div class="err" id="err-description" data-for="description"></div></div>
     <button type="submit" class="btn go" {{if not .Available}}disabled{{end}}><span>Find footage</span> {{template "icon" "arrow"}}</button>
   </div>
@@ -24,6 +24,7 @@
 </div></nav>{{end}}{{end}}
 <main class="wrap">
 {{if not .Available}}<p class="banner" role="alert">{{template "icon" "failed"}}<span>{{.Why}}</span></p>{{end}}
+{{with .Prefill}}<p class="origin">{{template "icon" "doc"}}<span>From script <a href="/scripts/{{.ScriptID}}">{{.Title}}</a>: {{.Label}}. Change anything, then choose Find footage; this starts a normal request.</span></p>{{end}}
 <div class="cols">
   <div class="card">
     <h2 class="vh">Options</h2>
@@ -59,7 +60,7 @@
     <details class="settings">
       <summary><b>Settings</b><span class="muted" id="sum">Search terms, orientation, sizes and clip length</span><span class="chev">{{template "icon" "chevron"}}</span></summary>
       <div class="field"><label for="search_terms">Search terms <span class="muted">(optional; made from the description if empty)</span></label>
-        <input type="text" id="search_terms" name="search_terms" maxlength="200">
+        <input type="text" id="search_terms" name="search_terms" maxlength="200"{{with .Prefill}} value="{{.SearchTerms}}"{{end}}>
         <div class="err" data-for="search_terms"></div></div>
       <div class="row">
         <div class="field"><label for="orientation">Orientation</label>
@@ -88,9 +89,11 @@
     <h2 id="requests">Requests</h2>
     {{if .Requests}}<table class="tbl">
     <tr><th>Request</th><th class="num">State</th></tr>
-    {{range .Requests}}<tr><td><a href="/requests/{{.ID}}">{{.Description}}</a><br><span class="muted">{{.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{range $i, $m := .MediaTypes}}{{if $i}}, {{end}}{{mtword $m}}{{end}}</span></td>
-    <td class="num"><span class="state {{if not .State.Terminal}}running{{else}}{{.State}}{{end}}">{{stateword .State}}</span></td></tr>{{end}}
-    </table>{{else}}<p class="empty">No requests yet. Describe a shot in the yellow box and choose Find footage.</p>{{end}}
+    {{range $i, $r := .Requests}}{{if lt $i 10}}{{template "request-row" $r}}{{end}}{{end}}
+    {{if gt (len .Requests) 10}}<tbody id="older" hidden>{{range $i, $x := .Requests}}{{if ge $i 10}}{{template "request-row" $x}}{{end}}{{end}}</tbody>{{end}}
+    </table>
+    {{if gt (len .Requests) 10}}<button type="button" class="older-btn" aria-expanded="false" aria-controls="older"><span>Show older requests</span> <span class="muted">{{sub (len .Requests) 10}}</span><span class="chev">{{template "icon" "chevron"}}</span></button>{{end}}
+    {{else}}<p class="empty">No requests yet. Describe a shot in the yellow box and choose Find footage.</p>{{end}}
 
     {{with .Keys}}<h2 id="keys">API keys</h2>
     <p class="muted cap">{{.Origin}}. <a href="/keys/status">JSON</a></p>
@@ -103,12 +106,20 @@
 </main>
 {{template "footer" .}}
 </form>
+{{define "request-row"}}<tr><td><a href="/requests/{{.ID}}">{{.Description}}</a><br><span class="muted">{{.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{range $i, $m := .MediaTypes}}{{if $i}}, {{end}}{{mtword $m}}{{end}}</span></td>
+    <td class="num"><span class="state {{if not .State.Terminal}}running{{else}}{{.State}}{{end}}">{{stateword .State}}</span></td></tr>{{end}}
 {{define "source-row"}}<div class="check {{if not .Enabled}}off{{end}}" data-source="{{.Name}}" data-video="{{.Video}}" data-image="{{.Image}}" data-enabled="{{.Enabled}}">
         <input type="checkbox" id="src-{{.Name}}" name="sources" value="{{.Name}}" {{if .Enabled}}checked{{else}}disabled{{end}}>
         <label for="src-{{.Name}}">{{.Display}} <span class="muted why">{{if not .Enabled}}{{.Reason}}{{end}}</span></label>
       </div>
       {{end}}<script nonce="{{.Nonce}}">
 (function(){
+  // Older rows: the newest 10 show; the rest open with one button.
+  document.querySelectorAll('.older-btn').forEach(b => b.addEventListener('click', () => {
+    const t = document.getElementById(b.getAttribute('aria-controls')), open = t.hidden;
+    t.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    b.querySelector('span').textContent = (open ? 'Hide older ' : 'Show older ') + 'requests';
+  }));
   const f = document.getElementById('f');
   const $ = id => document.getElementById(id);
   function chosen(){ return [...f.querySelectorAll('input[name=media_types]:checked')].map(i=>i.value); }

@@ -1,0 +1,37 @@
+{
+  "format": "fdx",
+  "runes": 135,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "INT. FISH MARKET - DAY",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0002",
+      "text": "Crates of fish on ice. TRADERS shout prices.",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0003",
+      "text": "MARIA",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0004",
+      "text": "We start before sunrise.",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0005",
+      "text": "EXT. QUAY - DAWN",
+      "scene": "EXT. QUAY - DAWN"
+    },
+    {
+      "id": "s0006",
+      "text": "Boats leave the harbour.",
+      "scene": "EXT. QUAY - DAWN"
+    }
+  ],
+  "notes": null
+}

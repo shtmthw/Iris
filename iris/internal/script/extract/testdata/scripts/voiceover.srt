@@ -1,0 +1,16 @@
+1
+00:00:01,000 --> 00:00:03,500
+<i>Aerial view</i> of the harbour
+at dawn.
+
+2
+00:00:04,000 --> 00:00:05,000
+Short.
+
+3
+00:00:05,200 --> 00:00:07,000
+{\an8}Gulls circle over the fishing boats as they leave.
+
+4
+01:02:03,450 --> 01:02:05,000
+The lighthouse keeper climbs the long spiral stairs.

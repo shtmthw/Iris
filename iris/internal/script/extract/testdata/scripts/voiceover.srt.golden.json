@@ -1,0 +1,25 @@
+{
+  "format": "srt",
+  "runes": 144,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Aerial view of the harbour at dawn. Short.",
+      "time": 1,
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "Gulls circle over the fishing boats as they leave.",
+      "time": 5.2,
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "The lighthouse keeper climbs the long spiral stairs.",
+      "time": 3723.45,
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

@@ -29,6 +29,24 @@
         ],
         "createdAt": "2026-12-14T00:53:48.513Z",
         "reason": "Claude: lightbox <img id=lb-img> sits in a closed <dialog>; JS sets src before showModal, so it never renders empty"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/script.html"
+        ],
+        "createdAt": "2026-12-14T18:48:08.080Z",
+        "reason": "agent: static scan reads the raw Go template, where styles come from {{template \"style\"}} and are not inlined, so every role measures 16px; rendered page checked in browser has h1 34px, h2 22px, body 15px"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/scripts.html"
+        ],
+        "createdAt": "2026-12-14T18:48:08.087Z",
+        "reason": "agent: static scan reads the raw Go template, where styles come from {{template \"style\"}} and are not inlined, so every role measures 16px; rendered page checked in browser has h1 34px, h2 22px, body 15px"
       }
     ]
   }

@@ -1,0 +1,22 @@
+{
+  "format": "docx",
+  "runes": 84,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Aerial view of the harbour.",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "Boats leave the quay.\nGulls circle.",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "The lighthouse keeper.",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

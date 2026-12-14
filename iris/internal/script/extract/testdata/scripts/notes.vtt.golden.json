@@ -1,0 +1,19 @@
+{
+  "format": "vtt",
+  "runes": 94,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "The fishing fleet returns at dusk \u0026 unloads its catch.",
+      "time": 1,
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "Nets drying on the harbour wall, slowly.",
+      "time": 5.25,
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

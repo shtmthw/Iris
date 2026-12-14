@@ -110,3 +110,31 @@ func TestValidateGovFields(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTopicsConfig(t *testing.T) {
+	c := roots(t)
+	if _, err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Topics.Enabled || c.Topics.MaxUploadBytes != 10<<20 || c.Topics.ChunkRunes != 60000 || len(c.Topics.Formats) != 12 ||
+		c.LLM.TopicModel != c.LLM.ScoreModel || c.LLM.TopicEffort != "medium" {
+		t.Fatalf("%+v %+v", c.Topics, c.LLM)
+	}
+	bad := roots(t)
+	bad.Topics.Formats = []string{"pdf"}
+	bad.Topics.MaxBatchSearch = 0
+	bad.Topics.MinImportance = 6
+	bad.LLM.TopicEffort = "huge"
+	_, err := bad.Validate()
+	for _, want := range []string{`unknown format "pdf"`, "max_batch_search", "min_importance", `unknown effort "huge"`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in %v", want, err)
+		}
+	}
+	// Switched off, its limits aren't checked.
+	off := roots(t)
+	off.Topics = Topics{}
+	if _, err := off.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

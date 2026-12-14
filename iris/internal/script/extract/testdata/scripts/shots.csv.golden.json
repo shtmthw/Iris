@@ -1,0 +1,27 @@
+{
+  "format": "csv",
+  "runes": 115,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Shot / Description / Notes",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "1 / Harbour at dawn, wide / drone",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "2 / Fish market close-up",
+      "scene": ""
+    },
+    {
+      "id": "s0004",
+      "text": "3 / Lighthouse \"keeper\" climbing",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

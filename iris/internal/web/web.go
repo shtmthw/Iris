@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
+	"github.com/shtmthw/Iris/iris/internal/script"
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/sources/nara"
 	"github.com/shtmthw/Iris/iris/internal/store"
@@ -45,6 +47,7 @@ type Server struct {
 	listen     string // host:port the server binds, for Host and Origin checks
 	log        *slog.Logger
 	tmpl       *template.Template
+	scripts    *script.Service // nil when topics from a script are off
 }
 
 // New returns a dashboard server.
@@ -70,6 +73,7 @@ var funcs = template.FuncMap{
 	"mt":       func(s string) sources.MediaType { return sources.MediaType(s) },
 	"keystate": keyState,
 	"inc":      func(i int) int { return i + 1 },
+	"sub":      func(a, b int) int { return a - b },
 	"flagword": func(f string) string {
 		if w, ok := flagWords[f]; ok {
 			return w
@@ -82,6 +86,49 @@ var funcs = template.FuncMap{
 		}
 		return string(s)
 	},
+	"rstate":      func(s string) request.State { return request.State(s) },
+	"scriptstate": scriptStateWord,
+	"clock":       clock,
+	"dots": func(n int) []bool {
+		out := make([]bool, 5)
+		for i := range out {
+			out[i] = i < n
+		}
+		return out
+	},
+	"kindword": func(k string) string { return strings.ToUpper(k[:1]) + k[1:] },
+	"kindwords": func(ks []string) string {
+		out := make([]string, len(ks))
+		for i, k := range ks {
+			out[i] = strings.ToUpper(k[:1]) + k[1:]
+		}
+		return strings.Join(out, ", ")
+	},
+}
+
+// scriptStateWords are the script states as the dashboard shows them.
+var scriptStateWords = map[script.State]string{
+	script.Queued: "Waiting", script.Extracting: "Reading the file", script.FindingTopics: "Finding topics",
+	script.Done: "Done", script.Failed: "Failed", script.Cancelled: "Cancelled",
+}
+
+func scriptStateWord(s script.State) string {
+	if w, ok := scriptStateWords[s]; ok {
+		return w
+	}
+	return string(s)
+}
+
+// clock formats a subtitle time as m:ss or h:mm:ss.
+func clock(p *float64) string {
+	if p == nil {
+		return ""
+	}
+	s := int(*p)
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // flagWords are the item flags (sources.Flag*) in editors' words. The raw
@@ -116,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /files/{id}/{kind}/{name}", s.file)
 	mux.HandleFunc("GET /keys/status", s.keyStatus)
 	mux.HandleFunc("GET /fonts/{name}", fontFile)
+	s.scriptRoutes(mux)
 	return s.guard(mux)
 }
 
@@ -183,6 +231,7 @@ func nonce() string {
 func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	n := nonce()
 	data["Nonce"] = n
+	data["ScriptsOn"] = s.scripts != nil
 	if s.naraOn() {
 		data["NARANotice"] = nara.Notice // required wording, on every page
 	}
@@ -225,7 +274,7 @@ func (s *Server) form(w http.ResponseWriter, r *http.Request) {
 	opts := s.p.ValidateOptions()
 	s.page(w, "form.html", map[string]any{
 		"Available": ok, "Why": why, "Sources": srcs, "Defaults": opts.Defaults,
-		"Requests": pipeline.List(s.outputRoot), "Keys": s.keyReport(),
+		"Requests": pipeline.List(s.outputRoot), "Keys": s.keyReport(), "Prefill": s.prefill(r),
 	})
 }
 
@@ -417,7 +466,8 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 	s.page(w, "results.html", map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
 		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "DVIDS": shown[sources.DVIDS],
 		"Soundtrack": soundtrack, "Terminal": res.State.Terminal(),
-		"Sign": signFor(res), "Route": routeFor(res), "Keys": s.keyReport(), "Exact": exact, "Fast": fast, "Notes": mergeNotes(res.Notes)})
+		"Sign": signFor(res), "Route": routeFor(res), "Keys": s.keyReport(), "Exact": exact, "Fast": fast, "Notes": mergeNotes(res.Notes),
+		"Origin": res.Origin, "OriginLink": res.Origin != nil && s.scripts != nil && s.scripts.Exists(res.Origin.ScriptID)})
 }
 
 // shownNote is a note on the results page; Count is how many identical

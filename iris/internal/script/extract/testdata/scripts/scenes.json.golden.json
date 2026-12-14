@@ -1,0 +1,22 @@
+{
+  "format": "json",
+  "runes": 163,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Harbour Dawn Aerial view of the harbour at dawn with boats",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "sea boats Market Crates of fish on ice and traders shouting",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "The lighthouse keeper climbs the spiral stairs",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

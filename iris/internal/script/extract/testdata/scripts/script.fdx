@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<FinalDraft DocumentType="Script" Template="No" Version="5">
+<Content>
+<Paragraph Type="Scene Heading"><Text>INT. FISH MARKET - DAY</Text></Paragraph>
+<Paragraph Type="Action"><Text>Crates of fish on ice. </Text><Text Style="Bold">TRADERS</Text><Text> shout prices.</Text></Paragraph>
+<Paragraph Type="Character"><Text>MARIA</Text></Paragraph>
+<Paragraph Type="Dialogue"><Text>We start before sunrise.</Text></Paragraph>
+<Paragraph Type="Scene Heading"><Text>EXT. QUAY - DAWN</Text></Paragraph>
+<Paragraph Type="Action"><Text>Boats leave the harbour.</Text></Paragraph>
+</Content>
+<TitlePage><Content><Paragraph><Text>The Harbour</Text></Paragraph></Content></TitlePage>
+</FinalDraft>

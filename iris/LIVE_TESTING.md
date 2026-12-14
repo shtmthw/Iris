@@ -183,6 +183,7 @@ data/      requests/<id>/assets.json (absolute paths, never served)
 - [ ] Rotation (needs two keys for one source, e.g. Pixabay): put an invalid key in slot 1 and a good one in slot 2. A search still returns results, the log has `keys: pixabay slot 1 rejected, using slot 2`, and the panel shows slot 1 "rejected". Fixing the file reloads it within 30 s.
 - [ ] A second identical search within 24 h is served from `data/cache/http/` (no new quota use in `quota/*.json`).
 - [ ] `frames/` is gone from `out/<id>/` after a request finishes (clipcut `CloseRequest`).
+- [ ] Topics from a script (`../TOPICS.md`): on **From a script**, upload a script (a `.docx`, `.srt` or `.txt`, or paste text) with a note such as "B-roll only". It ends `done` with topics in script order, each with excerpts quoted from the script. Presenters, interviews and end cards are left out. **Search** on one topic starts an ordinary request: it appears in the normal request list, its results page starts with "From script …" linking back, and the script page shows the run's state and clip count. **Edit first** opens the normal form prefilled. No script text appears in the log (`grep` for a distinctive phrase from the script).
 
 ### `[CONFIRM]` items to settle during the live run
 

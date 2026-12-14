@@ -152,13 +152,13 @@ func Model(ctx context.Context, cfg *config.Config, reg *keys.Registry) (llm.Mod
 	l := cfg.LLM
 	svc := keys.Service(l.Backend)
 	wait := timeDur(cfg.Keys.LLMMaxWait)
-	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, MaxTokens: l.MaxTokens}
+	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, TopicModel: l.TopicModel, MaxTokens: l.MaxTokens}
 	switch l.Backend {
 	case "anthropic":
-		settings.ScoreEffort, settings.SteerEffort = l.ScoreEffort, l.SteerEffort
+		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
 		return anthropic.New(anthropic.Options{Keys: reg, MaxWait: wait, Settings: settings, BaseURL: l.BaseURL}), "", nil
 	case "openrouter":
-		settings.ScoreEffort, settings.SteerEffort = l.ScoreEffort, l.SteerEffort
+		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
 		c := openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenRouter, BaseURL: l.BaseURL, Keys: reg, MaxWait: wait, Settings: settings,
 			AppTitle: l.OpenRouter.AppTitle, Referer: l.OpenRouter.Referer, DataCollection: l.OpenRouter.DataCollection,
 			ScoreWithThumbnails: cfg.ScoreWithThumbnails})

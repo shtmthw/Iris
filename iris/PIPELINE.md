@@ -2,7 +2,7 @@
 
 Build spec for Claude Code. Written 2026-12-12, revised the same day with Matt's decisions on the LLM backend, US users and Openverse. Read this together with `SPEC.md` in the same folder.
 
-**Addenda:** `KEY-ROUTING.md` (API key routing; replaces section 9 and decides 16, item 1) and `KEY-SERVER.md` (the key server it fetches from), both 2026-12-13, in this folder.
+**Addenda:** `KEY-ROUTING.md` (API key routing; replaces section 9 and decides 16, item 1) and `KEY-SERVER.md` (the key server it fetches from), both 2026-12-13, in this folder. `TOPICS.md` (2026-12-14, repo root) adds topics from a script as a second way to start a search.
 
 **The clip-cutting tool already exists as a spec: `clipcut`, in `SPEC.md`.** Build `clipcut` from that file first (or use it if it is already built). This document specifies everything around it: the request form, search, licence filter, scoring, download, the image path, the cutter loop that drives `clipcut`, results and the dashboard. Do not change `clipcut`'s behaviour from here. Section 14 lists the few optional changes to `clipcut` that would make things tidier; v1 works without them.
 
@@ -533,6 +533,7 @@ Matt left Openverse out on 2026-12-12; build no adapter. Notes kept for later: i
 | Form validation, search terms, search, normalising, licence filter, filters, dedupe, ranking, downloads, sniffing, image checks, thumbnails, credits, results | plain Go |
 | Scoring candidates against the request (4.5) | LLM step 1, structured JSON, validated in Go |
 | Choosing in and out points with `clipcut`'s tools (4.8) | LLM step 2, tool calls, validated by `clipcut` |
+| Finding topics in a script (TOPICS.md 4) | LLM step 3, structured JSON, validated in Go |
 | Optional: thumbnails in scoring (`ScoreWithThumbnails`) | part of step 1, off by default |
 
 Nothing the LLMs return is used without Go validation, and no LLM output ever becomes a path, a URL, a shell argument or a licence.

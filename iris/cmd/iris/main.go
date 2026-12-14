@@ -32,6 +32,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/logx"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
+	"github.com/shtmthw/Iris/iris/internal/script"
 	"github.com/shtmthw/Iris/iris/internal/setup"
 	"github.com/shtmthw/Iris/iris/internal/store"
 	"github.com/shtmthw/Iris/iris/internal/web"
@@ -139,7 +140,20 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	p.Start()
 	defer p.Shutdown()
 	go p.Janitors(ctx, client.Cache())
-	srv := &http.Server{Addr: cfg.Listen, Handler: web.New(p, cfg.OutputRoot, cfg.Listen, log).Handler(),
+	dash := web.New(p, cfg.OutputRoot, cfg.Listen, log)
+	if cfg.Topics.Enabled {
+		// Topics from a script (TOPICS.md): their own queue beside the
+		// request queue, sharing the LLM key ring.
+		scripts := script.New(script.Options{DataRoot: cfg.DataRoot, OutputRoot: cfg.OutputRoot, Topics: cfg.Topics,
+			Model: model, MaxTokens: cfg.LLM.MaxTokens, Submit: p, Log: log})
+		if n := scripts.Recover(); n > 0 {
+			log.Info("marked interrupted scripts as failed", "count", n)
+		}
+		scripts.Start()
+		defer scripts.Shutdown()
+		dash.WithScripts(scripts)
+	}
+	srv := &http.Server{Addr: cfg.Listen, Handler: dash.Handler(),
 		ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

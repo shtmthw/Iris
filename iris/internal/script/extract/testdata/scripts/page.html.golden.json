@@ -1,0 +1,42 @@
+{
+  "format": "html",
+  "runes": 122,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Harbour script",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "Episode 3",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "Aerial view of the harbour at dawn.",
+      "scene": ""
+    },
+    {
+      "id": "s0004",
+      "text": "Boats leave\nthe quay.",
+      "scene": ""
+    },
+    {
+      "id": "s0005",
+      "text": "Gulls circle.",
+      "scene": ""
+    },
+    {
+      "id": "s0006",
+      "text": "Fish market",
+      "scene": ""
+    },
+    {
+      "id": "s0007",
+      "text": "Lighthouse \u0026 keeper",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

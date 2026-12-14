@@ -56,6 +56,9 @@ type Results struct {
 	Discovery       *[]Discovery                 `json:"discovery,omitempty"`
 	Notes           []request.Note               `json:"notes"`
 	DroppedByReason map[string]int               `json:"dropped_by_reason"`
+	// Origin is set when the request was launched from a script topic
+	// (TOPICS.md 6.2), so the results page can link back.
+	Origin *request.Origin `json:"origin,omitempty"`
 }
 
 // Inputs are everything results.json is built from.
@@ -94,6 +97,7 @@ func Build(in Inputs) Results {
 		Request: RequestSummary{Description: in.Request.Description, SearchTerms: in.Request.SearchTerms,
 			SearchTermsDerived: in.Request.SearchTermsDerived, MediaTypes: in.Request.MediaTypes},
 		Counts: map[sources.MediaType]Counts{}, Notes: in.Status.Notes, DroppedByReason: map[string]int{},
+		Origin: in.Request.Origin,
 	}
 	if r.Notes == nil {
 		r.Notes = []request.Note{}

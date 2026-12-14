@@ -1,0 +1,22 @@
+{
+  "format": "tsv",
+  "runes": 61,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Shot / Description",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "1 / Harbour at dawn",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "2 / Fish market close-up",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

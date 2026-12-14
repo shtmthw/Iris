@@ -392,3 +392,37 @@ func TestPrepareWaitsForKeyAndRunsOnce(t *testing.T) {
 		t.Fatalf("model list fetched %d times, want once; vision %v", hits, c.Vision(llm.PurposeSteer))
 	}
 }
+
+// TOPICS.md 4.1: topic calls use TopicModel and TopicEffort with the same
+// structured output as scoring, and the model check covers a topic model
+// that differs from the scoring model.
+func TestTopicsPurpose(t *testing.T) {
+	srv, r := server(t, func(n int, w http.ResponseWriter, b []byte) { io.WriteString(w, okScore) })
+	c := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Key: "sk-test-KEY", Settings: llm.Settings{
+		ScoreModel: "m-score", SteerModel: "m-steer", TopicModel: "m-topics", ScoreEffort: "low", TopicEffort: "medium"}})
+	if _, err := c.Chat(context.Background(), llm.Request{Purpose: llm.PurposeTopics, Messages: []llm.Message{{Role: llm.User, Text: "hi"}}, JSONSchema: schema, SchemaName: "script_topics"}); err != nil {
+		t.Fatal(err)
+	}
+	m := decode(t, r.bodies[0])
+	if m["model"] != "m-topics" || m["reasoning"].(map[string]any)["effort"] != "medium" || m["response_format"].(map[string]any)["type"] != "json_schema" {
+		t.Fatal(m)
+	}
+	if c.Name(llm.PurposeTopics) != "m-topics" {
+		t.Fatal(c.Name(llm.PurposeTopics))
+	}
+	// An empty TopicModel falls back to the scoring model.
+	if (llm.Settings{ScoreModel: "s"}).Model(llm.PurposeTopics) != "s" {
+		t.Fatal("no fallback")
+	}
+	models := `{"data":[{"id":"good","supported_parameters":["tools","response_format"],"architecture":{"input_modalities":["text","image"]}},
+	 {"id":"no-json","supported_parameters":["tools"],"architecture":{"input_modalities":["text","image"]}}]}`
+	ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, models) }))
+	defer ms.Close()
+	for tm, want := range map[string]string{"": "", "good": "", "no-json": "does not support response_format", "nope": "topic model \"nope\" not found"} {
+		c := New(Options{Variant: OpenRouter, BaseURL: ms.URL, Key: "k", Settings: llm.Settings{ScoreModel: "good", SteerModel: "good", TopicModel: tm}})
+		err := c.CheckModels(context.Background(), false)
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("topic model %q: %v", tm, err)
+		}
+	}
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>From a script · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a><a href="/scripts" aria-current="page">From a script</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+<section class="sign" aria-label="Topics from a script"><div class="wrap">
+  <div class="pict">{{template "icon" "doc"}}</div>
+  <div><h1>Find topics in a script</h1><p class="detail">Give Iris a script or notes. The AI picks what is worth searching for, and each topic becomes a footage search.</p></div>
+</div></section>
+<nav class="route" aria-label="How it works"><div class="wrap"><ol>
+  <li class="current" aria-current="step">Add a script</li>
+  <li class="todo">Choose topics</li>
+  <li class="todo">Search</li>
+  <li class="todo">Review footage</li>
+</ol></div></nav>
+<main class="wrap">
+{{if not .Available}}<p class="banner" role="alert">{{template "icon" "failed"}}<span>{{.Why}}</span></p>{{end}}
+<div class="cols">
+  <form class="card upload" id="up" novalidate>
+    <h2>New script</h2>
+    <div class="modes toggles" role="radiogroup" aria-label="How to add the script">
+      <label class="tog"><input type="radio" name="mode" value="file" checked><span>{{template "icon" "done"}}Upload a file</span></label>
+      <label class="tog"><input type="radio" name="mode" value="text"><span>{{template "icon" "done"}}Paste text</span></label>
+    </div>
+    <div id="m-file">
+      <label class="drop" id="drop" for="file">
+        <input type="file" id="file" name="file" accept="{{.Accept}}" aria-describedby="fmt err-file">
+        <span class="di">{{template "icon" "upload"}}</span>
+        <span><b>Drop a script here, or choose a file</b><span class="fmt" id="fmt">Script file: {{.Exts}}; up to {{.MaxMB}} MB</span></span>
+      </label>
+      <div class="chosen" id="picked" hidden>{{template "icon" "doc"}}<span><b id="pk-name"></b> <span class="muted" id="pk-size"></span></span>
+        <button type="button" class="btn secondary small" id="pk-clear">Choose another</button></div>
+      <div class="err" id="err-file" data-for="file"></div>
+    </div>
+    <div class="field paste" id="m-text" hidden><label for="text">Script text <span class="muted">(notes or a script that isn't in a file)</span></label><textarea id="text" name="text" rows="10" aria-describedby="err-text"></textarea><div class="err" id="err-text" data-for="text"></div></div>
+    <div class="field"><label for="title">Title <span class="muted">(optional; the file name if empty)</span></label><input type="text" id="title" name="title" maxlength="120"><div class="err" data-for="title"></div></div>
+    <div class="field"><label for="focus">Note for the AI <span class="muted">(optional, for example “B-roll only” or “no people”)</span></label><textarea id="focus" name="focus" rows="2" maxlength="500"></textarea><div class="err" data-for="focus"></div></div>
+    <p class="privacy">The text is sent to the AI model set up for this tool.</p>
+    <div class="err" data-for="form" role="alert"></div>
+    <p class="spaced"><button type="submit" class="btn" id="go" {{if not .Available}}disabled{{end}}><span>Find topics</span> {{template "icon" "arrow"}}</button></p>
+  </form>
+  <aside>
+    <h2>Scripts</h2>
+    {{if .Scripts}}<table class="tbl">
+    <tr><th>Script</th><th class="num">Topics</th><th class="num">State</th></tr>
+    {{range $i, $sc := .Scripts}}{{if lt $i 10}}{{template "script-row" $sc}}{{end}}{{end}}
+    {{if gt (len .Scripts) 10}}<tbody id="older" hidden>{{range $i, $x := .Scripts}}{{if ge $i 10}}{{template "script-row" $x}}{{end}}{{end}}</tbody>{{end}}
+    </table>
+    {{if gt (len .Scripts) 10}}<button type="button" class="older-btn" aria-expanded="false" aria-controls="older"><span>Show older scripts</span> <span class="muted">{{sub (len .Scripts) 10}}</span><span class="chev">{{template "icon" "chevron"}}</span></button>{{end}}
+    {{else}}<p class="empty">No scripts yet. Your scripts and their topics will be listed here.</p>{{end}}
+  </aside>
+</div>
+</main>
+{{template "footer" .}}
+{{define "script-row"}}<tr><td><a href="/scripts/{{.ID}}">{{.Title}}</a><br><span class="muted">{{.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{.Format}}</span></td>
+    <td class="num">{{if eq .State "done"}}{{.TopicCount}}{{end}}</td>
+    <td class="num"><span class="state {{if not .State.Terminal}}running{{else}}{{.State}}{{end}}">{{scriptstate .State}}</span></td></tr>{{end}}
+<script nonce="{{.Nonce}}">
+(function(){
+  // Older rows: the newest 10 show; the rest open with one button.
+  document.querySelectorAll('.older-btn').forEach(b => b.addEventListener('click', () => {
+    const t = document.getElementById(b.getAttribute('aria-controls')), open = t.hidden;
+    t.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    b.querySelector('span').textContent = (open ? 'Hide older ' : 'Show older ') + 'scripts';
+  }));
+  const f = document.getElementById('up'), $ = id => document.getElementById(id);
+  const go = $('go'), label = go.querySelector('span'), drop = $('drop'), file = $('file');
+  const mode = () => f.querySelector('input[name=mode]:checked').value;
+  function setMode(m){
+    f.querySelector('input[name=mode][value="' + m + '"]').checked = true;
+    $('m-file').hidden = m !== 'file'; $('m-text').hidden = m !== 'text';
+  }
+  f.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => { setMode(r.value); if (r.value === 'text') $('text').focus(); }));
+  const size = n => n < 1024 ? n + ' bytes' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  function showFile(){
+    const x = file.files[0];
+    drop.hidden = !!x; $('picked').hidden = !x;
+    if (x) { $('pk-name').textContent = x.name; $('pk-size').textContent = size(x.size); $('err-file').textContent = ''; }
+    $('title').placeholder = x ? x.name.replace(/\.[^.]+$/, '') : '';
+  }
+  file.addEventListener('change', showFile);
+  $('pk-clear').addEventListener('click', () => { file.value = ''; showFile(); file.focus(); });
+  ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer.files.length) { file.files = ev.dataTransfer.files; showFile(); } });
+  showFile();
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (go.disabled) return;
+    f.querySelectorAll('.err').forEach(x => x.textContent = '');
+    const fd = new FormData();
+    // Only the chosen way in is sent: a file, or pasted text.
+    if (mode() === 'file') { const x = file.files[0]; if (x) fd.append('file', x, x.name); }
+    else if ($('text').value.trim()) fd.append('text', $('text').value);
+    fd.append('title', $('title').value); fd.append('focus', $('focus').value);
+    go.disabled = true; label.textContent = 'Uploading…';
+    let r = null, j = {};
+    try { r = await fetch('/api/scripts', {method: 'POST', body: fd}); j = await r.json().catch(() => ({})); } catch (err) {}
+    if (r && r.ok && j.script_id) { location.href = '/scripts/' + encodeURIComponent(j.script_id); return; }
+    go.disabled = false; label.textContent = 'Find topics';
+    const errs = j.errors || {form: r ? 'Iris could not take this script. Try again.' : 'Iris is not answering. Check that it is running, then try again.'};
+    if (errs.file && mode() === 'text') { errs.text = 'Paste the text here, or switch to Upload a file.'; delete errs.file; }
+    for (const k in errs) {
+      const el = f.querySelector('.err[data-for="' + k + '"]') || f.querySelector('.err[data-for=form]');
+      el.textContent = errs[k];
+      if (k === 'text') setMode('text');
+      if (k === 'file') setMode('file');
+    }
+    const first = [...f.querySelectorAll('.err')].find(x => x.textContent);
+    if (first) first.scrollIntoView({block: 'center'});
+  });
+})();
+</script>
+</body></html>

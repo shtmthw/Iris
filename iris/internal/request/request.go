@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"encoding/base32"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -56,6 +57,19 @@ type Request struct {
 	MaxResults         map[sources.MediaType]int `json:"max_results"`
 	ClipsPerAsset      int                       `json:"clips_per_asset"`
 	IncludeDiscovery   bool                      `json:"include_discovery"`
+	// Origin is set only by the topic handlers (TOPICS.md 6.2); nil for
+	// normal requests. Every stage ignores it.
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// Origin links a request to the script topic it was launched from. The
+// labels are copied when the request is created, so they still show after
+// the script is deleted.
+type Origin struct {
+	ScriptID    string `json:"script_id"`
+	TopicID     string `json:"topic_id"`
+	ScriptTitle string `json:"script_title"`
+	TopicLabel  string `json:"topic_label"`
 }
 
 // Has reports whether the request includes media type m.
@@ -74,6 +88,10 @@ type Form struct {
 	MaxResults       map[string]int `json:"max_results"`
 	ClipsPerAsset    *int           `json:"clips_per_asset"`
 	IncludeDiscovery *bool          `json:"include_discovery"`
+	// Origin is accepted by the decoder only so that Validate can refuse
+	// it with a field error: only the topic handlers set a request's
+	// origin, never a form body (TOPICS.md 6.2).
+	Origin json.RawMessage `json:"origin,omitempty"`
 }
 
 // SourceInfo describes one adapter to the validator and the form.
@@ -126,6 +144,9 @@ var orientations = []string{"any", "landscape", "portrait", "square"}
 func Validate(f Form, o Options, now time.Time) (Request, FieldErrors) {
 	errs := FieldErrors{}
 	r := Request{ID: NewID(), CreatedAt: now.UTC()}
+	if f.Origin != nil {
+		errs["origin"] = "A request's origin can't be set here."
+	}
 
 	r.Description = cleanText(f.Description)
 	if n := utf8.RuneCountInString(r.Description); n == 0 || n > MaxDescription {

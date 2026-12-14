@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.S.Title}} · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a><a href="/scripts" aria-current="page">From a script</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+<section class="sign{{if .Closed}} closed{{end}}" aria-label="Script status"><div class="wrap">
+  <div class="pict">{{template "icon" (or (and (eq .St.State "done") "doc") (and (eq .St.State "failed") "failed") (and (eq .St.State "cancelled") "cancelled") "search")}}</div>
+  <div><h1>{{.S.Title}}</h1><p class="detail">{{if eq .St.State "done"}}{{if not .D.Topics}}No topics yet{{else if .Searched}}{{.Searched}} of {{len .Topics}} topics searched · {{.Clips}} clip{{if ne .Clips 1}}s{{end}}, {{.Images}} image{{if ne .Images 1}}s{{end}} so far{{else}}Topics found: tick the ones you want footage for{{end}}{{else if eq .St.State "extracting"}}Reading the file…{{else if eq .St.State "finding_topics"}}The AI is finding topics…{{else}}{{scriptstate .St.State}}{{end}}</p></div>
+  {{if .D.Topics}}<p class="big">{{len .Topics}}<small>topic{{if ne (len .Topics) 1}}s{{end}}</small></p>{{else}}<span></span>{{end}}
+  {{if and (eq .St.State "done") .Topics}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{if not .Searched}}Tick topics and search{{else if .Running}}Footage lands on each topic{{else}}Open a search to review it{{end}}</b></span></p>{{end}}
+</div></section>
+<nav class="route" aria-label="From script to footage"><div class="wrap"><ol>
+{{range .Route}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{if eq .State "done"}}{{template "icon" "done"}}{{end}}{{.Name}}{{with .Detail}} <span class="d">{{.}}</span>{{end}}</li>{{end}}
+</ol></div></nav>
+<main class="wrap" id="page" data-id="{{.S.ID}}" data-state="{{.St.State}}" data-terminal="{{.Terminal}}" data-max="{{.MaxBatch}}">
+<div class="meta">
+  <p class="muted">{{with .S.FileName}}{{.}} · {{end}}{{.S.Format}}{{if .D.Segments}} · {{.D.Segments}} part{{if ne .D.Segments 1}}s{{end}}{{end}}{{with .S.Focus}} · Note for the AI: “{{.}}”{{end}}
+  · State: <strong id="state">{{scriptstate .St.State}}</strong></p>
+  {{if not .Terminal}}<p class="meta-acts"><button class="btn secondary small" id="cancel">Cancel</button> <span id="cancel-msg" role="status"></span></p>{{end}}
+</div>
+{{if not .Terminal}}<p class="progress" id="progress" aria-live="polite">{{if eq .St.State "finding_topics"}}{{if gt .St.Progress.Total 1}}Finding topics: {{.St.Progress.Done}} of {{.St.Progress.Total}} parts done.{{else}}Finding topics…{{end}}{{else if eq .St.State "extracting"}}Reading the file…{{else}}Waiting for its turn…{{end}} This page updates by itself.</p>{{end}}
+{{if .St.Notes}}<ul class="notes" aria-label="Notes">{{range .St.Notes}}<li class="note-{{.Level}}">{{.Message}}</li>{{end}}</ul>{{end}}
+{{with .Batch}}<div class="batch spaced{{if $.BatchOn}} on{{end}}" id="batch" role="status" data-state="{{.State}}"><span class="bi">{{template "icon" (or (and $.BatchOn "search") (and (eq .State "done") "done") "cancelled")}}</span>
+  <div><b>{{if $.BatchOn}}Searching every {{kindwords .Kinds}} topic{{else if eq .State "done"}}Searched every {{kindwords .Kinds}} topic{{else}}Search of every {{kindwords .Kinds}} topic {{if eq .State "cancelled"}}cancelled{{else}}stopped{{end}}{{end}}</b>
+  <span class="muted">{{.Started}} of {{.Total}} searches started{{if $.BatchOn}} · batch {{if or .Current (ge .BatchNo .Batches)}}{{.BatchNo}}{{else}}{{inc .BatchNo}}{{end}} of {{.Batches}}, {{.BatchSize}} at a time; the next batch starts when this one has finished{{end}}</span>{{with .Message}}<br><span class="muted">{{.}}</span>{{end}}</div>
+  {{if $.BatchOn}}<button type="button" class="btn secondary small" id="batch-cancel">Stop after this batch</button>{{end}}
+</div>{{end}}
+{{if not .Available}}<p class="banner spaced" role="alert">{{template "icon" "failed"}}<span>{{.Why}}</span></p>{{end}}
+
+{{if .D.Topics}}
+<details class="card settings box spaced" id="settings">
+  <summary><b>Search settings</b><span class="muted" id="sum">Used for every search started from this page</span><span class="chev">{{template "icon" "chevron"}}</span></summary>
+  <h2 class="vh">Search settings</h2>
+  <div class="group" role="group" aria-labelledby="g-media">
+    <h3 id="g-media">Media</h3>
+    <div class="toggles">
+      <div class="mrow" data-media="video">
+        <label class="tog"><input type="checkbox" id="mt-video" value="video" checked><span>{{template "icon" "done"}}Video</span></label>
+        <div class="count"><span class="muted">up to</span>
+          <span class="stepper"><button type="button" class="step" data-for="max-video" data-d="-1" aria-label="Fewer videos">−</button><input type="number" id="max-video" min="1" max="50" inputmode="numeric" aria-label="Number of videos" value="{{index .Defaults.MaxResults (mt "video")}}"><button type="button" class="step" data-for="max-video" data-d="1" aria-label="More videos">+</button></span>
+          <span class="muted">videos per topic</span></div>
+      </div>
+      <div class="mrow" data-media="image">
+        <label class="tog"><input type="checkbox" id="mt-image" value="image"><span>{{template "icon" "done"}}Images</span></label>
+        <div class="count"><span class="muted">up to</span>
+          <span class="stepper"><button type="button" class="step" data-for="max-image" data-d="-1" aria-label="Fewer images">−</button><input type="number" id="max-image" min="1" max="50" inputmode="numeric" aria-label="Number of images" value="{{index .Defaults.MaxResults (mt "image")}}"><button type="button" class="step" data-for="max-image" data-d="1" aria-label="More images">+</button></span>
+          <span class="muted">images per topic</span></div>
+      </div>
+    </div>
+    <div class="err" data-for="media_types"></div><div class="err" data-for="max_results"></div>
+  </div>
+  <div class="group" role="group" aria-labelledby="g-sources">
+    <h3 id="g-sources">Sources</h3>
+    <div class="sources">
+    {{range .Sources}}{{if .Enabled}}{{template "script-source" .}}{{end}}{{end}}
+    {{range .Sources}}{{if not .Enabled}}{{template "script-source" .}}{{end}}{{end}}
+    </div>
+    <div class="err" data-for="sources"></div><div class="err" data-for="include_discovery"></div>
+  </div>
+  <div class="group">
+    <div class="row">
+      <div class="field"><label for="orientation">Orientation</label>
+        <select id="orientation">{{$o := .Defaults.Orientation}}
+          <option value="any" {{if eq $o "any"}}selected{{end}}>Any</option><option value="landscape" {{if eq $o "landscape"}}selected{{end}}>Landscape</option>
+          <option value="portrait" {{if eq $o "portrait"}}selected{{end}}>Portrait</option><option value="square" {{if eq $o "square"}}selected{{end}}>Square</option>
+        </select><div class="err" data-for="orientation"></div></div>
+      <div class="field"><label for="min-video">Video minimum short side (px)</label><input type="number" id="min-video" min="0" value="{{index .Defaults.MinShortSide (mt "video")}}"></div>
+      <div class="field"><label for="min-image">Image minimum short side (px)</label><input type="number" id="min-image" min="0" value="{{index .Defaults.MinShortSide (mt "image")}}"></div>
+    </div>
+    <div class="err" data-for="min_short_side"></div>
+    <div class="row">
+      <div class="field"><label for="clip-min">Shortest clip (s)</label><input type="number" id="clip-min" step="0.5" value="{{.Defaults.ClipLength.Min}}"></div>
+      <div class="field"><label for="clip-max">Longest clip (s)</label><input type="number" id="clip-max" step="0.5" value="{{.Defaults.ClipLength.Max}}"></div>
+      <div class="field"><label for="clips-per">Clips per source video</label><input type="number" id="clips-per" min="1" max="5" value="{{.Defaults.ClipsPerAsset}}"></div>
+    </div>
+    <div class="err" data-for="clip_length"></div><div class="err" data-for="clips_per_asset"></div>
+    <p class="spaced"><button type="button" class="btn secondary small" id="reset">Back to the defaults</button></p>
+  </div>
+</details>
+
+<h2 id="topics">Topics <span class="muted" id="count-line">{{len .Topics}} found{{if .Searched}} · {{.Searched}} searched{{end}}{{if .Hidden}} · {{len .Hidden}} more below{{end}}</span></h2>
+{{if .Topics}}
+<div class="filters" role="group" aria-label="Filter and sort topics">
+  <div class="frow">{{range .Kinds}}<button type="button" class="chip" data-kind="{{.}}" aria-pressed="false">{{kindword .}}</button>{{end}}</div>
+  <div class="frow">
+    <span class="check all-pick"><input type="checkbox" id="pick-all"><label for="pick-all">Tick all shown</label></span>
+    <span class="fsep" aria-hidden="true"></span>
+    <span class="check"><input type="checkbox" id="unsearched"><label for="unsearched">Not searched yet</label></span>
+    <span class="check"><input type="checkbox" id="literal-only"><label for="literal-only">Literal only</label></span>
+    <label class="vh" for="min-imp">Minimum importance</label>
+    <select id="min-imp"><option value="1">Any importance</option><option value="2">2 dots and up</option><option value="3">3 dots and up</option><option value="4">4 dots and up</option><option value="5">5 dots</option></select>
+    <label class="vh" for="sort">Order</label>
+    <select id="sort"><option value="script">Script order</option><option value="imp">Most important first</option></select>
+    <label class="vh" for="q">Filter topics by name</label><input type="search" id="q" placeholder="Filter by name">
+    <span class="muted" id="shown" aria-live="polite"></span>
+  </div>
+</div>
+<ul class="topics" id="list">{{range .Topics}}{{template "topic-row" .}}{{end}}</ul>
+<p class="empty" id="none" hidden>No topic matches these filters.</p>
+{{else}}<p class="empty">{{if .Hidden}}Every topic is below the importance cut; see More topics.{{else}}The AI found no topics that can be searched for as footage. Try Find topics again, below, with a note.{{end}}</p>{{end}}
+{{if .Hidden}}<details class="more spaced" id="more"><summary>More topics ({{len .Hidden}}) <span class="muted">the AI rated these less important</span></summary>
+<ul class="topics">{{range .Hidden}}{{template "topic-row" .}}{{end}}</ul></details>{{end}}
+
+{{if .Terminal}}
+<div class="bar" id="bar">
+  <span class="sel" id="sel" aria-live="polite">No topics ticked</span>
+  <button type="button" class="btn" id="search-sel" disabled>{{template "icon" "search"}}<span>Search selected</span></button>
+  <button type="button" class="btn secondary" id="search-all" disabled data-size="{{.MaxBatch}}" {{if .BatchOn}}data-busy="true"{{end}}>{{template "icon" "search"}}<span>Search all in a category</span></button>
+  <span class="msg" id="msg" role="status"></span>
+  <div class="err" data-for="topic_ids"></div><div class="err" data-for="kinds"></div><div class="err" data-for="form" role="alert"></div>
+</div>
+{{end}}
+{{end}}
+
+{{if .Terminal}}
+<section class="tools" aria-labelledby="tools-h">
+  <h2 id="tools-h">This script</h2>
+  <div class="tool-row">
+  {{if .HasText}}<details class="settings" id="again"><summary><b>Find topics again</b><span class="muted">with a different note for the AI</span><span class="chev">{{template "icon" "chevron"}}</span></summary>
+    <div class="field"><label for="refocus">Note for the AI <span class="muted">(optional)</span></label><textarea id="refocus" rows="2" maxlength="500">{{.S.Focus}}</textarea><div class="err" data-for="focus"></div></div>
+    <div class="err" data-for="form" role="alert"></div>
+    <p class="spaced"><button type="button" class="btn secondary small" id="rerun">Find topics again</button> <span class="muted small">Searches already started are kept.</span></p>
+  </details>{{end}}
+  <p class="del"><button type="button" class="btn secondary small" id="delete">Delete script</button> <span class="msg" id="del-msg" role="status"></span></p>
+  </div>
+</section>
+{{end}}
+</main>
+{{template "footer" .}}
+{{define "script-source"}}<div class="check {{if not .Enabled}}off{{end}}" data-source="{{.Name}}" data-video="{{.Video}}" data-image="{{.Image}}" data-enabled="{{.Enabled}}">
+      <input type="checkbox" id="src-{{.Name}}" value="{{.Name}}" {{if .Enabled}}checked{{else}}disabled{{end}}>
+      <label for="src-{{.Name}}">{{.Display}} <span class="muted why">{{if not .Enabled}}{{.Reason}}{{end}}</span></label>
+    </div>{{end}}
+{{define "topic-row"}}<li class="topic{{if .Searched}} searched{{end}}" data-id="{{.ID}}" data-searched="{{.Searched}}" data-kind="{{.Kind}}" data-literal="{{.Literal}}" data-imp="{{.Importance}}" data-label="{{.Label}}">
+  <input type="checkbox" class="pick" id="pick-{{.ID}}" value="{{.ID}}" aria-label="Choose {{.Label}}">
+  <div class="tmain">
+    <div class="head"><label class="name" for="pick-{{.ID}}">{{.Label}}</label><span class="badge">{{kindword .Kind}}</span>{{if not .Literal}}<span class="badge ill" title="The footage would illustrate an idea, not show something the script names">Illustrative</span>{{end}}
+      <span class="dots" role="img" aria-label="Importance {{.Importance}} of 5" title="Importance {{.Importance}} of 5">{{range dots .Importance}}<i class="{{if .}}on{{end}}"></i>{{end}}</span></div>
+    <p class="desc">{{.Description}}</p>
+    <p class="terms">Search terms: {{.SearchTerms}}</p>
+    {{if .Excerpts}}<details class="where" id="w-{{.ID}}"><summary><span>Where in the script</span> <span class="muted">{{len .Segments}} place{{if ne (len .Segments) 1}}s{{end}}</span><span class="chev">{{template "icon" "chevron"}}</span></summary>{{range .Excerpts}}<blockquote>{{with clock .Time}}<span class="t">{{.}}</span>{{end}}{{.Text}}</blockquote>{{end}}{{if .More}}<button type="button" class="btn secondary small all" data-ids="{{join .Segments ","}}">Show all {{len .Segments}} places</button>{{end}}</details>{{else}}<p class="where none muted">No location in the script.</p>{{end}}
+  </div>
+  <div class="acts"><button type="button" class="btn small one{{if .Searched}} secondary{{end}}">{{template "icon" "search"}}{{if .Searched}}Search again{{else}}Search{{end}}</button><a class="btn secondary small" href="/?from_script={{.ScriptID}}&amp;topic={{.ID}}">Edit first</a></div>
+  {{if .Runs}}<ul class="runs" aria-label="Searches from this topic">{{range .Runs}}<li data-rid="{{.RequestID}}">{{if eq .State "deleted"}}<span class="run gone"><span class="state cancelled">Deleted</span><span class="muted">This search was deleted.</span></span>{{else}}<a class="run" href="/requests/{{.RequestID}}">
+      <span class="thumbs">{{range .Thumbs}}<img src="{{.}}" alt="" loading="lazy">{{else}}<span class="nothumb">{{if .Running}}{{template "icon" "search"}}{{else}}{{template "icon" "finish"}}{{end}}</span>{{end}}</span>
+      <span class="rinfo"><span class="state {{if .Running}}running{{else}}{{.State}}{{end}}">{{stateword (rstate .State)}}</span> <span class="n">{{if or .Clips .Images}}{{if .Clips}}{{.Clips}} clip{{if ne .Clips 1}}s{{end}}{{end}}{{if and .Clips .Images}} · {{end}}{{if .Images}}{{.Images}} image{{if ne .Images 1}}s{{end}}{{end}}{{else if .Running}}Nothing yet{{else}}Nothing usable{{end}}</span> <span class="muted when">{{.CreatedAt.Local.Format "Jan 2, 15:04"}}</span>
+      <span class="open">{{if .Running}}Watch it run{{else if or .Clips .Images}}Review footage{{else}}See why{{end}} {{template "icon" "arrow"}}</span></span></a>{{end}}</li>{{end}}</ul>{{end}}
+</li>{{end}}
+<script nonce="{{.Nonce}}">
+(function(){
+  const page = document.getElementById('page'), id = page.dataset.id, $ = x => document.getElementById(x);
+  const terminal = page.dataset.terminal === 'true', maxBatch = Number(page.dataset.max);
+  const say = t => { const m = $('msg'); if (m) m.textContent = t; };
+  const api = '/api/scripts/' + encodeURIComponent(id);
+
+  // Cancel while running, then poll until the state changes.
+  const c = $('cancel');
+  if (c) c.addEventListener('click', async () => {
+    c.disabled = true;
+    try { await fetch(api + '/cancel', {method: 'POST'}); } catch (e) {}
+    $('cancel-msg').textContent = 'Cancelling…';
+  });
+  let lastRuns = null;
+  async function poll(){
+    let j; try { const r = await fetch(api); if (!r.ok) return; j = await r.json(); } catch (e) { return; }
+    if (!terminal) {
+      if (j.status.state !== page.dataset.state || ['done','failed','cancelled'].includes(j.status.state)) { location.reload(); return; }
+      const p = j.status.progress, el = $('progress');
+      if (el && j.status.state === 'finding_topics' && p.total > 1) el.textContent = 'Finding topics: ' + p.done + ' of ' + p.total + ' parts done. This page updates by itself.';
+      return;
+    }
+    const b = j.batch || {};
+    const sig = JSON.stringify([j.runs.map(r => [r.request_id, r.state, r.clips, r.images]), b.state, b.started, b.batch_no, b.message]);
+    // Hold the reload while someone types; the next poll tries again.
+    if (lastRuns !== null && sig !== lastRuns) { if (!typing()) keepAndReload(); return; }
+    lastRuns = sig;
+  }
+  if (!terminal) setInterval(poll, 3000);
+
+  // Settings panel, remembered per script in this browser.
+  const key = 'iris.script.' + id + '.settings';
+  const set = $('settings');
+  const mtsOn = () => ['video','image'].filter(m => $('mt-' + m).checked);
+  function readSettings(){
+    const mts = mtsOn();
+    const num = x => Number($(x).value);
+    const s = {media_types: mts, sources: [...set.querySelectorAll('.sources input:checked:not(:disabled)')].map(i => i.value),
+      orientation: $('orientation').value, min_short_side: {}, max_results: {}};
+    if (mts.includes('video')) { s.min_short_side.video = num('min-video'); s.max_results.video = num('max-video');
+      s.clip_length = {min: num('clip-min'), max: num('clip-max')}; s.clips_per_asset = num('clips-per'); }
+    if (mts.includes('image')) { s.min_short_side.image = num('min-image'); s.max_results.image = num('max-image'); }
+    return s;
+  }
+  function save(){ try { localStorage.setItem(key, JSON.stringify(readSettings())); } catch (e) {} }
+  // The closed panel says what a search will do, so it rarely needs opening.
+  function summarize(){
+    const mts = mtsOn(), parts = [];
+    if (mts.includes('video')) parts.push('up to ' + $('max-video').value + ' videos');
+    if (mts.includes('image')) parts.push('up to ' + $('max-image').value + ' images');
+    if (!mts.length) parts.push('no media chosen');
+    const n = set.querySelectorAll('.sources input:checked:not(:disabled)').length;
+    parts.push(n + ' source' + (n === 1 ? '' : 's'));
+    const o = $('orientation'); parts.push(o.value === 'any' ? 'any orientation' : o.options[o.selectedIndex].text.toLowerCase());
+    if (mts.includes('video')) parts.push('clips ' + $('clip-min').value + '–' + $('clip-max').value + ' s');
+    $('sum').textContent = parts.join(' · ') + ', per topic';
+  }
+  function refreshSources(){
+    const mts = mtsOn();
+    set.querySelectorAll('[data-source]').forEach(row => {
+      if (row.dataset.enabled !== 'true') return;
+      const input = row.querySelector('input'), ok = mts.some(m => row.dataset[m] === 'true');
+      input.disabled = !ok; row.classList.toggle('off', !ok);
+      row.querySelector('.why').textContent = ok ? '' : 'not for this media type';
+    });
+    set.querySelectorAll('.mrow').forEach(r => {
+      const on = mts.includes(r.dataset.media); r.classList.toggle('off', !on);
+      r.querySelectorAll('.stepper input, .stepper button').forEach(x => x.disabled = !on);
+      if (on) stepState(r.querySelector('.stepper input'));
+    });
+    summarize();
+  }
+  function clamp(inp){
+    const lo = Number(inp.min), hi = Number(inp.max), n = Math.round(Number(inp.value));
+    inp.value = isFinite(n) && inp.value !== '' ? Math.min(hi, Math.max(lo, n)) : lo;
+  }
+  function stepState(inp){
+    const n = Number(inp.value);
+    set.querySelectorAll('.step[data-for="' + inp.id + '"]').forEach(b =>
+      b.disabled = Number(b.dataset.d) < 0 ? n <= Number(inp.min) : n >= Number(inp.max));
+  }
+  if (set) {
+    try {
+      const s = JSON.parse(localStorage.getItem(key) || 'null');
+      if (s) {
+        ['video','image'].forEach(m => $('mt-' + m).checked = (s.media_types || []).includes(m));
+        if (s.sources) set.querySelectorAll('.sources input:not(:disabled)').forEach(i => i.checked = s.sources.includes(i.value));
+        if (s.orientation) $('orientation').value = s.orientation;
+        const put = (x, v) => { if (v !== undefined && v !== null) $(x).value = v; };
+        put('min-video', (s.min_short_side || {}).video); put('min-image', (s.min_short_side || {}).image);
+        put('max-video', (s.max_results || {}).video); put('max-image', (s.max_results || {}).image);
+        if (s.clip_length) { put('clip-min', s.clip_length.min); put('clip-max', s.clip_length.max); }
+        put('clips-per', s.clips_per_asset);
+      }
+    } catch (e) {}
+    set.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => {
+      const inp = $(b.dataset.for); clamp(inp);
+      inp.value = Math.min(Number(inp.max), Math.max(Number(inp.min), Number(inp.value) + Number(b.dataset.d)));
+      stepState(inp); summarize(); save();
+      if (b.disabled) inp.focus();
+    }));
+    set.querySelectorAll('.stepper input').forEach(inp => {
+      inp.addEventListener('input', () => stepState(inp));
+      inp.addEventListener('change', () => { clamp(inp); stepState(inp); });
+    });
+    refreshSources();
+    set.addEventListener('change', () => { refreshSources(); save(); });
+    set.addEventListener('input', summarize);
+    $('reset').addEventListener('click', () => { try { localStorage.removeItem(key); } catch (e) {} location.reload(); });
+  }
+
+  // Client-side filters and order: they change only what is shown.
+  const list = $('list');
+  const rows = list ? [...list.querySelectorAll('.topic')] : [];
+  function filter(){
+    if (!list) return;
+    const kinds = [...document.querySelectorAll('.chip[aria-pressed=true]')].map(b => b.dataset.kind);
+    const lit = $('literal-only').checked, fresh = $('unsearched').checked, min = Number($('min-imp').value), q = $('q').value.trim().toLowerCase();
+    let n = 0;
+    rows.forEach(t => {
+      const show = (!kinds.length || kinds.includes(t.dataset.kind)) && (!lit || t.dataset.literal === 'true') &&
+        (!fresh || t.dataset.searched !== 'true') && Number(t.dataset.imp) >= min && (!q || t.dataset.label.toLowerCase().includes(q));
+      t.hidden = !show; if (show) n++;
+    });
+    $('shown').textContent = n === rows.length ? '' : n + ' of ' + rows.length + ' shown';
+    $('none').hidden = n > 0;
+    refreshSel();
+  }
+  function order(){
+    if (!list) return;
+    const byImp = $('sort').value === 'imp';
+    const sorted = rows.slice();
+    if (byImp) sorted.sort((a, b) => Number(b.dataset.imp) - Number(a.dataset.imp));
+    sorted.forEach(t => list.append(t));
+  }
+  document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); filter(); }));
+  ['literal-only','unsearched','min-imp','q'].forEach(x => { const el = $(x); if (el) el.addEventListener('input', filter); });
+  if ($('sort')) $('sort').addEventListener('input', order);
+
+  // Excerpts: every place a topic comes up, read from the script's text.
+  document.querySelectorAll('button.all').forEach(b => b.addEventListener('click', async () => {
+    const ids = b.dataset.ids.split(','), where = b.closest('.where'), out = [];
+    b.disabled = true;
+    for (let i = 0; i < ids.length; i += 20) {
+      let j; try { const r = await fetch(api + '/segments?ids=' + ids.slice(i, i + 20).join(',')); if (!r.ok) break; j = await r.json(); } catch (e) { break; }
+      out.push(...j.segments);
+    }
+    where.querySelectorAll('blockquote').forEach(q => q.remove());
+    out.forEach(s => {
+      const q = document.createElement('blockquote');
+      if (s.time !== undefined) { const t = document.createElement('span'); t.className = 't'; const n = Math.floor(s.time);
+        t.textContent = n >= 3600 ? Math.floor(n/3600) + ':' + String(Math.floor(n/60)%60).padStart(2,'0') + ':' + String(n%60).padStart(2,'0') : Math.floor(n/60) + ':' + String(n%60).padStart(2,'0'); q.append(t); }
+      q.append(document.createTextNode(s.text)); where.insertBefore(q, b);
+    });
+    b.remove();
+  }));
+
+  // Searching: one topic, or the ticked ones.
+  const sel = $('search-sel'), pickAll = $('pick-all');
+  function picked(){ return [...document.querySelectorAll('.pick:checked')].map(i => i.value); }
+  function refreshSel(){
+    if (!sel) return;
+    const n = picked().length;
+    sel.disabled = n === 0 || n > maxBatch;
+    sel.querySelector('span').textContent = n ? 'Search ' + n + ' topic' + (n === 1 ? '' : 's') : 'Search selected';
+    $('sel').textContent = n ? n + ' ticked' : 'No topics ticked';
+    $('sel').classList.toggle('on', n > 0);
+    document.querySelectorAll('.topic').forEach(t => t.classList.toggle('picked', t.querySelector('.pick').checked));
+    if (pickAll) {
+      const vis = rows.filter(t => !t.hidden), on = vis.filter(t => t.querySelector('.pick').checked).length;
+      pickAll.checked = vis.length > 0 && on === vis.length; pickAll.indeterminate = on > 0 && on < vis.length;
+    }
+    hint(n);
+  }
+  // The bar's message line says what to do next when nothing else is said.
+  function hint(n){
+    const m = $('msg'); if (!m || allArmed) return;
+    const kinds = document.querySelectorAll('.chip[aria-pressed=true]').length;
+    m.className = 'msg' + (n > maxBatch ? ' note-error' : ' muted');
+    m.textContent = n > maxBatch ? 'Choose at most ' + maxBatch + ' topics at a time.' :
+      (n || kinds) ? '' : 'Tick topics to search them, or pick a category above to search all of it.';
+  }
+  document.querySelectorAll('.pick').forEach(i => i.addEventListener('change', refreshSel));
+  if (pickAll) pickAll.addEventListener('change', () => {
+    rows.filter(t => !t.hidden).forEach(t => t.querySelector('.pick').checked = pickAll.checked);
+    refreshSel();
+  });
+  // A reload (after a search, or when a run changes state) keeps what the
+  // user set up on the page: ticks, scroll, filters, open panels, a note.
+  const uiKey = 'iris.ui.' + id;
+  function typing(){
+    const a = document.activeElement;
+    return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['text','search','number'].includes(a.type)));
+  }
+  function keepAndReload(){
+    try {
+      sessionStorage.setItem('iris.picked.' + id, JSON.stringify(picked())); sessionStorage.setItem('iris.scroll.' + id, String(scrollY));
+      const rf = $('refocus'), lit = $('literal-only');
+      sessionStorage.setItem(uiKey, JSON.stringify({
+        kinds: [...document.querySelectorAll('.chip[aria-pressed=true]')].map(b => b.dataset.kind),
+        lit: lit ? lit.checked : false, fresh: $('unsearched') ? $('unsearched').checked : false,
+        min: $('min-imp') ? $('min-imp').value : '1', q: $('q') ? $('q').value : '', sort: $('sort') ? $('sort').value : 'script',
+        open: [...document.querySelectorAll('details[id]')].filter(d => d.open).map(d => d.id),
+        refocus: rf && rf.value !== rf.defaultValue ? rf.value : null}));
+    } catch (e) {}
+    location.reload();
+  }
+  let allArmed = null;
+  try {
+    const p = JSON.parse(sessionStorage.getItem('iris.picked.' + id) || '[]');
+    p.forEach(v => { const i = document.getElementById('pick-' + v); if (i) i.checked = true; });
+    const u = JSON.parse(sessionStorage.getItem(uiKey) || 'null');
+    if (u) {
+      document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String((u.kinds || []).includes(b.dataset.kind))));
+      if ($('literal-only')) $('literal-only').checked = !!u.lit;
+      if ($('unsearched')) $('unsearched').checked = !!u.fresh;
+      if ($('min-imp') && u.min) $('min-imp').value = u.min;
+      if ($('sort') && u.sort) { $('sort').value = u.sort; order(); }
+      if ($('q')) $('q').value = u.q || '';
+      (u.open || []).forEach(x => { const d = $(x); if (d && d.tagName === 'DETAILS') d.open = true; });
+      if ($('refocus') && typeof u.refocus === 'string') $('refocus').value = u.refocus;
+      filter();
+    }
+    const y = Number(sessionStorage.getItem('iris.scroll.' + id) || 0); if (y) scrollTo(0, y);
+    sessionStorage.removeItem('iris.picked.' + id); sessionStorage.removeItem('iris.scroll.' + id); sessionStorage.removeItem(uiKey);
+  } catch (e) {}
+  refreshSel();
+  function showErrs(errs){
+    for (const k in errs) {
+      const el = (set && set.querySelector('.err[data-for="' + k + '"]')) || document.querySelector('#bar .err[data-for="' + k + '"]') || document.querySelector('#bar .err[data-for=form]');
+      if (!el) continue;
+      el.textContent = errs[k];
+      if (set && set.contains(el)) set.open = true;
+    }
+    const first = [...document.querySelectorAll('.err')].find(x => x.textContent);
+    if (first) first.scrollIntoView({block: 'center'});
+  }
+  async function search(ids, btn){
+    document.querySelectorAll('.err').forEach(x => x.textContent = '');
+    btn.disabled = true; say('Starting ' + ids.length + ' search' + (ids.length === 1 ? '' : 'es') + '…');
+    let r = null, j = {};
+    try { r = await fetch(api + '/search', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({topic_ids: ids, settings: readSettings()})}); j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) {
+      document.querySelectorAll('.pick:checked').forEach(i => i.checked = false);
+      keepAndReload(); return;
+    }
+    btn.disabled = false; say('');
+    showErrs(j.errors || {form: r ? 'The search could not start.' : 'Iris is not answering. Check that it is running.'});
+    if (j.request_ids && j.request_ids.length) keepAndReload();
+  }
+  document.querySelectorAll('button.one').forEach(b => b.addEventListener('click', () => search([b.closest('.topic').dataset.id], b)));
+  if (sel) sel.addEventListener('click', () => search(picked(), sel));
+
+  // Search every not yet searched topic of the chosen categories, in batches.
+  const all = $('search-all');
+  function allTopics(){
+    const kinds = [...document.querySelectorAll('.chip[aria-pressed=true]')].map(b => b.dataset.kind);
+    const ts = kinds.length && list ? rows.filter(t => kinds.includes(t.dataset.kind) && t.dataset.searched !== 'true') : [];
+    return {kinds, n: ts.length};
+  }
+  function refreshAll(){
+    if (!all) return;
+    const {kinds, n} = allTopics(), size = Number(all.dataset.size), label = all.querySelector('span');
+    if (allArmed) { clearTimeout(allArmed); allArmed = null; say(''); }
+    if (all.dataset.busy === 'true') { all.disabled = true; label.textContent = 'Searching a category…'; return; }
+    all.disabled = n === 0;
+    if (!kinds.length) label.textContent = 'Search all in a category';
+    else if (!n) label.textContent = 'Every chosen topic has been searched';
+    else label.textContent = 'Search all ' + n + ' ' + kinds.map(k => k[0].toUpperCase() + k.slice(1)).join(', ') + ' topic' + (n === 1 ? '' : 's') + (n > size ? ' (' + Math.ceil(n / size) + ' batches)' : '');
+    hint(picked().length);
+  }
+  document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', refreshAll));
+  refreshAll();
+  if (all) all.addEventListener('click', async () => {
+    const {kinds, n} = allTopics(), size = Number(all.dataset.size);
+    if (!allArmed) {
+      const m = $('msg'); m.className = 'msg';
+      say('Start ' + n + ' searches, ' + size + ' at a time, each batch after the last has finished? Topics already searched are skipped. Choose again to start.');
+      all.querySelector('span').textContent = 'Yes, search ' + n;
+      allArmed = setTimeout(() => { allArmed = null; say(''); refreshAll(); }, 6000);
+      return;
+    }
+    clearTimeout(allArmed); allArmed = null;
+    document.querySelectorAll('.err').forEach(x => x.textContent = '');
+    all.disabled = true; say('Starting…');
+    let r = null, j = {};
+    try { r = await fetch(api + '/search_all', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kinds, settings: readSettings()})}); j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) { keepAndReload(); return; }
+    say(''); refreshAll();
+    showErrs(j.errors || {form: j.error || (r ? 'The searches could not start.' : 'Iris is not answering. Check that it is running.')});
+  });
+  const bc = $('batch-cancel');
+  if (bc) bc.addEventListener('click', async () => {
+    bc.disabled = true;
+    try { await fetch(api + '/search_all/cancel', {method: 'POST'}); } catch (e) {}
+    keepAndReload();
+  });
+
+  const rr = $('rerun');
+  if (rr) rr.addEventListener('click', async () => {
+    rr.disabled = true;
+    const again = $('again'); again.querySelectorAll('.err').forEach(x => x.textContent = '');
+    let r = null, j = {};
+    try { r = await fetch(api + '/topics/rerun', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({focus: $('refocus').value})}); j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) { scrollTo(0, 0); location.reload(); return; }
+    rr.disabled = false;
+    const errs = j.errors || {form: j.error || 'Could not start.'};
+    for (const k in errs) (again.querySelector('.err[data-for="' + k + '"]') || again.querySelector('.err[data-for=form]')).textContent = errs[k];
+  });
+
+  const del = $('delete'), dmsg = $('del-msg');
+  let armed = null;
+  if (del) del.addEventListener('click', async () => {
+    if (!armed) { del.textContent = 'Yes, delete it'; dmsg.textContent = 'Delete this script and its topics? Searches already started are kept.'; armed = setTimeout(() => { del.textContent = 'Delete script'; dmsg.textContent = ''; armed = null; }, 5000); return; }
+    clearTimeout(armed); del.disabled = true;
+    let r = null, j = {}; try { r = await fetch(api, {method: 'DELETE'}); if (!r.ok) j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) { location.href = '/scripts'; return; }
+    del.disabled = false; del.textContent = 'Delete script'; armed = null;
+    dmsg.textContent = j.error || (r && r.status === 409 ? 'Cancel the script first.' : 'The script could not be deleted.');
+  });
+
+  // While any search from this page runs, watch for state changes.
+  if (terminal && (document.querySelector('.runs .state.running') || document.querySelector('#batch.on'))) { poll(); setInterval(poll, 5000); }
+})();
+</script>
+</body></html>

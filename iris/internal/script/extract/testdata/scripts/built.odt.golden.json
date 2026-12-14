@@ -1,0 +1,22 @@
+{
+  "format": "odt",
+  "runes": 49,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Episode 3",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "Harbour at dawn.\nBoats leave.",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "Fish market",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

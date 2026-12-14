@@ -4,7 +4,7 @@
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/">Iris</a>
-  <nav aria-label="Main"><a href="/">Find footage</a></nav>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}</nav>
   {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
 </div></header>
 <section class="sign{{if .Sign.Closed}} closed{{end}}" aria-label="Request status"><div class="wrap">
@@ -17,7 +17,8 @@
 {{range .Route}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{if eq .State "done"}}{{template "icon" "done"}}{{end}}{{.Name}}{{with .Detail}} <span class="d">{{.}}</span>{{end}}</li>{{end}}
 </ol></div></section>
 <main class="wrap" data-id="{{.R.RequestID}}" data-state="{{.R.State}}" data-terminal="{{.Terminal}}">
-<p class="muted">Search terms: <strong>{{.R.Request.SearchTerms}}</strong>{{if .R.Request.SearchTermsDerived}} (made from the description; give your own next time to change them){{end}}
+{{with .Origin}}<p class="origin">{{template "icon" "doc"}}<span>From script {{if $.OriginLink}}<a href="/scripts/{{.ScriptID}}">{{.ScriptTitle}}</a>{{else}}{{.ScriptTitle}}{{end}}: {{.TopicLabel}}</span>{{if $.OriginLink}}<a class="btn secondary small" href="/scripts/{{.ScriptID}}#topics">Back to the topics</a>{{end}}</p>
+{{end}}<p class="muted">Search terms: <strong>{{.R.Request.SearchTerms}}</strong>{{if .R.Request.SearchTermsDerived}} (made from the description; give your own next time to change them){{end}}
  · State: <strong id="state">{{stateword .R.State}}</strong>
  {{if not .Terminal}} · <button class="btn secondary small" id="cancel">Cancel</button> <button class="btn secondary small" id="keep" hidden>Keep running</button> <span id="cancel-msg" role="status"></span>{{end}}</p>
 

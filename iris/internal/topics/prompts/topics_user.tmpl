@@ -1,0 +1,12 @@
+Script title: {{.Title}}
+{{if .Part}}This is part {{.Part}} of {{.Parts}} of the script.{{end}}
+{{if .Focus}}
+Note from the team member:
+<focus>
+{{.Focus}}
+</focus>
+{{end}}
+Segments (JSON):
+<script>
+{{.SegmentsJSON}}
+</script>

@@ -1,0 +1,14 @@
+WEBVTT - harbour notes
+
+STYLE
+::cue { color: yellow }
+
+NOTE this is a comment
+spanning two lines
+
+intro
+00:01.000 --> 00:04.000
+<v Narrator>The fishing fleet returns at dusk &amp; unloads its catch.</v>
+
+00:00:05.250 --> 00:00:07.000 align:start
+<c.loud>Nets</c> drying on the harbour wall, <00:00:06.000>slowly.

@@ -1,0 +1,22 @@
+{
+  "format": "txt",
+  "runes": 206,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Harbour at dawn. Fishing boats leave the quay\nwhile gulls circle overhead.",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "The market opens: crates of fish, ice, and traders shouting prices.\nTabs and spaces collapse.",
+      "scene": ""
+    },
+    {
+      "id": "s0003",
+      "text": "A final paragraph about the lighthouse.",
+      "scene": ""
+    }
+  ],
+  "notes": null
+}

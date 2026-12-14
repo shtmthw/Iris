@@ -256,7 +256,7 @@ Flat. There are no drop shadows. Depth is conveyed by band colour (black bar, ye
 
 Square-shouldered and small-radiused: 3px for chips and badges, 4px for buttons, inputs, toggles and pictogram insets, 6px for cards, result items, the empty state and the banner. Borders are structural: 1px hairlines for cards and rows, 1.5px for fields, chips and badges, 2px for buttons, toggles and the sign's request box. The sign carries a 6px frame-coloured bottom rule. Result media is clipped to 16:9 inside the card.
 
-Pictograms are drawn on a 24-unit grid with one stroke weight (2.25, round caps and joins) in `currentColor`, inlined as SVG from one template set: search, licence, score, download, cut, finish, done, failed, cancelled, queued, arrow, arrow-down, copy, link, key, close, expand, chevron-left, chevron-right.
+Pictograms are drawn on a 24-unit grid with one stroke weight (2.25, round caps and joins) in `currentColor`, inlined as SVG from one template set: search, licence, score, download, cut, finish, done, failed, cancelled, queued, arrow, arrow-down, copy, link, key, close, expand, chevron-left, chevron-right, upload, doc.
 
 ## Components
 
@@ -300,6 +300,14 @@ Media first: 16:9 video or image on black, a sign-black number tag (18px/700) in
 
 ### Image Viewer
 A modal `<dialog>` that fills the window in sign black; the page behind does not scroll. A 60px bar holds the count ("Image 3 of 12", 18px/700) on the left and two 44px buttons on the right: Download (2px white outline, fills white on hover) and Close (white fill, sign-black text, focused on open). The picture is centred with `object-fit: contain`; the thumbnail shows at once and the full file replaces it when loaded. The title (600, white) and meta line (frame ink) sit centred under it. Previous and next are 48 by 64 translucent black panels with chevrons at mid-height on each side (40 by 56 on phones), shown only when there are two or more images. Under 420px the bar buttons show only their pictograms and keep their names for screen readers. Close, Escape, the browser's back button, a tap on the black beside the picture or a swipe down closes it; arrow keys and side swipes step through, wrapping at the ends. No yellow and no motion. While it is open the results page does not reload itself; a pending reload waits until it closes.
+
+### Script Pages
+The upload page and each script page use the same sign and route strip as a request. On the upload page the strip is a static "how it works" route (Add a script, Choose topics, Search, Review footage). On a script page it is live: Read the script, Find topics, Choose topics, Search, Review footage, with counts, and the sign is yellow unless the script failed or was cancelled.
+- **Upload:** two media-toggle panels choose Upload a file or Paste text; only the chosen one is sent. The file target is a 2px dashed field-stroke box with a 56px sign-black upload inset; once a file is chosen it becomes a 1.5px ink-outlined row with the name, size and Choose another.
+- **Topic card:** checkbox, label (17px/600), kind and Illustrative badges, importance dots; description, search terms (13px muted), and "Where in the script" collapsed with its place count. Search and Edit first sit top-right (under the text on phones); Search turns secondary "Search again" once a topic has a search. A ticked card gets an ink border and a 1px ink outline inside it.
+- **Run row:** inside the topic, a 4px ground-coloured row per search: up to 2 thumbnails (64 by 36, 3px radius), the state chip, the counts or "Nothing usable", the time, and "Review footage" or "See why" with an arrow. A search with no thumbnail shows a 1.5px dashed placeholder, never a black panel.
+- **Search bar:** sticky at the bottom of the window under a 2px ink rule: the ticked count, Search N topics, Search all in a category, and one muted line saying what to do next. On phones the count and hint drop out. Find topics again and Delete script live in a "This script" section at the end of the page.
+- **Batch status:** a card with a 40px sign-black inset; the pictogram is sign yellow while the batch runs.
 
 ### Credits
 A section at the end of results under a 2px ink rule: title with Copy all credits buttons on the right, then a list of 72px bold labels ("Clip 1", "Image 2") beside each credit line, separated by hairlines, then the required source attributions in muted 14px text.

@@ -21,12 +21,29 @@
     "steer_pin_wait": "60s"
   },
 
+  "topics": {
+    "enabled": true,
+    "max_concurrent": 1,
+    "max_upload_bytes": 10485760,
+    "max_text_runes": 400000,
+    "max_segments": 4000,
+    "chunk_runes": 60000,
+    "max_per_chunk": 40,
+    "max_topics": 50,
+    "min_importance": 1,
+    "max_batch_search": 10,
+    "merge_similar": true,
+    "formats": ["txt", "md", "fountain", "srt", "vtt", "html", "csv", "tsv", "json", "fdx", "docx", "odt"]
+  },
+
   "llm": {
     "backend": "openrouter",
     "score_model": "anthropic/claude-opus-5.5",
     "steer_model": "anthropic/claude-opus-5.5",
     "score_effort": "low",
     "steer_effort": "medium",
+    "topic_model": "",
+    "topic_effort": "medium",
     "max_tokens": 16000,
     "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "deny" }
   }

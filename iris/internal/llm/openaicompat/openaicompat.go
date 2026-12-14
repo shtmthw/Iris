@@ -861,6 +861,15 @@ func (c *Client) CheckModels(ctx context.Context, scoreWithThumbnails bool) erro
 		}
 		c.SetVision(llm.PurposeScore, img)
 	}
+	// The topic model (TOPICS.md 4.1) needs structured output, like scoring.
+	if tm := c.o.Settings.Model(llm.PurposeTopics); tm != c.o.Settings.ScoreModel {
+		switch topic := find(tm); {
+		case topic == nil:
+			problems = append(problems, fmt.Sprintf("topic model %q not found", tm))
+		case !has(topic.SupportedParameters, "response_format"):
+			problems = append(problems, fmt.Sprintf("topic model %q does not support response_format", topic.ID))
+		}
+	}
 	if len(problems) > 0 {
 		return errors.New("openrouter: " + strings.Join(problems, "; "))
 	}

@@ -180,8 +180,54 @@ func (p *Pipeline) Available() (bool, string) {
 	return true, ""
 }
 
+// LLMCoolingUntil returns when the first LLM key comes off a rate limit,
+// when every usable key is rate limited for longer than a request waits for
+// one (keys.llm_max_wait); otherwise the zero time. Available stays true
+// then (the keys come back by themselves), but a search-all run uses this
+// to hold its next batch rather than queue requests that would fail.
+func (p *Pipeline) LLMCoolingUntil() time.Time {
+	if p.d.Keys == nil {
+		return time.Time{}
+	}
+	svc := keys.Service(p.d.Cfg.LLM.Backend)
+	if !keys.Known(svc) {
+		return time.Time{}
+	}
+	var earliest time.Time
+	for _, s := range p.d.Keys.Status(svc) {
+		switch s.State {
+		case keys.StateInUse, keys.StateReady:
+			return time.Time{}
+		case keys.StateCooling, keys.StateUsedUp:
+			if earliest.IsZero() || s.Until.Before(earliest) {
+				earliest = s.Until
+			}
+		}
+	}
+	if earliest.Sub(p.d.Keys.Now()) <= time.Duration(p.d.Cfg.Keys.LLMMaxWait) {
+		return time.Time{}
+	}
+	return earliest
+}
+
 // Submit validates a form, writes request.json and queues the request.
 func (p *Pipeline) Submit(f request.Form) (string, request.FieldErrors, error) {
+	return p.SubmitFrom(f, nil)
+}
+
+// Model returns the configured LLM backend, or nil.
+func (p *Pipeline) Model() llm.Model { return p.d.Model }
+
+// Check validates a form the way Submit would, without creating anything.
+func (p *Pipeline) Check(f request.Form) request.FieldErrors {
+	_, ferrs := request.Validate(f, p.ValidateOptions(), time.Now())
+	return ferrs
+}
+
+// SubmitFrom is Submit for a request launched from a script topic
+// (TOPICS.md 6.1): the same validation and queue, with origin recorded in
+// request.json. A nil origin is a normal request.
+func (p *Pipeline) SubmitFrom(f request.Form, origin *request.Origin) (string, request.FieldErrors, error) {
 	if ok, msg := p.Available(); !ok {
 		return "", nil, fmt.Errorf("%w: %s", ErrUnavailable, msg)
 	}
@@ -189,6 +235,7 @@ func (p *Pipeline) Submit(f request.Form) (string, request.FieldErrors, error) {
 	if ferrs != nil {
 		return "", ferrs, nil
 	}
+	req.Origin = origin
 	r, err := p.newRun(req)
 	if err != nil {
 		return "", nil, err

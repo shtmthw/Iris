@@ -55,8 +55,9 @@ type ToolSet interface {
 
 // Purposes.
 const (
-	PurposeScore = "score"
-	PurposeSteer = "steer"
+	PurposeScore  = "score"
+	PurposeSteer  = "steer"
+	PurposeTopics = "topics" // finding topics in a script (TOPICS.md 4)
 )
 
 // Request is one chat call.
@@ -152,11 +153,20 @@ type Settings struct {
 	ScoreEffort, SteerEffort string
 	ScoreVision, SteerVision bool // whether the models take images
 	MaxTokens                int
+	// TopicModel and TopicEffort are for PurposeTopics; an empty
+	// TopicModel means ScoreModel (TOPICS.md 4.1).
+	TopicModel, TopicEffort string
 }
 
 // Model returns the model for a purpose.
 func (s Settings) Model(purpose string) string {
-	if purpose == PurposeScore {
+	switch purpose {
+	case PurposeScore:
+		return s.ScoreModel
+	case PurposeTopics:
+		if s.TopicModel != "" {
+			return s.TopicModel
+		}
 		return s.ScoreModel
 	}
 	return s.SteerModel
@@ -164,8 +174,11 @@ func (s Settings) Model(purpose string) string {
 
 // Effort returns the effort for a purpose.
 func (s Settings) Effort(purpose string) string {
-	if purpose == PurposeScore {
+	switch purpose {
+	case PurposeScore:
 		return s.ScoreEffort
+	case PurposeTopics:
+		return s.TopicEffort
 	}
 	return s.SteerEffort
 }

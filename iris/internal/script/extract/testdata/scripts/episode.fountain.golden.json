@@ -1,0 +1,32 @@
+{
+  "format": "fountain",
+  "runes": 227,
+  "segments": [
+    {
+      "id": "s0001",
+      "text": "Title: The Harbour\nAuthor: Team",
+      "scene": ""
+    },
+    {
+      "id": "s0002",
+      "text": "INT. FISH MARKET - DAY\nCrates of fish on ice. TRADERS shout prices.",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0003",
+      "text": "MARIA\nWe start before sunrise.",
+      "scene": "INT. FISH MARKET - DAY"
+    },
+    {
+      "id": "s0004",
+      "text": "EXT. QUAY - DAWN\nBoats leave the harbour.",
+      "scene": "EXT. QUAY - DAWN"
+    },
+    {
+      "id": "s0005",
+      "text": "FLASHBACK - THE OLD LIGHTHOUSE\nA keeper climbs the stairs.",
+      "scene": "FLASHBACK - THE OLD LIGHTHOUSE"
+    }
+  ],
+  "notes": null
+}

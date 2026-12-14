@@ -53,11 +53,15 @@ type OpenRouterOptions struct {
 
 // LLM is the backend configuration.
 type LLM struct {
-	Backend     string            `json:"backend"` // "openrouter" | "anthropic" | "openai" | "deepseek"
-	ScoreModel  string            `json:"score_model"`
-	SteerModel  string            `json:"steer_model"`
-	ScoreEffort string            `json:"score_effort"`
-	SteerEffort string            `json:"steer_effort"`
+	Backend     string `json:"backend"` // "openrouter" | "anthropic" | "openai" | "deepseek"
+	ScoreModel  string `json:"score_model"`
+	SteerModel  string `json:"steer_model"`
+	ScoreEffort string `json:"score_effort"`
+	SteerEffort string `json:"steer_effort"`
+	// TopicModel and TopicEffort are for finding topics in a script
+	// (TOPICS.md 4.1); an empty TopicModel means ScoreModel [DEFAULT].
+	TopicModel  string            `json:"topic_model"`
+	TopicEffort string            `json:"topic_effort"` // [DEFAULT "medium"]
 	MaxTokens   int               `json:"max_tokens"`
 	BaseURL     string            `json:"base_url,omitempty"` // override, e.g. a gateway
 	OpenRouter  OpenRouterOptions `json:"openrouter"`
@@ -87,6 +91,28 @@ type FormDefaults struct {
 	ImageMaxResults   int     `json:"image_max_results"`
 	ClipsPerAsset     int     `json:"clips_per_asset"`
 }
+
+// Topics configures topics from a script (TOPICS.md 9). With Enabled
+// false the tab, routes and queue don't exist.
+type Topics struct {
+	Enabled        bool  `json:"enabled"`          // [DEFAULT true]
+	MaxConcurrent  int   `json:"max_concurrent"`   // scripts worked on at once [DEFAULT 1]
+	MaxUploadBytes int64 `json:"max_upload_bytes"` // [DEFAULT 10 MB]
+	MaxTextRunes   int   `json:"max_text_runes"`   // [DEFAULT 400,000]
+	MaxSegments    int   `json:"max_segments"`     // [DEFAULT 4,000]
+	ChunkRunes     int   `json:"chunk_runes"`      // runes per LLM call [DEFAULT 60,000]
+	MaxPerChunk    int   `json:"max_per_chunk"`    // topics kept from one answer [DEFAULT 40]
+	MaxTopics      int   `json:"max_topics"`       // shown; the rest are hidden [DEFAULT 50]
+	MinImportance  int   `json:"min_importance"`   // [DEFAULT 1: nothing dropped]
+	MaxBatchSearch int   `json:"max_batch_search"` // searches per click [DEFAULT 10]
+	// MergeSimilar merges near-duplicate topics in Go as well as exact ones
+	// (iris/README.md; found on the 2026-12-14 live run) [DEFAULT true].
+	MergeSimilar bool     `json:"merge_similar"`
+	Formats      []string `json:"formats"` // accepted upload formats [DEFAULT all but pdf]
+}
+
+// TopicFormats are every format TOPICS.md 3.1 reads.
+var TopicFormats = []string{"txt", "md", "fountain", "srt", "vtt", "html", "csv", "tsv", "json", "fdx", "docx", "odt"}
 
 // Keys configures where API keys come from and how long calls wait for a
 // rate-limited key (KEY-ROUTING.md section 4). The server URL is not a key
@@ -156,6 +182,7 @@ type Config struct {
 	DVIDSSyncHour   int      `json:"dvids_sync_hour"`   // local hour of the daily DVIDS removal check [DEFAULT 3]
 
 	LLM     LLM                  `json:"llm"`
+	Topics  Topics               `json:"topics"`
 	Keys    Keys                 `json:"keys"`
 	Clipcut ClipcutOptions       `json:"clipcut"`
 	Limits  map[string]RateLimit `json:"limits"`
@@ -203,7 +230,10 @@ func Default() Config {
 		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
 		NaraMonthlyStop:       9500,
 		DVIDSSyncHour:         3,
-		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", MaxTokens: 16000,
+		Topics: Topics{Enabled: true, MaxConcurrent: 1, MaxUploadBytes: 10 << 20, MaxTextRunes: 400_000, MaxSegments: 4000,
+			ChunkRunes: 60_000, MaxPerChunk: 40, MaxTopics: 50, MinImportance: 1, MaxBatchSearch: 10, MergeSimilar: true,
+			Formats: append([]string(nil), TopicFormats...)},
+		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", MaxTokens: 16000,
 			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
 		Keys: Keys{CacheFetched: true, Refresh: Duration(10 * time.Minute), SourceMaxWait: Duration(30 * time.Second),
 			LLMMaxWait: Duration(60 * time.Second), SteerPinWait: Duration(60 * time.Second)},
@@ -251,6 +281,9 @@ func (c *Config) fillModels() {
 	}
 	if c.LLM.SteerModel == "" {
 		c.LLM.SteerModel = DefaultModels[c.LLM.Backend]
+	}
+	if c.LLM.TopicModel == "" {
+		c.LLM.TopicModel = c.LLM.ScoreModel
 	}
 }
 
@@ -302,7 +335,7 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {
 		warnings = append(warnings, "llm: deepseek steering model "+c.LLM.SteerModel+" may not accept images")
 	}
-	for _, e := range []string{c.LLM.ScoreEffort, c.LLM.SteerEffort} {
+	for _, e := range []string{c.LLM.ScoreEffort, c.LLM.SteerEffort, c.LLM.TopicEffort} {
 		switch e {
 		case "", "low", "medium", "high", "xhigh", "max":
 		default:
@@ -329,6 +362,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 		if !keys.Known(keys.Service(name)) {
 			problems = append(problems, fmt.Sprintf("keys.local_only: unknown service %q", name))
 		}
+	}
+	if c.Topics.Enabled {
+		problems = append(problems, c.Topics.problems()...)
 	}
 	if c.NaraMonthlyStop < 0 {
 		problems = append(problems, "nara_monthly_stop must not be negative")
@@ -361,6 +397,36 @@ func (c *Config) Validate() (warnings []string, err error) {
 		return warnings, errors.New(strings.Join(problems, "; "))
 	}
 	return warnings, nil
+}
+
+func (t Topics) problems() []string {
+	var out []string
+	for name, v := range map[string]int64{"max_concurrent": int64(t.MaxConcurrent), "max_upload_bytes": t.MaxUploadBytes,
+		"max_text_runes": int64(t.MaxTextRunes), "max_segments": int64(t.MaxSegments), "chunk_runes": int64(t.ChunkRunes),
+		"max_per_chunk": int64(t.MaxPerChunk), "max_topics": int64(t.MaxTopics), "max_batch_search": int64(t.MaxBatchSearch)} {
+		if v < 1 {
+			out = append(out, "topics."+name+" must be at least 1")
+		}
+	}
+	if t.MinImportance < 1 || t.MinImportance > 5 {
+		out = append(out, "topics.min_importance must be 1 to 5")
+	}
+	if t.ChunkRunes > 0 && t.ChunkRunes < 1000 {
+		out = append(out, "topics.chunk_runes must be at least 1000")
+	}
+	if len(t.Formats) == 0 {
+		out = append(out, "topics.formats must list at least one format")
+	}
+	for _, f := range t.Formats {
+		ok := false
+		for _, k := range TopicFormats {
+			ok = ok || f == k
+		}
+		if !ok {
+			out = append(out, fmt.Sprintf("topics.formats: unknown format %q (use %s)", f, strings.Join(TopicFormats, ", ")))
+		}
+	}
+	return out
 }
 
 func within(p, dir string) bool {

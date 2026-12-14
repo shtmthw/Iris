@@ -51,6 +51,15 @@ const (
 	CodeDVIDSUpdated       = "dvids_updated"        // DVIDS changed a used video's title or credits
 	CodeNARAUnexpectedHost = "nara_unexpected_host" // a NARA file is on a host not in DownloadHosts
 	CodeSourceBadResponse  = "source_bad_response"  // a source answered with something other than its JSON
+	// TOPICS.md 10: scripts share the note list.
+	CodeUnsupportedFile      = "unsupported_file"       // upload type not readable, or bytes don't match the extension
+	CodeUnreadableFile       = "unreadable_file"        // parser failed, ZIP or XML limits hit
+	CodeUnreadableText       = "unreadable_text"        // more than 5% invalid characters
+	CodeTextEncodingRepaired = "text_encoding_repaired" // some invalid UTF-8 replaced
+	CodeTextTruncated        = "text_truncated"         // text or segment cap reached
+	CodeEmptyScript          = "empty_script"           // no text left after extraction
+	CodeTopicsChunkFailed    = "topics_chunk_failed"    // one chunk's topic call failed twice
+	CodeNoTopics             = "no_topics"              // the model returned no usable topics
 )
 
 // Notef builds a note.

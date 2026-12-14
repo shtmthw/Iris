@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label":        { "type": "string" },
+          "description":  { "type": "string" },
+          "search_terms": { "type": "string" },
+          "kind":         { "type": "string", "enum": ["subject", "place", "action", "event", "object", "nature", "concept"] },
+          "literal":      { "type": "boolean" },
+          "segments":     { "type": "array", "items": { "type": "string" } },
+          "importance":   { "type": "integer" }
+        },
+        "required": ["label", "description", "search_terms", "kind", "literal", "segments", "importance"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["topics"],
+  "additionalProperties": false
+}
