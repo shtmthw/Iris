@@ -218,6 +218,9 @@ func TestHostedExampleConfigLeadsOn(t *testing.T) {
 	h.PublicHost, h.MinFreeDisk, h.Caps, h.Retention = l.PublicHost, l.MinFreeDisk, l.Caps, l.Retention
 	h.MaxConcurrentRequests, h.CutConcurrency, h.FetchConcurrency, h.Clipcut.Concurrency = l.MaxConcurrentRequests, l.CutConcurrency, l.FetchConcurrency, l.Clipcut.Concurrency
 	h.Keys.ServerURL, h.Keys.File = l.Keys.ServerURL, l.Keys.File
+	// The server's keys are free tier (HOSTING.md 0, decision 4): the free
+	// model the team installers use.
+	h.LLM = l.LLM
 	if !reflect.DeepEqual(h, l) {
 		t.Fatalf("the hosted example differs from the local one by more than HOSTING.md 3 lists:\nhosted %+v\nlocal  %+v", h, l)
 	}

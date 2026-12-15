@@ -68,8 +68,8 @@
 
   "llm": {
     "backend": "openrouter",
-    "score_model": "anthropic/claude-opus-5.5",
-    "steer_model": "anthropic/claude-opus-5.5",
+    "score_model": "meta/muse-ember-1.1:free",
+    "steer_model": "meta/muse-ember-1.1:free",
     "score_effort": "low",
     "steer_effort": "medium",
     "topic_model": "",
