@@ -1,18 +1,16 @@
 # Iris (Iris) installer for Windows. No admin rights needed.
 #
-#   powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/shtmthw/Iris/releases/latest/download/install.ps1))) 'KEY-SERVER-URL' ['CLIENT-ID' 'CLIENT-SECRET']"
+#   powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://github.com/shtmthw/Iris/releases/latest/download/install.ps1))) 'KEY-SERVER-URL' ['KEY-SERVER-TOKEN']"
 #
 # Downloads Iris and ffmpeg/ffprobe (6 or newer), writes the config, and starts
 # the dashboard on localhost now and at every logon. Running it again updates
 # everything in place and keeps your clips. Pass -Uninstall instead of the URL
 # to remove it (your clips in %USERPROFILE%\Iris are kept). The optional
-# client id and secret are the key server's Cloudflare Access service token
-# (HOSTING.md 2.8); they go into the keys file (keys.json, only you can read
-# it), never into iris.json.
+# token is the key server's bearer token (HOSTING.md 2.8); it goes into the
+# keys file (keys.json), never into iris.json.
 param(
     [Parameter(Position = 0)][string]$ServerUrl = $env:IRIS_KEY_SERVER,
-    [Parameter(Position = 1)][string]$ClientId = $env:IRIS_KEYSERVER_CLIENT_ID,
-    [Parameter(Position = 2)][string]$ClientSecret = $env:IRIS_KEYSERVER_CLIENT_SECRET,
+    [Parameter(Position = 1)][string]$Token = $env:IRIS_KEYSERVER_TOKEN,
     [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -150,17 +148,15 @@ $code = $LASTEXITCODE; $ErrorActionPreference = $prev
 if ($code -ne 0) { Die "Iris rejected the configuration:`n$checkOut" }
 Write-Host $checkOut
 
-if ($ClientId -and $ClientSecret) {
+if ($Token) {
     Say 'Saving the key server token in the keys file'
-    # Passed through the environment, so the values never show in a process list.
-    $env:IRIS_KEYSERVER_CLIENT_ID = $ClientId; $env:IRIS_KEYSERVER_CLIENT_SECRET = $ClientSecret
+    # Passed through the environment, so the value never shows in a process list.
+    $env:IRIS_KEYSERVER_TOKEN = $Token
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     $tokOut = (& $Exe keyserver-token -config $Cfg 2>&1 | ForEach-Object { "$_" }) -join "`n"
     $code = $LASTEXITCODE; $ErrorActionPreference = $prev
-    Remove-Item Env:IRIS_KEYSERVER_CLIENT_ID, Env:IRIS_KEYSERVER_CLIENT_SECRET -ErrorAction SilentlyContinue
+    Remove-Item Env:IRIS_KEYSERVER_TOKEN -ErrorAction SilentlyContinue
     if ($code -ne 0) { Die "could not save the key server token:`n$tokOut" }
-} elseif ($ClientId -or $ClientSecret) {
-    Die 'give both the key server client id and secret, or neither'
 }
 
 Say 'Starting Iris now and at every logon'

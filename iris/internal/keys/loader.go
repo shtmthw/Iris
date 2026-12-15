@@ -202,7 +202,7 @@ func (l *Loader) useServer(doc []byte) {
 	}
 	l.reg.Load(parsed, Origin{Kind: OriginServer})
 	if l.o.CacheFetched {
-		if err := l.writeFile(l.keepFileHeaders(doc)); err != nil {
+		if err := l.writeFile(l.keepFileToken(doc)); err != nil {
 			l.o.Logger.Warn("keys: could not save the fetched keys to the keys file", "err", err)
 		} else if st, err := os.Stat(l.o.File); err == nil {
 			l.fileMod, l.fileSize = st.ModTime(), st.Size()
@@ -244,8 +244,8 @@ func (l *Loader) fetch(ctx context.Context) ([]byte, error) {
 		return nil, errors.New("server URL is not valid")
 	}
 	req.Header.Set("Accept", "application/json")
-	for k, v := range l.ServerHeaders() {
-		req.Header.Set(k, v)
+	if t := l.ServerToken(); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	if l.o.UserAgent != "" {
 		req.Header.Set("User-Agent", l.o.UserAgent)

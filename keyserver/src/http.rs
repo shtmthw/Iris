@@ -20,6 +20,17 @@ impl Method {
     }
 }
 
+/// The Authorization header, as far as the token check needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth<'a> {
+    /// No Authorization header.
+    None,
+    /// `Authorization: Bearer <token>` (scheme in any case).
+    Bearer(&'a str),
+    /// An Authorization header of any other shape.
+    Other,
+}
+
 /// A parsed request head. Everything borrows from the read buffer.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request<'a> {
@@ -28,6 +39,8 @@ pub struct Request<'a> {
     pub path: &'a str,
     /// CF-Connecting-IP when present and shaped like an address.
     pub client_ip: Option<&'a str>,
+    /// The Authorization header (HOSTING.md 2.8). Never logged.
+    pub auth: Auth<'a>,
 }
 
 /// Index just past the blank line ending the head, if the buffer holds one.
@@ -65,12 +78,29 @@ pub fn parse(head: &[u8]) -> Option<Request<'_>> {
         None => target,
     };
     let mut client_ip = None;
+    let mut auth = Auth::None;
     for h in lines {
         if h.is_empty() {
             break;
         }
         let (name, value) = h.split_once(':')?;
-        if name.eq_ignore_ascii_case("cf-connecting-ip") {
+        if name.eq_ignore_ascii_case("authorization") {
+            // A repeated header counts as malformed, so it can't smuggle a
+            // second value past the check.
+            if auth != Auth::None {
+                auth = Auth::Other;
+                continue;
+            }
+            let v = value.trim();
+            auth = match v.split_once(' ') {
+                Some((scheme, t))
+                    if scheme.eq_ignore_ascii_case("bearer") && !t.trim().is_empty() =>
+                {
+                    Auth::Bearer(t.trim())
+                }
+                _ => Auth::Other,
+            };
+        } else if name.eq_ignore_ascii_case("cf-connecting-ip") {
             let v = value.trim();
             if !v.is_empty()
                 && v.len() <= 45
@@ -85,6 +115,7 @@ pub fn parse(head: &[u8]) -> Option<Request<'_>> {
         method,
         path,
         client_ip,
+        auth,
     })
 }
 
@@ -101,6 +132,7 @@ pub fn build(status: u16, content_type: &str, extra: &str, body: &[u8], head: bo
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
         431 => "Request Header Fields Too Large",
@@ -171,7 +203,8 @@ mod tests {
             Request {
                 method: Method::Get,
                 path: "/keys",
-                client_ip: Some("203.0.113.9")
+                client_ip: Some("203.0.113.9"),
+                auth: Auth::None,
             }
         );
         let r = parse(b"HEAD /keys?x=1 HTTP/1.0\r\n\r\n").unwrap();
@@ -183,6 +216,28 @@ mod tests {
         assert_eq!(r.method, Method::Other);
         let r = parse(b"GET / HTTP/1.1\r\ncf-connecting-ip: <script>\r\n\r\n").unwrap();
         assert_eq!(r.client_ip, None);
+    }
+
+    #[test]
+    fn reads_the_authorization_header() {
+        let auth = |h: &str| {
+            let raw = format!("GET /keys HTTP/1.1\r\n{h}\r\n\r\n");
+            let r = parse(raw.as_bytes()).unwrap();
+            format!("{:?}", r.auth)
+        };
+        assert_eq!(
+            auth("Authorization: Bearer abc.DEF_123-x"),
+            "Bearer(\"abc.DEF_123-x\")"
+        );
+        assert_eq!(auth("authorization:   bearer   tok  "), "Bearer(\"tok\")");
+        assert_eq!(auth("Authorization: Basic dXNlcjpwYXNz"), "Other");
+        assert_eq!(auth("Authorization: Bearer "), "Other");
+        assert_eq!(auth("Authorization: tok"), "Other");
+        assert_eq!(auth("X-Other: 1"), "None");
+        assert_eq!(
+            auth("Authorization: Bearer a\r\nAuthorization: Bearer b"),
+            "Other"
+        );
     }
 
     #[test]

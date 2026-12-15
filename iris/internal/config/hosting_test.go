@@ -62,9 +62,9 @@ func TestHostingDefaultsAndRefusals(t *testing.T) {
 		t.Fatal("local defaults must leave every hosting setting off")
 	}
 	c = validConfig(t)
-	c.Keys.ServerHeaders = map[string]string{"CF-Access-Client-Id": "x"}
-	if _, err := c.Validate(); err == nil || !strings.Contains(err.Error(), "keys.server_headers") {
-		t.Fatal("server_headers accepted in iris.json:", err)
+	c.Keys.ServerToken = "tok-abcdefghijklmnopqrstuvwxyz"
+	if _, err := c.Validate(); err == nil || !strings.Contains(err.Error(), "keys.server_token") {
+		t.Fatal("server_token accepted in iris.json:", err)
 	}
 	c = validConfig(t)
 	c.Caps.RequestsPerDay, c.Retention.Scripts, c.MinFreeDisk, c.PublicScheme = -1, -1, -1, "ftp"
@@ -73,6 +73,28 @@ func TestHostingDefaultsAndRefusals(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %s: %v", want, err)
 		}
+	}
+}
+
+// IRIS_KEYSERVER_URL overrides keys.server_url and goes through the same
+// https check.
+func TestKeyServerURLFromEnv(t *testing.T) {
+	c := validConfig(t)
+	c.Keys.ServerURL = "https://file.example.org/k"
+	c.ApplyEnv(func(string) string { return "" })
+	if c.Keys.ServerURL != "https://file.example.org/k" {
+		t.Fatal("empty variable changed the URL")
+	}
+	c.ApplyEnv(func(k string) string { return map[string]string{EnvKeyServerURL: " https://keys.example.org/k-secret "}[k] })
+	if c.Keys.ServerURL != "https://keys.example.org/k-secret" {
+		t.Fatal(c.Keys.ServerURL)
+	}
+	if _, err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.ApplyEnv(func(string) string { return "http://keys.example.org/k" })
+	if _, err := c.Validate(); err == nil || !strings.Contains(err.Error(), "keys.server_url") {
+		t.Fatal("http URL from the environment accepted")
 	}
 }
 

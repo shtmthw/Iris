@@ -1,78 +1,97 @@
 #!/bin/sh
-# Installs or updates Iris on the hosted VM (HOSTING.md 5.4), Ubuntu 24.04.
-# Run as root on the VM:
+# Installs or updates Iris on the hosted VM (HOSTING.md 5.4). Runs as root
+# with no TTY, so it can be pasted into Azure Run command:
 #
-#   sudo deploy/install-vm.sh            # first install, or update to the newest release
-#   sudo deploy/install-vm.sh v0.6.0     # a given release
+#   curl -fsSL https://github.com/shtmthw/Iris/releases/download/TAG/install-vm.sh -o /root/install-vm.sh
+#   sh /root/install-vm.sh TAG PUBLIC_HOST
 #
-# It never builds Iris: it downloads the release binary, checks its SHA-256
-# against the release's SHA256SUMS, and installs it. The first run also
-# creates the iris user, /srv/iris, /etc/iris and the systemd unit; it
-# leaves /etc/iris/iris.json and /etc/iris/keyserver.env for you to fill in
-# (from iris.hosted.example.json) and doesn't start Iris until they exist.
-# cloudflared is installed from Cloudflare's apt repository; its tunnel is
-# set up by hand once (deploy/README.md).
+# It downloads the release's linux-amd64 binary, the systemd unit, check.sh
+# and iris.hosted.example.json, checks each against the release's
+# SHA256SUMS, installs the binary to /usr/local/bin/iris, writes
+# /etc/iris/iris.json with public_host filled in (only if it doesn't exist),
+# installs and enables the unit, restarts Iris and runs check.sh. Re-running
+# it with a newer tag updates the binary and keeps the config.
+#
+# /etc/iris/keyserver.env is written by hand and never created or printed
+# here; without it Iris is installed but not started.
 set -eu
 REPO=shtmthw/Iris
-TAG=${1:-latest}
-if [ "$TAG" = latest ]; then BASE=https://github.com/$REPO/releases/latest/download
-else BASE=https://github.com/$REPO/releases/download/$TAG; fi
-HERE=$(cd "$(dirname "$0")" && pwd)
+TAG=${1:-}
+HOST=${2:-}
+die() { echo "install-vm: $*" >&2; exit 1; }
+say() { echo "==> $*"; }
 
-say() { printf '==> %s\n' "$*"; }
-[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: install-vm.sh vX.Y.Z PUBLIC_HOST (tag missing or malformed)"
+echo "$HOST" | grep -Eiq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || die "PUBLIC_HOST must be a bare hostname such as iris.example.org"
+[ "$(id -u)" = 0 ] || die "run as root"
+for c in curl sha256sum systemctl ffmpeg ffprobe cloudflared; do
+  command -v "$c" >/dev/null 2>&1 || die "$c is missing (cloud-init installs ffmpeg and cloudflared)"
+done
 
-say "Packages: ffmpeg, curl, cloudflared"
-if ! command -v cloudflared >/dev/null 2>&1; then
-  mkdir -p --mode=0755 /usr/share/keyrings
-  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
-  echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
-    > /etc/apt/sources.list.d/cloudflared.list
-fi
-apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -yq ffmpeg curl cloudflared
-
-say "User iris and folders"
+say "User and folders"
 id iris >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin iris
-install -d -o iris -g iris -m 0700 /srv/iris /srv/iris/input /srv/iris/output /srv/iris/data /srv/iris/keys
-install -d -o root -g root -m 0755 /etc/iris
+for d in /srv/iris /srv/iris/input /srv/iris/output /srv/iris/data; do
+  [ -d "$d" ] || install -d -o iris -g iris -m 0700 "$d"
+done
+[ -d /etc/iris ] || install -d -o root -g root -m 0755 /etc/iris
 
-say "Iris release binary ($TAG)"
+say "Downloading $TAG"
+BASE=https://github.com/$REPO/releases/download/$TAG
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL --retry 3 -o "$tmp/iris-linux-amd64" "$BASE/iris-linux-amd64"
-curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$BASE/SHA256SUMS"
-want=$(awk '$2 == "./iris-linux-amd64" || $2 == "iris-linux-amd64" {print $1}' "$tmp/SHA256SUMS")
-got=$(sha256sum "$tmp/iris-linux-amd64" | awk '{print $1}')
-[ -n "$want" ] && [ "$want" = "$got" ] || { echo "SHA-256 mismatch: release says $want, file is $got" >&2; exit 1; }
+for f in SHA256SUMS iris-linux-amd64 iris.service check.sh iris.hosted.example.json; do
+  curl -fsSL --retry 3 -o "$tmp/$f" "$BASE/$f" || die "download failed: $f (is $TAG published with the deploy files?)"
+done
+for f in iris-linux-amd64 iris.service check.sh iris.hosted.example.json; do
+  want=$(awk -v n="$f" '$2 == n || $2 == "./" n {print $1}' "$tmp/SHA256SUMS")
+  got=$(sha256sum "$tmp/$f" | awk '{print $1}')
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "SHA-256 mismatch for $f"
+done
+say "SHA-256 verified"
+
+say "Installing"
 install -o root -g root -m 0755 "$tmp/iris-linux-amd64" /usr/local/bin/iris.new
-mv /usr/local/bin/iris.new /usr/local/bin/iris
+mv -f /usr/local/bin/iris.new /usr/local/bin/iris
+install -d -o root -g root -m 0755 /usr/local/lib/iris
+install -o root -g root -m 0755 "$tmp/check.sh" /usr/local/lib/iris/check.sh
+install -o root -g root -m 0644 "$tmp/iris.hosted.example.json" /usr/local/lib/iris/iris.hosted.example.json
+install -o root -g root -m 0644 "$tmp/iris.service" /etc/systemd/system/iris.service
 
-say "systemd unit"
-install -o root -g root -m 0644 "$HERE/iris.service" /etc/systemd/system/iris.service
+if [ -f /etc/iris/iris.json ]; then
+  say "Keeping /etc/iris/iris.json"
+  grep -q "\"public_host\": *\"$HOST\"" /etc/iris/iris.json || echo "warning: /etc/iris/iris.json has a different public_host; it was not changed"
+else
+  say "Writing /etc/iris/iris.json"
+  sed -e "s|\"public_host\": \"iris.example.org\"|\"public_host\": \"$HOST\"|" \
+      -e 's|"https://example.org/replace-with-a-contact-page"|"https://github.com/shtmthw/Iris"|' \
+      -e 's|"replace-me@example.org"|""|' \
+      "$tmp/iris.hosted.example.json" > /etc/iris/iris.json.tmp
+  grep -q "\"public_host\": \"$HOST\"" /etc/iris/iris.json.tmp || die "could not set public_host in the config"
+  chmod 0644 /etc/iris/iris.json.tmp
+  mv /etc/iris/iris.json.tmp /etc/iris/iris.json
+fi
+runuser -u iris -- /usr/local/bin/iris check -config /etc/iris/iris.json >/dev/null || die "iris rejected /etc/iris/iris.json"
+say "Config OK"
+
 systemctl daemon-reload
-systemctl enable iris.service >/dev/null
+systemctl enable iris.service >/dev/null 2>&1
 
-if [ ! -f /etc/iris/iris.json ] || [ ! -f /etc/iris/keyserver.env ]; then
-  cat <<MSG
-Now create, then run this script again:
-  /etc/iris/iris.json       from iris/iris.hosted.example.json (public_host, contact details,
-                            keys.server_url); mode 0644
-  /etc/iris/keyserver.env   two lines, mode 0600, owner root:
-                              IRIS_KEYSERVER_CLIENT_ID=...
-                              IRIS_KEYSERVER_CLIENT_SECRET=...
-MSG
+if [ ! -f /etc/iris/keyserver.env ]; then
+  echo "Iris is installed but not started: /etc/iris/keyserver.env is missing."
+  echo "Write it (mode 0600, root:iris) with IRIS_KEYSERVER_URL and IRIS_KEYSERVER_TOKEN,"
+  echo "then run: systemctl restart iris && /usr/local/lib/iris/check.sh $HOST"
   exit 0
 fi
-chmod 0600 /etc/iris/keyserver.env
-chown root:root /etc/iris/keyserver.env
-runuser -u iris -- /usr/local/bin/iris check -config /etc/iris/iris.json
+perm=$(stat -c %a /etc/iris/keyserver.env)
+[ "$perm" = 600 ] || echo "warning: /etc/iris/keyserver.env is mode $perm; it should be 600"
 
-say "Starting Iris"
+say "Restarting Iris"
 systemctl restart iris.service
 i=0
-until curl -fs -o /dev/null -H "Host: $(sed -n 's/.*"public_host": *"\([^"]*\)".*/\1/p' /etc/iris/iris.json)" http://127.0.0.1:8787/; do
-  i=$((i + 1)); [ $i -lt 60 ] || { echo "Iris did not start; see journalctl -u iris" >&2; exit 1; }
+until curl -fs -o /dev/null -H "Host: $HOST" http://127.0.0.1:8787/robots.txt; do
+  i=$((i + 1))
+  [ $i -lt 60 ] || { journalctl -u iris -n 20 --no-pager | cut -c1-300; die "Iris did not start"; }
   sleep 1
 done
-say "Iris is running on 127.0.0.1:8787. Now run deploy/check.sh <public host>."
+say "Iris $TAG is running on 127.0.0.1:8787"
+/usr/local/lib/iris/check.sh "$HOST"

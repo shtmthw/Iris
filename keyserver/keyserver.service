@@ -3,6 +3,9 @@ Description=Iris key server
 After=network-online.target
 
 [Service]
+# Optional bearer token (HOSTING.md 2.8), mode 600, never in keys.json (that
+# file is served): KEYSERVER_TOKEN=... and KEYSERVER_TOKEN_MODE=off|optional|required.
+EnvironmentFile=-%h/.config/iris-keyserver/token.env
 ExecStart=%h/.local/bin/keyserver --file %h/.config/iris-keyserver/keys.json --listen 127.0.0.1:6969
 Restart=always
 RestartSec=2

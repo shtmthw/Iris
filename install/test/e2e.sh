@@ -86,6 +86,11 @@ cat >"$WORK/keys.json" <<EOF
 {"version": 1, "keys": {"openrouter": ["$OR_KEY", "", ""], "pixabay": ["$PX1", "$PX2", ""], "youtube": ["$YT"]}}
 EOF
 chmod 600 "$WORK/keys.json"
+# The key server requires a bearer token (HOSTING.md 2.8), so keys load only
+# if the installer saved it and Iris sends it.
+TOKEN=e2e-token-Zx3v-kq9_TT0b1mXy2LpQ8rS7uVwA4cD
+export KEYSERVER_TOKEN=$TOKEN KEYSERVER_TOKEN_MODE=required
+FAKE_KEYS+=("$TOKEN") # allowed only in the keys file, like the keys
 bg keyserver "$KEYSERVER" --file "$WORK/keys.json" --listen 127.0.0.1:6969 --path /k-e2e-test
 KS_PID=${PIDS[${#PIDS[@]}-1]}
 # trycloudflare.com rate-limits quick tunnels (HTTP 429), and the CI VMs share
@@ -129,9 +134,7 @@ wait_for 10 "port blocker listening" python3 -c 'import socket; socket.create_co
 pass "47812 is in use"
 
 step "Install"
-# A fake Cloudflare Access token (HOSTING.md 2.8): the quick tunnel ignores it.
-TOK_ID=e2e-client-id.access TOK_SECRET=e2e-client-secret-0123456789
-install_iris "$SERVER" "$TOK_ID" "$TOK_SECRET" | tee "$WORK/install1.log" || fail "installer exited non-zero"
+install_iris "$SERVER" "$TOKEN" | tee "$WORK/install1.log" || fail "installer exited non-zero"
 grep -q 'dashboard on port 47813' "$WORK/install1.log" || fail "installer did not move to port 47813"
 PORT=47813
 dashboard_up $PORT || fail "dashboard not answering on $PORT"
@@ -152,19 +155,19 @@ assert c["client_mode"] is True and c["disabled_sources"] == [], "sources/client
 assert c["form"]["clip_max"] == 15 and c["form"]["image_max_results"] == 5, "form defaults differ"
 assert c.get("leads", {}).get("enabled", False) is False, "leads must stay off in team installs (LEADS.md 2)"
 assert not c.get("public_host"), "team installs must not set public_host (HOSTING.md 6)"
-assert "server_headers" not in c.get("keys", {}), "the key server token must not be in iris.json"
+assert "server_token" not in c.get("keys", {}), "the key server token must not be in iris.json"
 PY
 pass "config keeps unlicensed videos and images, with Matt's form defaults; leads off; no public_host"
 [ "$(mode_of "$APP/keys.json")" = 600 ] || fail "keys file is not mode 600"
-python3 - "$APP/keys.json" "$TOK_ID" "$TOK_SECRET" <<'PY' || fail "the key server token is not in the keys file"
+python3 - "$APP/keys.json" "$TOKEN" <<'PY' || fail "the key server token is not in the keys file"
 import json, sys
-h = json.load(open(sys.argv[1])).get("server_headers", {})
-assert h.get("CF-Access-Client-Id") == sys.argv[2] and h.get("CF-Access-Client-Secret") == sys.argv[3], h.keys()
+assert json.load(open(sys.argv[1])).get("server_token") == sys.argv[2]
 PY
-grep -q "$TOK_SECRET" "$APP/iris.json" "$APP/data/logs/iris.log" && fail "the key server token leaked into the config or the log"
-[ "$(status_field $PORT 'r.get("service_token")')" = set ] || fail "key status does not say the token is set"
-curl -fs "http://127.0.0.1:$PORT/keys/status" | grep -q "$TOK_SECRET" && fail "key status shows the token"
-pass "key server token saved in the keys file (mode 600), kept out of iris.json, the log and the dashboard"
+grep -q "$TOKEN" "$APP/iris.json" "$APP/data/logs/iris.log" && fail "the key server token leaked into the config or the log"
+[ "$(status_field $PORT 'r.get("key_server_token")')" = set ] || fail "key status does not say the token is set"
+curl -fs "http://127.0.0.1:$PORT/keys/status" | grep -q "$TOKEN" && fail "key status shows the token"
+grep -q "$TOKEN" "$WORK/keyserver.log" && fail "the key server logged the token"
+pass "key server token (required mode) saved in the keys file (mode 600), kept out of iris.json, both logs and the dashboard"
 origin=$(status_field $PORT 'r["origin"]')
 case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come from the server: $origin" ;; esac
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="openrouter"][0]["slots"][0]["state"]')" = in_use ] || fail "openrouter slot 1 not in use"

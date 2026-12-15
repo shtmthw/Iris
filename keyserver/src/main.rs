@@ -1,12 +1,16 @@
 //! keyserver --file <path> [--listen 127.0.0.1:8790] [--path /keys] [--allow-non-loopback]
 //! keyserver --check --file <path>
 //! keyserver --version
+//!
+//! Environment (HOSTING.md 2.8): KEYSERVER_TOKEN, the bearer token key
+//! requests must carry, and KEYSERVER_TOKEN_MODE = off | optional | required
+//! (default off). The token is never in the key file: that file is served.
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use keyserver::{Server, check, file, http::Fixed};
+use keyserver::{MIN_TOKEN_LEN, Server, TokenMode, check, file, http::Fixed, valid_token};
 
 const USAGE: &str = "usage: keyserver --file <path> [--listen 127.0.0.1:8790] [--path /keys] [--allow-non-loopback]\n       keyserver --check --file <path>\n       keyserver --version";
 
@@ -89,6 +93,38 @@ fn main() -> ExitCode {
         };
     }
 
+    // 0. The bearer token and its mode.
+    let mode_s = std::env::var("KEYSERVER_TOKEN_MODE").unwrap_or_default();
+    let Some(mode) = TokenMode::parse(mode_s.trim()) else {
+        eprintln!("keyserver: KEYSERVER_TOKEN_MODE must be off, optional or required");
+        return ExitCode::from(2);
+    };
+    let token = std::env::var("KEYSERVER_TOKEN")
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    match (&token, mode) {
+        (Some(t), _) if !valid_token(t) => {
+            eprintln!(
+                "keyserver: KEYSERVER_TOKEN must be at least {MIN_TOKEN_LEN} printable characters with no spaces (openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+            );
+            return ExitCode::from(2);
+        }
+        (None, TokenMode::Optional | TokenMode::Required) => {
+            eprintln!(
+                "keyserver: KEYSERVER_TOKEN_MODE is {} but KEYSERVER_TOKEN is not set",
+                mode.as_str()
+            );
+            return ExitCode::from(2);
+        }
+        (Some(_), TokenMode::Off) => {
+            eprintln!(
+                "keyserver: warning: KEYSERVER_TOKEN is set but KEYSERVER_TOKEN_MODE is off; the token is not checked"
+            );
+        }
+        _ => {}
+    }
+
     // 1. Read and check the file: with nothing good to serve, stop.
     let doc = match file::Doc::load(&path) {
         Ok(d) => d,
@@ -125,19 +161,22 @@ fn main() -> ExitCode {
         }
     };
     eprintln!(
-        "keyserver {}: serving {} on {addr}",
+        "keyserver {}: serving {} on {addr}, token {}",
         env!("CARGO_PKG_VERSION"),
         if args.path == "/keys" {
             "/keys"
         } else {
             "a custom path"
-        }
+        },
+        mode.as_str()
     );
     let mut server = Server {
         doc,
         hide_path: args.path != "/keys",
         key_path: args.path,
         fixed: Fixed::new(),
+        token: token.map(String::into_bytes),
+        mode,
     };
     server.serve(&listener);
     ExitCode::SUCCESS

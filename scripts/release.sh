@@ -24,6 +24,8 @@ for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
 done
 cd ..
 cp install/install.sh install/install.ps1 "$dist/"
+# The hosted VM's installer fetches these from the release (HOSTING.md 5.4).
+cp deploy/install-vm.sh deploy/check.sh deploy/iris.service iris/iris.hosted.example.json "$dist/"
 (cd "$dist" && sha256sum ./* > SHA256SUMS)
 
 git push origin HEAD

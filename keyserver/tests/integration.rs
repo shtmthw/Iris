@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use keyserver::{Server, file::Doc, http::Fixed};
+use keyserver::{Server, TokenMode, file::Doc, http::Fixed, token_eq};
 
 const DOC: &str = r#"{"version": 1, "keys": {"pexels": ["p1", "p2", ""], "youtube": ["y"]}}"#;
 
@@ -16,6 +16,10 @@ struct Env {
 }
 
 fn start(name: &str, key_path: &str) -> Env {
+    start_with(name, key_path, None, TokenMode::Off)
+}
+
+fn start_with(name: &str, key_path: &str, token: Option<&str>, mode: TokenMode) -> Env {
     let dir = std::env::temp_dir().join(format!("keyserver-test-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("keys.json");
@@ -28,6 +32,8 @@ fn start(name: &str, key_path: &str) -> Env {
         key_path: key_path.into(),
         fixed: Fixed::new(),
         hide_path: key_path != "/keys",
+        token: token.map(|t| t.as_bytes().to_vec()),
+        mode,
     };
     thread::spawn(move || server.serve(&listener));
     Env { addr, file }
@@ -170,4 +176,84 @@ fn edits_are_served_and_broken_files_are_not() {
     let v3 = r#"{"version":1,"keys":{}}"#;
     std::fs::write(&e.file, v3).unwrap();
     assert_eq!(get(&e.addr, "/keys").1, v3.as_bytes());
+}
+
+const TOKEN: &str = "Zx3v-kq9_TT0b1mXy2LpQ8rS7uVwA4cDeF5gH6jK7lM";
+
+fn get_auth(addr: &str, path: &str, auth: Option<&str>) -> (String, Vec<u8>) {
+    let h = auth
+        .map(|a| format!("Authorization: {a}\r\n"))
+        .unwrap_or_default();
+    send(
+        addr,
+        format!("GET {path} HTTP/1.1\r\nHost: keys.example.com\r\n{h}\r\n").as_bytes(),
+    )
+}
+
+/// HOSTING.md 2.8: off, optional and required; a refused key request is
+/// byte for byte the 404 of an unknown path.
+#[test]
+fn token_modes() {
+    let unknown = get_auth(&start("tok-ref", "/k-ab12").addr, "/nope", None);
+    let bearer = format!("Bearer {TOKEN}");
+    let wrong = format!("Bearer {}x", &TOKEN[..TOKEN.len() - 1]);
+    let cases: [(TokenMode, Option<&str>, bool); 12] = [
+        (TokenMode::Off, None, true),
+        (TokenMode::Off, Some("Bearer whatever"), true),
+        (TokenMode::Optional, None, true),
+        (TokenMode::Optional, Some(&bearer), true),
+        (TokenMode::Optional, Some(&wrong), false),
+        (TokenMode::Optional, Some("Basic dXNlcjpwYXNz"), false),
+        (TokenMode::Required, None, false),
+        (TokenMode::Required, Some(&bearer), true),
+        (TokenMode::Required, Some(&wrong), false),
+        (TokenMode::Required, Some("Bearer short"), false),
+        (TokenMode::Required, Some(&format!("bearer {TOKEN}")), true),
+        (
+            TokenMode::Required,
+            Some(&format!("Bearer {TOKEN}extra")),
+            false,
+        ),
+    ];
+    for (i, (mode, auth, ok)) in cases.into_iter().enumerate() {
+        let e = start_with(&format!("tok-{i}"), "/k-ab12", Some(TOKEN), mode);
+        let (head, body) = get_auth(&e.addr, "/k-ab12", auth);
+        if ok {
+            assert!(head.starts_with("HTTP/1.1 200"), "case {i}: {head}");
+            assert_eq!(body, DOC.as_bytes(), "case {i}");
+        } else {
+            assert_eq!(
+                (&head, &body),
+                (&unknown.0, &unknown.1),
+                "case {i}: refusal differs from an unknown path"
+            );
+        }
+    }
+    // Other methods on the key path are 404 too without the token.
+    let e = start_with("tok-post", "/k-ab12", Some(TOKEN), TokenMode::Required);
+    let (head, _) = send(
+        &e.addr,
+        b"POST /k-ab12 HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+    );
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    // Health stays open.
+    assert!(
+        get_auth(&e.addr, "/healthz", None)
+            .0
+            .starts_with("HTTP/1.1 200")
+    );
+}
+
+#[test]
+fn token_compare() {
+    let t = TOKEN.as_bytes();
+    assert!(token_eq(t, t));
+    assert!(!token_eq(&t[..t.len() - 1], t));
+    assert!(!token_eq(b"", t));
+    let mut longer = t.to_vec();
+    longer.push(b'x');
+    assert!(!token_eq(&longer, t));
+    let mut flipped = t.to_vec();
+    flipped[0] ^= 1;
+    assert!(!token_eq(&flipped, t));
 }

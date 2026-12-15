@@ -5,7 +5,7 @@
 //	Iris check -config iris.json   (validate the config and exit; used by the installers)
 //	Iris supervise -config iris.json   (run serve and restart it whenever it exits; the Windows installer uses it)
 //	Iris keyserver-token -config iris.json [-keys keys.json]
-//	    (write IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET into the keys file; the installers use it)
+//	    (write IRIS_KEYSERVER_TOKEN into the keys file; the installers use it)
 //
 // API keys come from the key server (keys.server_url), else the keys file
 // (-keys, IRIS_KEYS_FILE, keys.file, or ~/.config/iris/keys.json),
@@ -94,6 +94,7 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	if err != nil {
 		return err
 	}
+	cfg.ApplyEnv(os.Getenv)
 	warnings, err := cfg.Validate()
 	if err != nil {
 		return err
@@ -109,9 +110,10 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	log := slog.New(keys.NewRedactingHandler(slog.NewJSONHandler(io.MultiWriter(rot, os.Stderr), nil), red))
 	slog.SetDefault(log)
 	reg, loader := setup.Keys(&cfg, keysPath, log)
-	// The key server's access token is redacted along with the keys
-	// (HOSTING.md 2.8), before the first log line.
-	reg.OnReload(func(values []string) { red.Set(append(values, loader.HeaderValues()...)) })
+	// The key server's bearer token is redacted along with the keys
+	// (HOSTING.md 2.8), before the first log line. So is the key server
+	// URL, whose path is secret.
+	reg.OnReload(func(values []string) { red.Set(append(append(values, loader.TokenValues()...), cfg.Keys.ServerURL)) })
 	for _, w := range warnings {
 		log.Warn("config: " + w)
 	}
@@ -262,6 +264,7 @@ func check(cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	cfg.ApplyEnv(os.Getenv)
 	warnings, err := cfg.Validate()
 	for _, w := range warnings {
 		fmt.Println("warning:", w)
@@ -273,19 +276,19 @@ func check(cfgPath string) error {
 	return nil
 }
 
-// keyserverToken writes the key server's access token from
-// IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET into the keys
-// file's "server_headers" (mode 0600), keeping the rest of the file
-// (HOSTING.md 2.8, 6). The values are read from the environment, so they
-// never appear in a process list.
+// keyserverToken writes the key server's bearer token from
+// IRIS_KEYSERVER_TOKEN into the keys file's "server_token" (mode 0600),
+// keeping the rest of the file (HOSTING.md 2.8, 6). The value is read from
+// the environment, so it never appears in a process list.
 func keyserverToken(cfgPath, keysPath string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
 	}
-	id, secret := os.Getenv(keys.EnvClientID), os.Getenv(keys.EnvClientSecret)
-	if id == "" || secret == "" {
-		return fmt.Errorf("set %s and %s", keys.EnvClientID, keys.EnvClientSecret)
+	cfg.ApplyEnv(os.Getenv)
+	tok := os.Getenv(keys.EnvToken)
+	if tok == "" {
+		return fmt.Errorf("set %s", keys.EnvToken)
 	}
 	file := keysPath
 	if file == "" {
@@ -294,7 +297,7 @@ func keyserverToken(cfgPath, keysPath string) error {
 	if file == "" {
 		file = keys.DefaultFile()
 	}
-	if err := keys.SetServerHeaders(file, map[string]string{keys.HeaderClientID: id, keys.HeaderSecret: secret}); err != nil {
+	if err := keys.SetServerToken(file, tok); err != nil {
 		return err
 	}
 	fmt.Println("key server token saved in", file)

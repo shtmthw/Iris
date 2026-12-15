@@ -61,7 +61,7 @@ type Hosting struct {
 	PublicHost   string     // bare hostname behind Cloudflare Tunnel; "" = none
 	PublicScheme string     // "https" unless set
 	Audit        *audit.Log // nil = no audit log
-	// TokenSet reports whether the key server's access token is configured;
+	// TokenSet reports whether the key server's bearer token is configured;
 	// nil = no line on the key status panel.
 	TokenSet func() bool
 }
@@ -395,9 +395,9 @@ func keyState(st keys.SlotStatus) string {
 type KeyReport struct {
 	Origin   string          `json:"origin"`
 	Services []ServiceStatus `json:"services"`
-	// ServiceToken is "set" or "not set": whether the key server's access
+	// KeyServerToken is "set" or "not set": whether the key server's bearer
 	// token is configured (HOSTING.md 2.8). Never any of its value.
-	ServiceToken string `json:"service_token,omitempty"`
+	KeyServerToken string `json:"key_server_token,omitempty"`
 }
 
 // ServiceStatus is one service's slots.
@@ -414,9 +414,9 @@ func (s *Server) keyReport() *KeyReport {
 	}
 	r := &KeyReport{Origin: reg.Origin().Describe()}
 	if s.h.TokenSet != nil {
-		r.ServiceToken = "not set"
+		r.KeyServerToken = "not set"
 		if s.h.TokenSet() {
-			r.ServiceToken = "set"
+			r.KeyServerToken = "set"
 		}
 	}
 	for _, svc := range keys.Services {

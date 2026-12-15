@@ -11,10 +11,63 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use file::Doc;
-use http::{Fixed, Method, Response};
+use http::{Auth, Fixed, Method, Response};
 
 /// Read and write timeout per connection.
 pub const IO_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The bearer token rollout mode (HOSTING.md 2.8): `KEYSERVER_TOKEN_MODE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TokenMode {
+    /// No check [DEFAULT].
+    #[default]
+    Off,
+    /// A correct token or none is accepted; a wrong one is refused.
+    Optional,
+    /// Only the correct token is accepted.
+    Required,
+}
+
+impl TokenMode {
+    pub fn parse(s: &str) -> Option<TokenMode> {
+        match s {
+            "" | "off" => Some(TokenMode::Off),
+            "optional" => Some(TokenMode::Optional),
+            "required" => Some(TokenMode::Required),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TokenMode::Off => "off",
+            TokenMode::Optional => "optional",
+            TokenMode::Required => "required",
+        }
+    }
+}
+
+/// The shortest token accepted: 32 random bytes in base64url are 43
+/// characters, so 32 leaves room for other generators.
+pub const MIN_TOKEN_LEN: usize = 32;
+
+/// Checks a token's shape: at least MIN_TOKEN_LEN printable ASCII
+/// characters, no spaces.
+pub fn valid_token(t: &str) -> bool {
+    t.len() >= MIN_TOKEN_LEN && t.len() <= 1024 && t.bytes().all(|c| c.is_ascii_graphic())
+}
+
+/// Compares a presented token with the expected one in time that depends
+/// only on the expected token's length, never on where they differ.
+pub fn token_eq(given: &[u8], expected: &[u8]) -> bool {
+    let mut diff: u8 = 0;
+    for (i, e) in expected.iter().enumerate() {
+        let g = given.get(i).copied().unwrap_or(0);
+        diff |= std::hint::black_box(g ^ e);
+    }
+    let same_len = std::hint::black_box(given.len() == expected.len());
+    diff == 0 && same_len
+}
 
 /// What the server serves.
 pub struct Server {
@@ -23,6 +76,26 @@ pub struct Server {
     pub fixed: Fixed,
     /// Log the key path as "[key path]" when it is a custom (secret) path.
     pub hide_path: bool,
+    /// The bearer token (`KEYSERVER_TOKEN`); checked unless mode is Off.
+    pub token: Option<Vec<u8>>,
+    pub mode: TokenMode,
+}
+
+impl Server {
+    /// Whether a key request may be answered. A refused one gets the same
+    /// 404 as an unknown path.
+    pub fn authorized(&self, auth: Auth<'_>) -> bool {
+        let ok = |t: &str| match &self.token {
+            Some(want) => token_eq(t.as_bytes(), want),
+            None => false,
+        };
+        match (self.mode, auth) {
+            (TokenMode::Off, _) => true,
+            (TokenMode::Optional, Auth::None) => true,
+            (TokenMode::Optional | TokenMode::Required, Auth::Bearer(t)) => ok(t),
+            _ => false,
+        }
+    }
 }
 
 impl Server {
@@ -66,7 +139,9 @@ impl Server {
             self.answer(&mut stream, None, "-", Answer::BadRequest);
             return;
         };
-        let is_key = req.path == self.key_path;
+        // A key request without the right token is treated as an unknown
+        // path (HOSTING.md 2.8): same 404, same bytes.
+        let is_key = req.path == self.key_path && self.authorized(req.auth);
         let is_health = req.path == "/healthz";
         let a = match (req.method, is_key, is_health) {
             (Method::Get, true, _) => Answer::KeysGet,
@@ -77,7 +152,7 @@ impl Server {
             _ => Answer::NotFound,
         };
         // parse() only accepts printable ASCII targets, so slicing is safe.
-        let path = if is_key && self.hide_path {
+        let path = if req.path == self.key_path && self.hide_path {
             "[key path]"
         } else {
             &req.path[..req.path.len().min(200)]

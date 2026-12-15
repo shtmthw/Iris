@@ -336,7 +336,7 @@ func TestAuditLeads(t *testing.T) {
 
 // HOSTING.md 2.8: the key status shows whether the key server token is set,
 // never any of it.
-func TestKeyStatusServiceToken(t *testing.T) {
+func TestKeyStatusKeyServerToken(t *testing.T) {
 	cfg := config.Default()
 	cfg.OutputRoot = t.TempDir()
 	reg := keys.NewRegistry(keys.Options{})
@@ -345,7 +345,7 @@ func TestKeyStatusServiceToken(t *testing.T) {
 	for _, set := range []bool{true, false} {
 		h := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithHosting(Hosting{TokenSet: func() bool { return set }}).Handler()
 		word := map[bool]string{true: "set", false: "not set"}[set]
-		if w := do(h, "GET", "/keys/status", nil); !strings.Contains(w.Body.String(), `"service_token":"`+word+`"`) {
+		if w := do(h, "GET", "/keys/status", nil); !strings.Contains(w.Body.String(), `"key_server_token":"`+word+`"`) {
 			t.Fatal(w.Body)
 		}
 		if !strings.Contains(do(h, "GET", "/", nil).Body.String(), "Key server token: "+word+".") {
@@ -354,7 +354,7 @@ func TestKeyStatusServiceToken(t *testing.T) {
 	}
 	// No key server: no line.
 	h := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).Handler()
-	if strings.Contains(do(h, "GET", "/keys/status", nil).Body.String(), "service_token") {
+	if strings.Contains(do(h, "GET", "/keys/status", nil).Body.String(), "key_server_token") {
 		t.Fatal("token line without a key server")
 	}
 }

@@ -33,6 +33,25 @@ The unit file here listens on **127.0.0.1:6969** (Matt's choice) and serves `/ke
 
 Teammates don't edit anything. They run the one-line installer (`../install/README.md`) with that URL.
 
+## Bearer token (HOSTING.md 2.8, added 2026-12-15)
+
+Key requests can be made to need `Authorization: Bearer <token>`. A missing or wrong token gets the same 404 as an unknown path. The token lives in `~/.config/iris-keyserver/token.env` (mode 600), never in `keys.json`, which is served to every client:
+
+```
+KEYSERVER_TOKEN=<openssl rand -base64 32 | tr '+/' '-_' | tr -d '='>
+KEYSERVER_TOKEN_MODE=optional
+```
+
+Rollout:
+
+1. Write `token.env` with mode `optional`, add `EnvironmentFile=-%h/.config/iris-keyserver/token.env` under `[Service]` in the installed unit (the repo's `keyserver.service` has it), then `systemctl --user daemon-reload && systemctl --user restart keyserver`. The journal's startup line should end `token optional`. Old clients still work.
+2. Give every client the token: the hosted VM's `/etc/iris/keyserver.env` (`IRIS_KEYSERVER_TOKEN`), Matt's own installs (`IRIS_KEYSERVER_TOKEN=… iris keyserver-token -config <iris.json>`), and the team (`scripts/team-command.sh` reads `token.env` and adds the token to the install command; re-running the installer keeps their clips).
+3. Set `KEYSERVER_TOKEN_MODE=required` and restart.
+
+Optional, no code: a Cloudflare WAF custom rule on the zone that blocks requests for the key server's hostname whose `Authorization` header doesn't start with `Bearer `, so scanners stop at Cloudflare.
+
+The token check added 3.7 KB: the release binary is 334,528 bytes (2026-12-15).
+
 ## Tunnel on anon14none.dpdns.org
 
 Installed on Matt's machine 2026-12-13: `keyserver.service` (user service, linger on) answers on `127.0.0.1:6969` from `~/.config/iris-keyserver/keys.json`. Matt's own `~/iris.json` uses the server URL and falls back to that same file (`keys.file`, `cache_fetched: false`), so it works without the tunnel.

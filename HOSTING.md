@@ -13,7 +13,7 @@ Markers as in `PIPELINE.md`: **MUST** is a requirement; **[DEFAULT]** is a choic
 3. **Every feature is on, on the server**: Find footage, From a script, and Leads.
 4. The **key server stays on Matt's own machine**. Both the VM and the local installs fetch keys from it. All API keys are free tier.
 5. The VM runs **until about $35 of credit has been spent, then terminates itself**.
-6. Accepted from the review: no open inbound ports (Cloudflare Tunnel), a Cloudflare Access service token in front of the key server, a disk janitor, higher concurrency, light global daily caps, and leads enabled only on the server.
+6. Accepted from the review: no open inbound ports (Cloudflare Tunnel), a credential on the key server (a bearer token, 2.8), a disk janitor, higher concurrency, light global daily caps, and leads enabled only on the server.
 
 ### 0.1 What decision 2 means, stated once
 
@@ -35,7 +35,7 @@ teammates' browsers ──https──> Cloudflare (iris.<domain>)
                                   ▼
 Azure VM  ─ cloudflared ──> Iris on 127.0.0.1:8787  (all features on)
           ─ outbound https ──> source APIs, LLM backend, YouTube
-          ─ outbound https ──> key server (Cloudflare Access service token)
+          ─ outbound https ──> key server (bearer token)
                                   │
 Matt's PC ─ keyserver on 127.0.0.1:6969 <── cloudflared (existing tunnel)
 
@@ -133,16 +133,38 @@ The hosted config sets `leads.enabled: true`. Every `LEADS.md` rule still holds.
 
 Leads no longer have statuses, an opt-out list or a footer (removed 2026-12-15, `iris/README.md`), so there is nothing to undo and no sender to configure on the server.
 
-### 2.8 Key server credential
+### 2.8 Key server credential (bearer token)
 
-Add `keys.server_headers` (map, [DEFAULT empty]) for the key server fetch only. The VM sets `CF-Access-Client-Id` and `CF-Access-Client-Secret` from a Cloudflare Access service token. Local installs get the same headers through the installer (the team command writes them into the keys config, mode 0600).
+Changed 2026-12-15: Cloudflare Access service tokens need a Zero Trust organization, and Cloudflare asks for payment details to create one even on the Free plan. Matt has no card, so the credential is a bearer token that the key server checks itself. The effect is the same: a header carries the secret, not the URL.
 
-- The header values are secrets. They MUST be read from the environment (`IRIS_KEYSERVER_CLIENT_ID`, `IRIS_KEYSERVER_CLIENT_SECRET`) or from the keys file, never from `iris.json`.
-- They are added to the redacting log handler. They never appear on the dashboard (`GET /keys/status` shows only "service token: set" or "not set").
+**Key server (`keyserver/`, KEY-SERVER.md):**
 
-On Cloudflare (Matt, once): an Access application on the key server's hostname with a **Service Auth** policy for that token. The secret URL path can stay as a second layer [DEFAULT], or be dropped once the token works.
+- New optional setting `KEYSERVER_TOKEN` (environment, or the key server's existing secrets file; never committed).
+- When it is set, every key request MUST carry `Authorization: Bearer <token>`. A missing or wrong token gets the same 404 as an unknown path, so it reveals nothing. Compare in constant time (`subtle` or `constant_time_eq`).
+- The token never appears in a log line.
+- Generate it with at least 32 random bytes, base64url (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`).
+- **Rollout mode:** `KEYSERVER_TOKEN_MODE` = `off` | `optional` | `required` [DEFAULT `off`].
+  - `optional`: a correct token is accepted, and so is a request without one. A wrong token is refused.
+  - `required`: only requests with the correct token are accepted.
+
+  This lets Matt update every client before enforcing it.
+- The secret URL path stays as a second layer [DEFAULT].
+
+**Iris:**
+
+- Add `keys.server_token`, read **only** from the environment (`IRIS_KEYSERVER_TOKEN`) or from the keys file, never from `iris.json`. When set, the key server fetch sends `Authorization: Bearer <token>`, and only that fetch.
+- The value is added to the redacting log handler. `GET /keys/status` shows only "key server token: set" or "not set".
+- Local installs get the token through the installer: the team command writes it into the keys config, mode 0600.
+
+**Rollout (Matt):**
+
+1. Deploy the key server with `KEYSERVER_TOKEN` set and mode `optional`.
+2. Update the VM (`/etc/iris/keyserver.env`) and every local install, using the new installer or by hand.
+3. Switch the key server to `required`.
 
 This is a credential between machines only. No person types anything (decision 2 is about the website).
+
+**Optional extra, no code:** a Cloudflare WAF custom rule on the zone (the Free plan includes a few): if the hostname is the key server's and the `Authorization` header doesn't start with `Bearer `, then Block. This stops random scanners at Cloudflare before they reach Matt's PC.
 
 ### 2.9 Concurrency on the server
 
@@ -220,15 +242,17 @@ When `iris-rg` is deleted, everything on the VM is gone, including requests, scr
 
 ### 5.1 VM
 
+As deployed by Matt (2026-12-15):
+
 | Setting | Value |
 |---|---|
 | Image | Ubuntu Server 24.04 LTS |
-| Size | Standard_B2s (2 vCPU, 4 GiB) [DEFAULT] |
-| Disk | Standard SSD, 64 GiB [DEFAULT] |
-| Region | close to the US team, e.g. East US [DEFAULT] |
+| Size | Standard_B2ls_v2 (2 vCPU, 4 GiB) |
+| Disk | Standard SSD, 64 GiB |
+| Region | Japan East |
 | Auto-shutdown | off (it's a server) |
 
-Price these in the Azure pricing calculator before deploying [CONFIRM]. As an order of magnitude, a B2s with a small SSD costs roughly $1 a day, so $35 lasts about a month. Outbound data (clip downloads by the team) is free up to Azure's monthly allowance [CONFIRM the current figure].
+Price these in the Azure pricing calculator [CONFIRM]. As an order of magnitude, a 2-vCPU burstable VM with a small SSD costs roughly $1 a day, so $35 lasts about a month. Outbound data (clip downloads by the team) is free up to Azure's monthly allowance [CONFIRM the current figure].
 
 ### 5.2 Network
 
@@ -237,26 +261,42 @@ Price these in the Azure pricing calculator before deploying [CONFIRM]. As an or
 
 ### 5.3 Admin access (Matt only)
 
-SSH also goes through Cloudflare Tunnel: an SSH hostname, connected with `cloudflared access ssh` and key-only auth (`PasswordAuthentication no`). Port 22 stays closed in the security group. Azure's serial console is the fallback. This is Matt's admin access, not part of the website, so decision 2 doesn't apply to it.
+Azure **Run command** (the VM agent, outbound only) runs the install and update scripts as root. SSH also goes through the Cloudflare Tunnel (the SSH hostname below) with key-only auth (`PasswordAuthentication no`). Port 22 stays closed in the security group. Azure's serial console is the fallback. This is Matt's admin access, not part of the website, so decision 2 doesn't apply to it.
 
 ### 5.4 Install
 
-1. Create the user `iris` with no login shell, and folders `/srv/iris/{input,output,data}` owned by `iris`, mode 0700.
-2. Install `ffmpeg` from Ubuntu (6.1 on 24.04, which the spec was written against) and `cloudflared` from Cloudflare's package repo.
-3. Copy the release binary for `linux-amd64` from the newest GitHub release (the same artifact the installer uses), check its SHA-256 against the release, and install it to `/usr/local/bin/iris`.
-4. Put `/etc/iris/iris.json` (from `iris.hosted.example.json`) and the key server credential in `/etc/iris/keyserver.env` (mode 0600, read by the unit).
-5. Add `deploy/iris.service`, a new systemd unit in the repo:
+Done by cloud-init when the VM was created:
+
+1. `ffmpeg` (6.1 on 24.04, which the spec was written against) and `cloudflared` installed.
+2. The system user `iris` with no login shell; `/srv/iris/{input,output,data}` owned by `iris`, mode 0700; `/etc/iris`.
+
+Done by Matt by hand:
+
+3. **Cloudflare Tunnel, dashboard-managed.** The tunnel is configured in the Cloudflare Zero Trust dashboard and installed on the VM with `cloudflared service install <token>` (no config file on the VM). Its public hostnames are the website (`iris.<domain>`) → `http://127.0.0.1:8787` and the SSH hostname → `ssh://127.0.0.1:22`; anything else gets 404. **HTTP Host Header** is left unset, so cloudflared forwards the original Host [CONFIRM on deploy that `r.Host` is `public_host`].
+4. `/etc/iris/keyserver.env`, mode 0600, owner `root:iris`, read by the unit's `EnvironmentFile` (systemd reads it as root before switching to `iris`):
+
+   ```
+   IRIS_KEYSERVER_URL=https://<key server host>/<secret path>
+   IRIS_KEYSERVER_TOKEN=<the key server's bearer token, 2.8>
+   ```
+
+   `IRIS_KEYSERVER_URL` overrides `keys.server_url`, so the secret URL is not in `iris.json`.
+
+Done by `deploy/install-vm.sh TAG PUBLIC_HOST` (in the repo and attached to every release; run as root through Run command, safe to re-run):
+
+5. Downloads `iris-linux-amd64`, `iris.service`, `check.sh` and `iris.hosted.example.json` from the GitHub release `TAG` and checks each against the release's `SHA256SUMS`. Installs the binary to `/usr/local/bin/iris`.
+6. Writes `/etc/iris/iris.json` from `iris.hosted.example.json` with `public_host` filled in, only if it doesn't exist yet, and checks it with `iris check`. It never creates or prints `keyserver.env`.
+7. Installs `deploy/iris.service`:
    - `User=iris`, `EnvironmentFile=/etc/iris/keyserver.env`, `ExecStart=/usr/local/bin/iris serve -config /etc/iris/iris.json`
    - hardening: `NoNewPrivileges`, `ProtectSystem=strict`, `ReadWritePaths=/srv/iris`, `PrivateTmp`, `ProtectHome`
    - `Restart=on-failure`
-6. Set up `cloudflared` as a service with a named tunnel `iris-web`: an ingress rule `iris.<domain>` → `http://127.0.0.1:8787` and the SSH hostname → `ssh://127.0.0.1:22`, ending with the catch-all `http_status:404`.
-7. Run `deploy/check.sh`, a new script that checks:
+8. Enables and restarts the unit (only when `keyserver.env` exists), waits for Iris on `127.0.0.1:8787`, then runs `deploy/check.sh PUBLIC_HOST`, which checks that:
    - `curl` with `Host: iris.<domain>` gets 200
    - a `POST` without `Origin` gets 403
    - `/robots.txt` disallows everything
-   - nothing listens on a non-loopback address apart from SSH (`ss -tlnp`)
+   - nothing listens on a non-loopback address apart from SSH (`ss -tln`)
 
-**Updating:** download the new release, check its SHA-256, replace the binary, and run `systemctl restart iris`. Running requests are marked `cancelled` on a graceful stop, as now.
+**Updating:** run the same script with the new tag. It replaces the binary, keeps the config and restarts Iris. Running requests are marked `cancelled` on a graceful stop, as now.
 
 ### 5.5 Cloudflare limits [CONFIRM]
 
@@ -270,7 +310,7 @@ SSH also goes through Cloudflare Tunnel: an SSH hostname, connected with `cloudf
 
 Unchanged apart from:
 
-- the key server headers (2.8) added by the team command
+- the key server token (2.8) written by the team command
 - `leads.enabled`, `caps.*`, `retention.*` and `min_free_disk` staying at their local defaults (off or 0)
 
 The installer e2e (`install/test/`) gains a check that the installed config has `leads.enabled: false` and no `public_host`.
@@ -307,7 +347,8 @@ The installer e2e (`install/test/`) gains a check that the installed config has 
   - a script with a running batch untouched
   - `0` = off
 - disk guard with a fake `diskfree`: create refused, download skipped with `disk_low`
-- key server headers: sent on the fetch only, redacted from logs, absent from `/keys/status`, read from the environment or the keys file and refused in `iris.json`
+- key server token: sent as `Authorization: Bearer` on the key fetch only, redacted from logs, absent from `/keys/status`, read from the environment or the keys file and refused in `iris.json`
+- key server (Rust): modes `off`, `optional` and `required`; wrong or missing token gives the same 404 as an unknown path; constant-time compare; token never logged
 - config: `public_host` shape, loopback-only `listen` with `public_host`
 
 **Acceptance criteria:**
@@ -320,7 +361,7 @@ The installer e2e (`install/test/`) gains a check that the installed config has 
 | 4 | Scripts and Leads are fully usable on the server; local installs have Leads off |
 | 5 | Daily caps stop creates at the limit and reset at UTC midnight |
 | 6 | Retention and disk guard keep disk use bounded; nothing running is deleted |
-| 7 | No key, service-token value, email, description or script text appears in `iris.log` or `audit.log` |
+| 7 | No key, key server token, email, description or script text appears in `iris.log` or `audit.log` |
 | 8 | Nothing on the VM listens on a public interface; the security group has no inbound allow rule |
 | 9 | The budget runbook deletes `iris-rg` when tested with **Test action group** |
 | 10 | `go vet ./...` and `go test -race ./...` pass under the memory cap |

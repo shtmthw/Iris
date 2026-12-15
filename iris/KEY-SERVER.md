@@ -70,6 +70,11 @@ keyserver --file <path> [--listen 127.0.0.1:8790] [--path /keys] [--allow-non-lo
 - `--check` validates the file, prints `ok` or the first error with its byte offset, and exits 0 or 1. Use it after editing the file.
 - `--version` prints the version and exits.
 
+Environment (added 2026-12-15, `HOSTING.md` 2.8):
+
+- `KEYSERVER_TOKEN`: a bearer token of at least 32 printable characters (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`). It is never put in the key file, which is served to every client. The installed unit reads it from `~/.config/iris-keyserver/token.env` (mode 600) through `EnvironmentFile`.
+- `KEYSERVER_TOKEN_MODE`: `off` | `optional` | `required` **[DEFAULT `off`]**. `optional` accepts the right token or none and refuses a wrong one; `required` accepts only the right token. A mode other than `off` without a token, or a malformed token, stops the server at startup.
+
 At startup:
 
 1. Read and check the file (section 6). If it fails, exit 1 with the error, since there is nothing good to serve.
@@ -95,6 +100,8 @@ For each connection:
 | GET, HEAD | `/healthz` | `200` with `ok`, for testing the tunnel without fetching keys |
 | other methods | either path | `405` with `Allow: GET, HEAD` |
 | any | anything else | `404` |
+
+With a token mode other than `off`, a request for the key path whose `Authorization: Bearer` token isn't accepted (section 4) is answered as an unknown path: the same `404` bytes, whatever the method. The comparison takes time that depends only on the stored token's length. The standard library has no constant-time compare and the server has no dependencies (section 3), so it is hand-written (`token_eq`) rather than taken from `subtle`. `/healthz` needs no token.
 
 5. Before answering the key path, call `std::fs::metadata` on the file. If its modification time or length has changed since the last load, read and check it again.
    - If it passes, rebuild the response bytes.
@@ -137,7 +144,7 @@ Write one line per request to stderr, which systemd sends to the journal:
 <unix seconds> <CF-Connecting-IP or -> <method> <path> <status> <bytes>
 ```
 
-`CF-Connecting-IP` is the visitor's address as Cloudflare saw it, which shows who has been fetching the keys. No key or file content is ever logged.
+`CF-Connecting-IP` is the visitor's address as Cloudflare saw it, which shows who has been fetching the keys. No key, file content or token is ever logged; the startup line names only the token mode.
 
 ---
 

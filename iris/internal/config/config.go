@@ -165,11 +165,10 @@ type Keys struct {
 	// LocalOnly services take keys only from the keys file or environment,
 	// never from the key server (SOURCES-US-GOV.md 6.3) [DEFAULT empty].
 	LocalOnly []string `json:"local_only"`
-	// ServerHeaders is accepted here only empty: the key server's Cloudflare
-	// Access token is a secret, so it comes from the keys file or
-	// IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET (HOSTING.md
-	// 2.8). Validate refuses any entry.
-	ServerHeaders map[string]string `json:"server_headers,omitempty"`
+	// ServerToken is accepted here only empty: the key server's bearer token
+	// is a secret, so it comes from IRIS_KEYSERVER_TOKEN or the keys file
+	// (HOSTING.md 2.8). Validate refuses any value.
+	ServerToken string `json:"server_token,omitempty"`
 }
 
 // Caps are the whole server's daily limits (HOSTING.md 2.3), counted per
@@ -331,6 +330,19 @@ func Default() Config {
 			sources.DVIDS:           {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
 			sources.NationalArchive: {Every: Duration(time.Second), Burst: 2, Concurrency: 2},
 		},
+	}
+}
+
+// EnvKeyServerURL overrides keys.server_url (HOSTING.md 5.4): on the hosted
+// server the URL, whose path is secret, lives in /etc/iris/keyserver.env
+// beside the access token instead of in iris.json.
+const EnvKeyServerURL = "IRIS_KEYSERVER_URL"
+
+// ApplyEnv applies the environment overrides; getenv is os.Getenv outside
+// tests.
+func (c *Config) ApplyEnv(getenv func(string) string) {
+	if u := strings.TrimSpace(getenv(EnvKeyServerURL)); u != "" {
+		c.Keys.ServerURL = u
 	}
 }
 
@@ -507,8 +519,8 @@ func (c *Config) hostingProblems() []string {
 	default:
 		out = append(out, `public_scheme must be "https" or "http"`)
 	}
-	if len(c.Keys.ServerHeaders) > 0 {
-		out = append(out, "keys.server_headers must not be in the config file: the key server's access token goes in the keys file (server_headers) or in IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET")
+	if c.Keys.ServerToken != "" {
+		out = append(out, "keys.server_token must not be in the config file: the key server token goes in the keys file (server_token) or in IRIS_KEYSERVER_TOKEN")
 	}
 	if c.MinFreeDisk < 0 {
 		out = append(out, "min_free_disk must not be negative")

@@ -28,7 +28,6 @@ func TestRecordRedactsAndPrunes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
 	l.Record(Entry{Route: "POST /api/requests", ID: "req_aaaaaaaaaaaaaaaa", Status: 201, IP: "203.0.113.9", UA: "bot sekret-token-value"})
 	path := filepath.Join(dir, "logs", "audit.log")
 	b, _ := os.ReadFile(path)
@@ -41,6 +40,7 @@ func TestRecordRedactsAndPrunes(t *testing.T) {
 	if strings.Contains(s, "sekret-token-value") {
 		t.Fatal("a secret reached the audit log")
 	}
+	l.Close() // one writer per file, as in Iris (Windows can't rename over an open file)
 	// An old line is pruned, the new one kept, and writing goes on.
 	old := `{"time":"2026-10-01T00:00:00Z","level":"INFO","msg":"audit","route":"DELETE /api/scripts/{id}","id":"req_old"}` + "\n"
 	os.WriteFile(path, append([]byte(old), b...), 0o600)

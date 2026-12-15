@@ -23,8 +23,8 @@
   "clipcut": {"concurrency": 1},
 
   "keys": {
-    "server_url": "https://keys.example.org/k-replace-with-the-secret-path",
-    "file": "/srv/iris/keys/keys.json",
+    "server_url": "",
+    "file": "/srv/iris/data/keys/keys.json",
     "cache_fetched": true,
     "refresh": "10m",
     "source_max_wait": "30s",
