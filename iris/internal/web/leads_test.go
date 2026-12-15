@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/httpx"
 	"github.com/shtmthw/Iris/iris/internal/keys"
@@ -37,6 +38,7 @@ const (
 type leadEnv struct {
 	runID string // the finished run seed attaches its leads to
 	h     http.Handler
+	srv   *Server
 	svc   *leads.Service
 	cfg   *config.Config
 	yt    *youtubetest.Server
@@ -63,7 +65,8 @@ func newLeadEnv(t *testing.T, edit func(*config.Config)) *leadEnv {
 		return fake.Text(`{"channels":[{"cid":"c1","fit":90,"style":"docs","reason":"History."}]}`), nil
 	}}
 	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Model: m, Sources: []request.SourceInfo{
-		{Name: "pexels", Display: "Pexels", Supports: []sources.MediaType{sources.Video}, Enabled: true}}})
+		{Name: "pexels", Display: "Pexels", Supports: []sources.MediaType{sources.Video}, Enabled: true}},
+		Caps: caps.New(cfg.DataRoot, cfg.Caps)})
 	yt := youtubetest.New(t, "YTKEY")
 	yt.Channels[goodCh] = youtubetest.Channel{ID: goodCh, Title: "Good", Uploads: "UUgoodgoodgoodgoodgood00"}
 	yt.Uploads["UUgoodgoodgoodgoodgood00"] = []youtubetest.Upload{}
@@ -79,8 +82,8 @@ func newLeadEnv(t *testing.T, edit func(*config.Config)) *leadEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Shutdown)
-	h := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithLeads(svc).Handler()
-	return &leadEnv{h: h, svc: svc, cfg: &cfg, yt: yt, root: root}
+	srv := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithLeads(svc)
+	return &leadEnv{h: srv.Handler(), srv: srv, svc: svc, cfg: &cfg, yt: yt, root: root}
 }
 
 // doneRun starts a run through the API and waits for it to finish.

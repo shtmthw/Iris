@@ -143,3 +143,20 @@ func NewYorkMonth(t time.Time) string {
 	}
 	return t.In(loc).Format("2006-01")
 }
+
+// Return gives back n units of bucket taken this period, for a create that
+// failed after Take. It never takes a count below 0.
+func (c *Counter) Return(bucket string, n int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := c.period(c.now())
+	period, counts := c.load()
+	if period != cur {
+		return nil // the period rolled over; nothing of it is left to give back
+	}
+	counts[bucket] = max(0, counts[bucket]-n)
+	return c.save(cur, counts)
+}
+
+// UTCDate is the period function for daily limits counted in UTC.
+func UTCDate(t time.Time) string { return t.UTC().Format("2006-01-02") }

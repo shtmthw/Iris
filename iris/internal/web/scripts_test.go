@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/llm"
 	"github.com/shtmthw/Iris/iris/internal/llm/fake"
@@ -27,6 +28,7 @@ const evil = `<script>alert(1)</script>`
 
 type scriptEnv struct {
 	h    http.Handler
+	srv  *Server
 	cfg  *config.Config
 	svc  *script.Service
 	root string
@@ -59,13 +61,14 @@ func newScriptEnvWith(t *testing.T, edit func(*config.Config), extra []map[strin
 		return fake.Text(string(b)), nil
 	}}
 	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Model: m, Sources: []request.SourceInfo{
-		{Name: "pexels", Display: "Pexels", Supports: []sources.MediaType{sources.Video, sources.Image}, Enabled: true}}})
+		{Name: "pexels", Display: "Pexels", Supports: []sources.MediaType{sources.Video, sources.Image}, Enabled: true}},
+		Caps: caps.New(cfg.DataRoot, cfg.Caps), Assets: store.NewAssetStore(cfg.DataRoot)})
 	cfg.DefaultSources = map[sources.MediaType][]string{sources.Video: {"pexels"}, sources.Image: {"pexels"}}
 	svc := script.New(script.Options{DataRoot: cfg.DataRoot, OutputRoot: cfg.OutputRoot, Topics: cfg.Topics, Model: m, Submit: p})
 	svc.Start()
 	t.Cleanup(svc.Shutdown)
-	h := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithScripts(svc).Handler()
-	return &scriptEnv{h: h, cfg: &cfg, svc: svc, root: root}
+	srv := New(p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithScripts(svc)
+	return &scriptEnv{h: srv.Handler(), srv: srv, cfg: &cfg, svc: svc, root: root}
 }
 
 var origin = map[string]string{"Origin": "http://127.0.0.1:8787"}

@@ -35,6 +35,7 @@ type fakeSubmit struct {
 	n       int
 	unavail string // when set, Available says no with this message
 	cooling time.Time
+	refuse  error // when set, SubmitFrom creates nothing and returns it
 }
 
 func (f *fakeSubmit) LLMCoolingUntil() time.Time {
@@ -54,6 +55,9 @@ func (f *fakeSubmit) Check(request.Form) request.FieldErrors {
 func (f *fakeSubmit) SubmitFrom(form request.Form, o *request.Origin) (string, request.FieldErrors, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.refuse != nil {
+		return "", nil, f.refuse
+	}
 	f.n++
 	f.forms = append(f.forms, form)
 	f.origins = append(f.origins, o)

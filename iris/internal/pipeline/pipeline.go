@@ -18,7 +18,9 @@ import (
 	"time"
 
 	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/config"
+	"github.com/shtmthw/Iris/iris/internal/diskfree"
 	"github.com/shtmthw/Iris/iris/internal/fetch"
 	"github.com/shtmthw/Iris/iris/internal/httpx"
 	"github.com/shtmthw/Iris/iris/internal/keys"
@@ -48,6 +50,10 @@ type Deps struct {
 	Assets     *store.AssetStore
 	Downloader *httpx.Downloader
 	Log        *slog.Logger
+	// Caps and Disk are the hosted server's safeguards (HOSTING.md 2.3,
+	// 2.6); nil means no cap and no disk check, as on a local install.
+	Caps *caps.Caps
+	Disk *diskfree.Guard
 }
 
 // Pipeline queues and runs requests.
@@ -64,8 +70,17 @@ type Pipeline struct {
 	wg        sync.WaitGroup
 	stop      context.CancelFunc
 	baseCtx   context.Context
-	daily     []func(context.Context) // extra daily janitors (the lead refresh)
+	daily     []func(context.Context)            // extra daily janitors (the lead refresh)
+	hourly    []func(context.Context, time.Time) // extra hourly janitors (retention of scripts and niche files)
+	now       func() time.Time                   // the janitors' clock; tests replace it
 }
+
+// AddHourly adds a job to the hourly janitor pass (HOSTING.md 2.5). Call it
+// before Janitors starts.
+func (p *Pipeline) AddHourly(f func(context.Context, time.Time)) { p.hourly = append(p.hourly, f) }
+
+// SetClock replaces the janitors' clock, for tests.
+func (p *Pipeline) SetClock(now func() time.Time) { p.now = now }
 
 // AddDaily adds a job to the daily janitor pass (LEADS.md 8.2: the lead
 // refresh). Call it before Janitors starts.
@@ -73,6 +88,10 @@ func (p *Pipeline) AddDaily(f func(context.Context)) { p.daily = append(p.daily,
 
 // ErrUnavailable is returned by Submit when no LLM backend is usable.
 var ErrUnavailable = errors.New("Iris is not accepting requests")
+
+// ErrDiskLow is returned by Submit when a root's filesystem is below
+// min_free_disk (HOSTING.md 2.6). Its text is shown to users.
+var ErrDiskLow = diskfree.ErrLow
 
 // New builds a pipeline. Call SetClipcut before Start, and give clipcut
 // OnClip as its Config.OnClip.
@@ -82,7 +101,7 @@ func New(d Deps) *Pipeline {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Pipeline{d: d, log: d.Log, runs: map[string]*run{}, queue: make(chan string, 1024),
-		cancelled: map[string]bool{}, stop: cancel, baseCtx: ctx}
+		cancelled: map[string]bool{}, stop: cancel, baseCtx: ctx, now: time.Now}
 }
 
 // SetClipcut connects the clipcut service (which needs OnClip at construction).
@@ -94,7 +113,7 @@ func (p *Pipeline) SetClipcut(c Clipcut) {
 		InputRoot: cfg.InputRoot, OutputRoot: cfg.OutputRoot,
 		VideoMaxBytes: cfg.VideoBytesCap(), ImageMaxBytes: cfg.MaxImageBytes, MaxImagePixels: cfg.MaxImagePixels,
 		TargetShortSide: cfg.TargetShortSide, MaxSourceDuration: cfg.MaxSourceDuration, ThumbSize: cfg.ThumbSize,
-		Log: p.d.Log,
+		Log: p.d.Log, DiskLow: p.d.Disk.Low,
 	}
 }
 
@@ -240,9 +259,16 @@ func (p *Pipeline) SubmitFrom(f request.Form, origin *request.Origin) (string, r
 	if ferrs != nil {
 		return "", ferrs, nil
 	}
+	if p.d.Disk.Low() {
+		return "", nil, ErrDiskLow
+	}
+	if err := p.d.Caps.Take(caps.Requests); err != nil {
+		return "", nil, err
+	}
 	req.Origin = origin
 	r, err := p.newRun(req)
 	if err != nil {
+		p.d.Caps.Return(caps.Requests)
 		return "", nil, err
 	}
 	if len(f.Sources) == 0 {
@@ -268,10 +294,14 @@ func (p *Pipeline) SubmitFrom(f request.Form, origin *request.Origin) (string, r
 	select {
 	case p.queue <- req.ID:
 	default:
+		p.d.Caps.Return(caps.Requests)
 		return "", nil, errors.New("queue full")
 	}
 	return req.ID, nil, nil
 }
+
+// Caps returns the server's daily caps, or nil.
+func (p *Pipeline) Caps() *caps.Caps { return p.d.Caps }
 
 // Run executes one request synchronously (the CLI's run command).
 func (p *Pipeline) Run(ctx context.Context, f request.Form) (string, request.FieldErrors, error) {
@@ -492,6 +522,7 @@ func (p *Pipeline) Janitors(ctx context.Context, cache *httpx.Cache) {
 		}
 	}
 	purge()
+	p.Hourly(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -500,6 +531,7 @@ func (p *Pipeline) Janitors(ctx context.Context, cache *httpx.Cache) {
 			if cache != nil {
 				cache.Sweep()
 			}
+			p.Hourly(ctx)
 		case <-daily.C:
 			purge()
 		case <-sync.C:

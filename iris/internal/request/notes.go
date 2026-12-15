@@ -51,6 +51,7 @@ const (
 	CodeDVIDSUpdated       = "dvids_updated"        // DVIDS changed a used video's title or credits
 	CodeNARAUnexpectedHost = "nara_unexpected_host" // a NARA file is on a host not in DownloadHosts
 	CodeSourceBadResponse  = "source_bad_response"  // a source answered with something other than its JSON
+	CodeDiskLow            = "disk_low"             // a download skipped: the disk is below min_free_disk (HOSTING.md 2.6)
 	// TOPICS.md 10: scripts share the note list.
 	CodeUnsupportedFile      = "unsupported_file"       // upload type not readable, or bytes don't match the extension
 	CodeUnreadableFile       = "unreadable_file"        // parser failed, ZIP or XML limits hit

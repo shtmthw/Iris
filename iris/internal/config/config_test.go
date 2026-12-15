@@ -201,8 +201,9 @@ func TestExampleConfigLeadsOff(t *testing.T) {
 	}
 }
 
-// LEADA.md A4: the hosted example turns leads on; everything else matches
-// the local example, which keeps them off.
+// LEADA.md A4 and HOSTING.md 3: the hosted example turns leads on and sets
+// the hosting fields; everything else matches the local example, which
+// keeps them off.
 func TestHostedExampleConfigLeadsOn(t *testing.T) {
 	h, err := Load(filepath.Join("..", "..", "iris.hosted.example.json"))
 	if err != nil {
@@ -213,7 +214,11 @@ func TestHostedExampleConfigLeadsOn(t *testing.T) {
 	}
 	l, _ := Load(filepath.Join("..", "..", "iris.example.json"))
 	h.Leads.Enabled = false
+	h.InputRoot, h.OutputRoot, h.DataRoot = l.InputRoot, l.OutputRoot, l.DataRoot
+	h.PublicHost, h.MinFreeDisk, h.Caps, h.Retention = l.PublicHost, l.MinFreeDisk, l.Caps, l.Retention
+	h.MaxConcurrentRequests, h.CutConcurrency, h.FetchConcurrency, h.Clipcut.Concurrency = l.MaxConcurrentRequests, l.CutConcurrency, l.FetchConcurrency, l.Clipcut.Concurrency
+	h.Keys.ServerURL, h.Keys.File = l.Keys.ServerURL, l.Keys.File
 	if !reflect.DeepEqual(h, l) {
-		t.Fatal("the hosted example differs from the local one by more than leads.enabled")
+		t.Fatalf("the hosted example differs from the local one by more than HOSTING.md 3 lists:\nhosted %+v\nlocal  %+v", h, l)
 	}
 }

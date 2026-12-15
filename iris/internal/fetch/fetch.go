@@ -40,6 +40,7 @@ const (
 	ReasonUnexpectedHost  = sources.ReasonUnexpectedHost
 	ReasonPostResolve     = sources.ReasonPostResolve
 	ReasonThirdParty      = "third_party_check" // = licence.ReasonThirdParty, found only at Resolve
+	ReasonDiskLow         = "disk_low"          // a root's filesystem is below min_free_disk (HOSTING.md 2.6)
 )
 
 // DropError means this candidate can't be used; fetch the next one.
@@ -66,6 +67,9 @@ type Fetcher struct {
 	MaxSourceDuration float64
 	ThumbSize         int
 	Log               *slog.Logger // optional; download-notice failures are logged here
+	// DiskLow, when set, is checked before each download; true skips the
+	// candidate with ReasonDiskLow (HOSTING.md 2.6).
+	DiskLow func() bool
 }
 
 // notify sends the source's download notice (Unsplash, Coverr), if it has
@@ -183,6 +187,9 @@ func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.A
 	src := c.Source
 	if c.Source == sources.Commons {
 		src = "wikimedia_commons_media"
+	}
+	if f.DiskLow != nil && f.DiskLow() {
+		return httpx.Result{}, -1, drop(ReasonDiskLow, "")
 	}
 	var last error
 	for i, r := range rs {

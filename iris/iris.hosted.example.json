@@ -1,8 +1,17 @@
 {
-  "input_root": "/srv/iris/in",
-  "output_root": "/srv/iris/out",
+  "input_root": "/srv/iris/input",
+  "output_root": "/srv/iris/output",
   "data_root": "/srv/iris/data",
   "listen": "127.0.0.1:8787",
+  "public_host": "iris.example.org",
+  "public_scheme": "https",
+
+  "max_concurrent_requests": 2,
+  "cut_concurrency": 1,
+  "fetch_concurrency": 2,
+  "min_free_disk": 8000000000,
+  "caps": {"requests_per_day": 80, "scripts_per_day": 20, "lead_runs_per_day": 10, "niche_files_per_day": 10},
+  "retention": {"source_videos": "48h", "requests": "336h", "scripts": "720h", "niche_files": "720h"},
 
   "contact_url": "https://example.org/replace-with-a-contact-page",
   "contact_email": "replace-me@example.org",
@@ -11,9 +20,11 @@
   "keep_unknown_licence_videos": false,
   "disabled_sources": ["europeana"],
 
+  "clipcut": {"concurrency": 1},
+
   "keys": {
-    "server_url": "https://keys.example.com/keys",
-    "file": "",
+    "server_url": "https://keys.example.org/k-replace-with-the-secret-path",
+    "file": "/srv/iris/keys/keys.json",
     "cache_fetched": true,
     "refresh": "10m",
     "source_max_wait": "30s",

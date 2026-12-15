@@ -1,1 +1,1 @@
-{{define "footer"}}{{with .NARANotice}}<footer class="site-foot"><div class="wrap"><p>{{.}}</p></div></footer>{{end}}{{end}}
+{{define "footer"}}{{if or .NARANotice .CapsLeft}}<footer class="site-foot"><div class="wrap">{{with .CapsLeft}}<p class="caps-left">Left today on this server: {{range $i, $c := .}}{{if $i}}, {{end}}{{$c.Left}} of {{$c.Limit}} {{$c.Noun}}{{end}}. The counts reset at 00:00 UTC.</p>{{end}}{{with .NARANotice}}<p>{{.}}</p>{{end}}</div></footer>{{end}}{{end}}

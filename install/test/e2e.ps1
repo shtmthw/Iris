@@ -110,7 +110,9 @@ WaitFor 10 'port blocker listening' { $c = New-Object Net.Sockets.TcpClient; $c.
 Pass '47812 is in use'
 
 Step 'Install'
-$r = InstallIris @($Server)
+# A fake Cloudflare Access token (HOSTING.md 2.8): the quick tunnel ignores it.
+$TokId = 'e2e-client-id.access'; $TokSecret = 'e2e-client-secret-0123456789'
+$r = InstallIris @($Server, $TokId, $TokSecret)
 if ($r.Code -ne 0) { Fail 'installer exited non-zero' }
 if ($r.Log -notmatch 'dashboard on port 47813') { Fail 'installer did not move to port 47813' }
 $Port = 47813
@@ -132,12 +134,22 @@ if (-not ($cfg.keep_unknown_licence_videos -and $cfg.keep_unknown_licence_images
 if (-not $cfg.client_mode -or @($cfg.disabled_sources).Count -ne 0) { Fail 'sources/client mode differ' }
 if ($cfg.form.clip_max -ne 15 -or $cfg.form.image_max_results -ne 5) { Fail 'form defaults differ' }
 if ($cfg.leads -and $cfg.leads.enabled) { Fail 'leads must stay off in team installs (LEADS.md 2)' }
-Pass "config keeps unlicensed videos and images, with Matt's form defaults; leads off"
+if ($cfg.public_host) { Fail 'team installs must not set public_host (HOSTING.md 6)' }
+if ($cfg.keys.server_headers) { Fail 'the key server token must not be in iris.json' }
+Pass "config keeps unlicensed videos and images, with Matt's form defaults; leads off; no public_host"
+$kdoc = Get-Content (Join-Path $App 'keys.json') -Raw | ConvertFrom-Json
+if ($kdoc.server_headers.'CF-Access-Client-Id' -ne $TokId -or $kdoc.server_headers.'CF-Access-Client-Secret' -ne $TokSecret) { Fail 'the key server token is not in the keys file' }
+if ((Get-Content (Join-Path $App 'iris.json') -Raw).Contains($TokSecret)) { Fail 'the key server token is in iris.json' }
 $st = Status $Port
 if ($st.origin -notlike 'Keys from the key server*') { Fail "keys did not come from the server: $($st.origin)" }
 if ((Slot $st 'openrouter' 0) -ne 'in_use') { Fail 'openrouter slot 1 not in use' }
 if ((Slot $st 'pixabay' 1) -ne 'ready') { Fail 'pixabay slot 2 not ready' }
 Pass "keys loaded from the key server ($($st.origin))"
+if ($st.service_token -ne 'set') { Fail 'key status does not say the token is set' }
+if ((Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/keys/status").Content.Contains($TokSecret)) { Fail 'key status shows the token' }
+$logText = Get-Content (Join-Path $App 'data\logs\iris.log') -Raw -ErrorAction SilentlyContinue
+if ($logText -and $logText.Contains($TokSecret)) { Fail 'the key server token is in the log' }
+Pass 'key server token saved in the keys file, kept out of iris.json, the log and the dashboard'
 $page = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/").Content
 if ($page -notmatch 'Find footage') { Fail 'form page missing' }
 if ($page -match 'class="banner" role="alert"') { Fail 'form page says new requests are unavailable' }

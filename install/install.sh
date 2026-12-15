@@ -1,7 +1,11 @@
 #!/bin/sh
 # Iris (Iris) installer for Linux and macOS.
 #
-#   curl -fsSL https://github.com/shtmthw/Iris/releases/latest/download/install.sh | sh -s -- '<key server URL>'
+#   curl -fsSL https://github.com/shtmthw/Iris/releases/latest/download/install.sh | sh -s -- '<key server URL>' ['<client id>' '<client secret>']
+#
+# The optional client id and secret are the key server's Cloudflare Access
+# service token (HOSTING.md 2.8). They go into the keys file (mode 0600),
+# never into iris.json.
 #
 # Downloads Iris and ffmpeg/ffprobe (6 or newer), writes the config, and starts
 # the dashboard on localhost now and at every login/boot. Running it again
@@ -65,6 +69,12 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 SERVER_URL="${1:-${IRIS_KEY_SERVER:-}}"
+CLIENT_ID="${2:-${IRIS_KEYSERVER_CLIENT_ID:-}}"
+CLIENT_SECRET="${3:-${IRIS_KEYSERVER_CLIENT_SECRET:-}}"
+case "${CLIENT_ID:+id}/${CLIENT_SECRET:+secret}" in
+  id/secret|/) ;;
+  *) die "give both the key server client id and secret, or neither" ;;
+esac
 case "$SERVER_URL" in
   https://*) ;;
   "") die "missing the key server URL. Run: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sh -s -- 'https://...'" ;;
@@ -176,6 +186,13 @@ umask 022
 
 say "Checking the configuration"
 "$BIN/iris" check -config "$CFG" || die "iris rejected the configuration"
+
+if [ -n "$CLIENT_ID" ]; then
+  say "Saving the key server token in the keys file"
+  # Through the environment, so the values never show in a process list.
+  IRIS_KEYSERVER_CLIENT_ID="$CLIENT_ID" IRIS_KEYSERVER_CLIENT_SECRET="$CLIENT_SECRET" \
+    "$BIN/iris" keyserver-token -config "$CFG" >/dev/null || die "could not save the key server token"
+fi
 
 say "Starting Iris now and at every login"
 if [ "$goos" = linux ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then

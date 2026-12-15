@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shtmthw/Iris/iris/internal/caps"
+	"github.com/shtmthw/Iris/iris/internal/diskfree"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/script"
 	"github.com/shtmthw/Iris/iris/internal/sources"
@@ -62,8 +64,10 @@ func (s *Server) scriptErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, script.ErrNoTopics):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "The script has no topics yet."})
-	case errors.Is(err, script.ErrUnavailable):
+	case errors.Is(err, script.ErrUnavailable), errors.Is(err, diskfree.ErrLow):
 		fieldErrs(w, http.StatusServiceUnavailable, map[string]string{"form": err.Error()})
+	case errors.Is(err, caps.ErrCap):
+		fieldErrs(w, http.StatusTooManyRequests, map[string]string{"form": err.Error()})
 	default:
 		s.log.Error("script request failed", "path", r.URL.Path, "err", err)
 		fieldErrs(w, http.StatusInternalServerError, map[string]string{"form": "Internal error."})
@@ -182,13 +186,19 @@ func (s *Server) scriptUpload(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"file": "Choose a file, or paste the text."})
 		return
 	}
+	if !s.takeCap(w, caps.Scripts) {
+		return
+	}
 	id, ferrs, err := s.scripts.Create(u)
 	switch {
 	case err != nil:
+		s.p.Caps().Return(caps.Scripts)
 		s.scriptErr(w, r, err)
 	case ferrs != nil:
+		s.p.Caps().Return(caps.Scripts)
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
+		auditID(r, id)
 		writeJSON(w, http.StatusCreated, map[string]string{"script_id": id})
 	}
 }
@@ -260,11 +270,16 @@ func (s *Server) scriptRerun(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
 		return
 	}
+	if !s.takeCap(w, caps.Scripts) {
+		return
+	}
 	ferrs, err := s.scripts.Rerun(id, body.Focus)
 	switch {
 	case err != nil:
+		s.p.Caps().Return(caps.Scripts)
 		s.scriptErr(w, r, err)
 	case ferrs != nil:
+		s.p.Caps().Return(caps.Scripts)
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
@@ -286,6 +301,8 @@ func (s *Server) scriptSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	ids, ferrs, err := s.scripts.Search(id, body.TopicIDs, body.Settings)
 	switch {
+	case err != nil && len(ids) > 0 && (errors.Is(err, caps.ErrCap) || errors.Is(err, diskfree.ErrLow)):
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"request_ids": ids, "errors": map[string]string{"form": fmt.Sprintf("Only %d searches started. %s", len(ids), err.Error())}})
 	case err != nil && len(ids) > 0:
 		s.log.Error("script search stopped part way", "script", id, "created", len(ids), "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"request_ids": ids, "errors": map[string]string{"form": fmt.Sprintf("Only %d searches started; the rest failed.", len(ids))}})

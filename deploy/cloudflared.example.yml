@@ -1,0 +1,15 @@
+# cloudflared config for the VM (HOSTING.md 5.4 step 6), at
+# /etc/cloudflared/config.yml. Replace the tunnel id and both hostnames;
+# the real hostnames live only on the VM, never in this repo.
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /etc/cloudflared/00000000-0000-0000-0000-000000000000.json
+
+ingress:
+  # The website. cloudflared forwards the original Host header by default;
+  # don't set httpHostHeader (Iris checks Host against public_host).
+  - hostname: iris.example.org
+    service: http://127.0.0.1:8787
+  # Matt's admin SSH (HOSTING.md 5.3): cloudflared access ssh --hostname ...
+  - hostname: ssh-iris.example.org
+    service: ssh://127.0.0.1:22
+  - service: http_status:404

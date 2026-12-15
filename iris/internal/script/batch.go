@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/atomicfile"
+	"github.com/shtmthw/Iris/iris/internal/caps"
+	"github.com/shtmthw/Iris/iris/internal/diskfree"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/topics"
 )
@@ -377,8 +379,10 @@ func (s *Service) runBatch(ctx context.Context, r *batchRun, b *Batch) {
 		b.Started += len(ids)
 		b.Current = append(b.Current, ids...)
 		switch {
-		case errors.Is(err, ErrUnavailable):
-			// No LLM key right now: wait, keeping the topics not started.
+		case errors.Is(err, ErrUnavailable), errors.Is(err, caps.ErrCap), errors.Is(err, diskfree.ErrLow):
+			// No LLM key right now, the server's daily search cap is used up
+			// (HOSTING.md 2.3) or its disk is low: wait, keeping the topics
+			// not started.
 			b.Pending = append(next[len(ids):], b.Pending...)
 			b.Message = "Waiting: " + err.Error()
 			s.writeBatch(b)

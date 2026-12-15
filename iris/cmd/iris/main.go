@@ -4,6 +4,8 @@
 //	Iris run   -config iris.json -request req.json [-keys keys.json]
 //	Iris check -config iris.json   (validate the config and exit; used by the installers)
 //	Iris supervise -config iris.json   (run serve and restart it whenever it exits; the Windows installer uses it)
+//	Iris keyserver-token -config iris.json [-keys keys.json]
+//	    (write IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET into the keys file; the installers use it)
 //
 // API keys come from the key server (keys.server_url), else the keys file
 // (-keys, IRIS_KEYS_FILE, keys.file, or ~/.config/iris/keys.json),
@@ -27,7 +29,10 @@ import (
 	"time"
 
 	clipcut "github.com/shtmthw/Iris"
+	"github.com/shtmthw/Iris/iris/internal/audit"
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/config"
+	"github.com/shtmthw/Iris/iris/internal/diskfree"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/logx"
@@ -40,7 +45,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: iris serve -config FILE [-keys KEYS.json]\n       iris run -config FILE -request REQUEST.json [-keys KEYS.json]\n       iris check -config FILE\n       iris supervise -config FILE [-keys KEYS.json]")
+	fmt.Fprintln(os.Stderr, "usage: iris serve -config FILE [-keys KEYS.json]\n       iris run -config FILE -request REQUEST.json [-keys KEYS.json]\n       iris check -config FILE\n       iris supervise -config FILE [-keys KEYS.json]\n       iris keyserver-token -config FILE [-keys KEYS.json]")
 	os.Exit(2)
 }
 
@@ -56,6 +61,13 @@ func main() {
 	fs.Parse(os.Args[2:])
 	if cmd == "check" {
 		if err := check(*cfgPath); err != nil {
+			fmt.Fprintln(os.Stderr, "iris:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if cmd == "keyserver-token" {
+		if err := keyserverToken(*cfgPath, *keysPath); err != nil {
 			fmt.Fprintln(os.Stderr, "iris:", err)
 			os.Exit(1)
 		}
@@ -96,11 +108,13 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	red := keys.NewRedactor(nil)
 	log := slog.New(keys.NewRedactingHandler(slog.NewJSONHandler(io.MultiWriter(rot, os.Stderr), nil), red))
 	slog.SetDefault(log)
+	reg, loader := setup.Keys(&cfg, keysPath, log)
+	// The key server's access token is redacted along with the keys
+	// (HOSTING.md 2.8), before the first log line.
+	reg.OnReload(func(values []string) { red.Set(append(values, loader.HeaderValues()...)) })
 	for _, w := range warnings {
 		log.Warn("config: " + w)
 	}
-	reg, loader := setup.Keys(&cfg, keysPath, log)
-	reg.OnReload(red.Set)
 	loader.Start(ctx)
 	log.Info(reg.Origin().Describe())
 	go loader.Run(ctx)
@@ -120,8 +134,14 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 		log.Warn(modelErr)
 	}
 	assets := store.NewAssetStore(cfg.DataRoot)
+	// HOSTING.md 2.3 and 2.6: nil (no cap, no check) on a local install.
+	var disk *diskfree.Guard
+	if cfg.MinFreeDisk > 0 {
+		disk = &diskfree.Guard{Min: uint64(cfg.MinFreeDisk), Paths: []string{cfg.InputRoot, cfg.OutputRoot, cfg.DataRoot}, Log: log}
+	}
 	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Adapters: adapters, Sources: infos, Model: model, ModelErr: modelErr, Keys: reg,
-		Assets: assets, Downloader: setup.Downloader(&cfg, log), Log: log})
+		Assets: assets, Downloader: setup.Downloader(&cfg, log), Log: log,
+		Caps: caps.New(cfg.DataRoot, cfg.Caps), Disk: disk})
 	cc := cfg.ClipcutConfig()
 	cc.OnClip = p.OnClip
 	cc.Logger = log
@@ -141,6 +161,25 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	p.Start()
 	defer p.Shutdown()
 	dash := web.New(p, cfg.OutputRoot, cfg.Listen, log)
+	hosting := web.Hosting{PublicHost: cfg.PublicHost, PublicScheme: cfg.PublicScheme}
+	if cfg.Keys.ServerURL != "" {
+		hosting.TokenSet = loader.TokenSet
+	}
+	if cfg.PublicHost != "" {
+		// The audit log (HOSTING.md 2.4), pruned to 30 days by the daily pass.
+		al, err := audit.Open(cfg.DataRoot, red)
+		if err != nil {
+			return err
+		}
+		defer al.Close()
+		hosting.Audit = al
+		p.AddDaily(func(context.Context) {
+			if err := al.Prune(time.Now()); err != nil {
+				log.Warn("audit: prune failed", "err", err)
+			}
+		})
+	}
+	dash.WithHosting(hosting)
 	if cfg.Leads.Enabled {
 		// YouTube leads (LEADS.md): their own queue, the shared YouTube key
 		// and quota counter, and a daily refresh on the janitor ticker.
@@ -152,13 +191,16 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 		}
 		defer ls.Shutdown()
 		p.AddDaily(func(ctx context.Context) { ls.Janitor(ctx) })
+		if age := time.Duration(cfg.Retention.NicheFiles); age > 0 {
+			p.AddHourly(func(_ context.Context, now time.Time) { ls.RetainNiches(now, age) })
+		}
 		dash.WithLeads(ls)
 	}
-	go p.Janitors(ctx, client.Cache())
+	var scripts *script.Service
 	if cfg.Topics.Enabled {
 		// Topics from a script (TOPICS.md): their own queue beside the
 		// request queue, sharing the LLM key ring.
-		scripts := script.New(script.Options{DataRoot: cfg.DataRoot, OutputRoot: cfg.OutputRoot, Topics: cfg.Topics,
+		scripts = script.New(script.Options{DataRoot: cfg.DataRoot, OutputRoot: cfg.OutputRoot, Topics: cfg.Topics,
 			Model: model, MaxTokens: cfg.LLM.MaxTokens, Submit: p, Log: log})
 		if n := scripts.Recover(); n > 0 {
 			log.Info("marked interrupted scripts as failed", "count", n)
@@ -166,7 +208,11 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 		scripts.Start()
 		defer scripts.Shutdown()
 		dash.WithScripts(scripts)
+		if age := time.Duration(cfg.Retention.Scripts); age > 0 {
+			p.AddHourly(func(_ context.Context, now time.Time) { scripts.Retain(now, age) })
+		}
 	}
+	go p.Janitors(ctx, client.Cache())
 	srv := &http.Server{Addr: cfg.Listen, Handler: dash.Handler(),
 		ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -175,7 +221,11 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	log.Info("dashboard listening", "addr", "http://"+cfg.Listen)
+	if cfg.PublicHost != "" {
+		log.Info("dashboard listening", "addr", "http://"+cfg.Listen, "public_host", cfg.PublicHost)
+	} else {
+		log.Info("dashboard listening", "addr", "http://"+cfg.Listen)
+	}
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -220,6 +270,34 @@ func check(cfgPath string) error {
 		return err
 	}
 	fmt.Println("config ok")
+	return nil
+}
+
+// keyserverToken writes the key server's access token from
+// IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET into the keys
+// file's "server_headers" (mode 0600), keeping the rest of the file
+// (HOSTING.md 2.8, 6). The values are read from the environment, so they
+// never appear in a process list.
+func keyserverToken(cfgPath, keysPath string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	id, secret := os.Getenv(keys.EnvClientID), os.Getenv(keys.EnvClientSecret)
+	if id == "" || secret == "" {
+		return fmt.Errorf("set %s and %s", keys.EnvClientID, keys.EnvClientSecret)
+	}
+	file := keysPath
+	if file == "" {
+		file = cfg.Keys.File
+	}
+	if file == "" {
+		file = keys.DefaultFile()
+	}
+	if err := keys.SetServerHeaders(file, map[string]string{keys.HeaderClientID: id, keys.HeaderSecret: secret}); err != nil {
+		return err
+	}
+	fmt.Println("key server token saved in", file)
 	return nil
 }
 

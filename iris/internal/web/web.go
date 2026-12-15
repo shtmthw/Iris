@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shtmthw/Iris/iris/internal/audit"
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
@@ -50,6 +52,27 @@ type Server struct {
 	tmpl       *template.Template
 	scripts    *script.Service // nil when topics from a script are off
 	leads      *leads.Service  // nil when the lead finder is off
+	h          Hosting
+}
+
+// Hosting is the hosted server's settings (HOSTING.md 2). The zero value is
+// a local install: loopback hosts only, no audit log, no token panel line.
+type Hosting struct {
+	PublicHost   string     // bare hostname behind Cloudflare Tunnel; "" = none
+	PublicScheme string     // "https" unless set
+	Audit        *audit.Log // nil = no audit log
+	// TokenSet reports whether the key server's access token is configured;
+	// nil = no line on the key status panel.
+	TokenSet func() bool
+}
+
+// WithHosting sets the hosted server's settings.
+func (s *Server) WithHosting(h Hosting) *Server {
+	if h.PublicScheme == "" {
+		h.PublicScheme = "https"
+	}
+	s.h = h
+	return s
 }
 
 // New returns a dashboard server.
@@ -165,9 +188,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /files/{id}/{kind}/{name}", s.file)
 	mux.HandleFunc("GET /keys/status", s.keyStatus)
 	mux.HandleFunc("GET /fonts/{name}", fontFile)
+	mux.HandleFunc("GET /robots.txt", robots)
 	s.scriptRoutes(mux)
 	s.leadRoutes(mux)
-	return s.guard(mux)
+	return s.guard(s.audited(mux))
+}
+
+// robots keeps well-behaved crawlers off the whole site (HOSTING.md 2.2).
+// It is not access control.
+func robots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	io.WriteString(w, "User-agent: *\nDisallow: /\n")
 }
 
 // fontNames are the only files /fonts/ serves.
@@ -198,13 +229,18 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		// DNS rebinding: only answer to the address we bind.
+		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
+		if s.h.PublicHost != "" && s.h.PublicScheme == "https" {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		// DNS rebinding: only answer to the address we bind, or to the
+		// public host exactly.
 		if !s.hostOK(r.Host) {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
 		if r.Method == http.MethodPost || r.Method == http.MethodDelete {
-			if o := r.Header.Get("Origin"); o == "" || o != "http://"+r.Host {
+			if !s.originOK(r.Header.Get("Origin"), r.Host) {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
@@ -213,7 +249,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
+// hostOK accepts 127.0.0.1, localhost and ::1 on the bound port and, with
+// public_host set, that host exactly (any case), with no port or port 443.
 func (s *Server) hostOK(host string) bool {
+	return s.loopbackHost(host) || s.publicHost(host)
+}
+
+func (s *Server) loopbackHost(host string) bool {
 	_, port, err := net.SplitHostPort(s.listen)
 	if err != nil {
 		return false
@@ -223,6 +265,35 @@ func (s *Server) hostOK(host string) bool {
 		return false
 	}
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+func (s *Server) publicHost(host string) bool {
+	if s.h.PublicHost == "" {
+		return false
+	}
+	h := host
+	if hh, p, err := net.SplitHostPort(host); err == nil {
+		if p != "443" {
+			return false
+		}
+		h = hh
+	}
+	return strings.EqualFold(h, s.h.PublicHost)
+}
+
+// originOK accepts, for a POST or DELETE, the local origin "http://" +
+// Host on a loopback host, and on the public host exactly its scheme and
+// hostname. Anything else, a missing Origin included, is refused.
+func (s *Server) originOK(origin, host string) bool {
+	switch {
+	case origin == "":
+		return false
+	case s.loopbackHost(host):
+		return origin == "http://"+host
+	case s.publicHost(host):
+		return strings.EqualFold(origin, s.h.PublicScheme+"://"+s.h.PublicHost)
+	}
+	return false
 }
 
 func nonce() string {
@@ -236,6 +307,9 @@ func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	data["Nonce"] = n
 	data["ScriptsOn"] = s.scripts != nil
 	data["LeadsOn"] = s.leads != nil
+	if left := s.p.Caps().Remaining(); left != nil {
+		data["CapsLeft"] = left // the footer line (HOSTING.md 2.3)
+	}
 	if s.naraOn() {
 		data["NARANotice"] = nara.Notice // required wording, on every page
 	}
@@ -321,6 +395,9 @@ func keyState(st keys.SlotStatus) string {
 type KeyReport struct {
 	Origin   string          `json:"origin"`
 	Services []ServiceStatus `json:"services"`
+	// ServiceToken is "set" or "not set": whether the key server's access
+	// token is configured (HOSTING.md 2.8). Never any of its value.
+	ServiceToken string `json:"service_token,omitempty"`
 }
 
 // ServiceStatus is one service's slots.
@@ -336,6 +413,12 @@ func (s *Server) keyReport() *KeyReport {
 		return nil
 	}
 	r := &KeyReport{Origin: reg.Origin().Describe()}
+	if s.h.TokenSet != nil {
+		r.ServiceToken = "not set"
+		if s.h.TokenSet() {
+			r.ServiceToken = "set"
+		}
+	}
 	for _, svc := range keys.Services {
 		r.Services = append(r.Services, ServiceStatus{Service: string(svc), Name: keys.Display[svc], Slots: reg.Status(svc)})
 	}
@@ -361,14 +444,17 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ferrs, err := s.p.Submit(f)
 	switch {
-	case errors.Is(err, pipeline.ErrUnavailable):
+	case errors.Is(err, pipeline.ErrUnavailable), errors.Is(err, pipeline.ErrDiskLow):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"errors": map[string]string{"form": err.Error()}})
+	case errors.Is(err, caps.ErrCap):
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"errors": map[string]string{"form": err.Error()}})
 	case err != nil:
 		s.log.Error("submit failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"errors": map[string]string{"form": "Internal error."}})
 	case ferrs != nil:
 		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": ferrs})
 	default:
+		auditID(r, id)
 		writeJSON(w, http.StatusCreated, map[string]string{"request_id": id})
 	}
 }

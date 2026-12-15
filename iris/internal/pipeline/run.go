@@ -42,6 +42,7 @@ type run struct {
 	exact    map[string]int
 
 	hostsNoted map[string]bool // unexpected NARA download hosts already noted
+	diskLowOnce sync.Once         // the disk_low note is written once
 }
 
 // errAllSourcesFailed fails a request whose every search failed.
@@ -530,6 +531,11 @@ func (r *run) fetchDrop(c sources.Candidate, err error) error {
 	r.p.log.Info("candidate dropped at fetch", "request", r.req.ID, "id", c.ID, "reason", de.Reason, "detail", de.Detail)
 	if c.Source == sources.NationalArchive && de.Reason == fetch.ReasonUnexpectedHost && de.Detail != "" {
 		r.unexpectedHost(de.Detail)
+	}
+	if de.Reason == fetch.ReasonDiskLow {
+		r.diskLowOnce.Do(func() {
+			r.note(request.Warn, request.CodeDiskLow, "The server's disk is nearly full, so downloads were skipped.")
+		})
 	}
 	return r.addDrops(filter.NewDrop(c, de.Reason, de.Detail))
 }

@@ -802,7 +802,7 @@ The pipeline never writes `clipcut`'s files, and `clipcut` never writes the pipe
 `DELETE /api/requests/{id}` removes `OutputRoot/<id>`, `InputRoot/<id>` and `DataRoot/requests/<id>` (through `os.Root`).
 
 ### 11.3 Source videos after cutting
-Kept until the request is deleted **[DEFAULT]**, so the cutter can be re-run later.
+Kept until the request is deleted **[DEFAULT]**, so the cutter can be re-run later. On the hosted server, `retention.source_videos` overrides this (`HOSTING.md` 2.5: deleted 48 hours after the request finished).
 
 ### 11.4 YouTube data
 A daily janitor removes discovery entries (and YouTube rows in `candidates.json` and `scores.json`) older than 30 days from every request, and rebuilds `results.json`. This is required by YouTube's policy (5.8), not a default.
@@ -812,7 +812,7 @@ A daily janitor removes discovery entries (and YouTube rows in `candidates.json`
 ## 12. Dashboard
 
 ### 12.1 Server
-Go `net/http` with Go 1.22+ routing patterns, `html/template`, no JavaScript framework (a small vanilla JS file for polling). Binds `127.0.0.1:8787` **[DEFAULT]**. Serving on the office network is [OPEN] (section 16, item 2) and MUST NOT be possible without auth. POST/DELETE requests check that `Origin` matches the server's own origin.
+Go `net/http` with Go 1.22+ routing patterns, `html/template`, no JavaScript framework (a small vanilla JS file for polling). Binds `127.0.0.1:8787` **[DEFAULT]**. Serving beyond localhost: **decided 2026-12-15 (`HOSTING.md`, repo root): a hosted server with no auth, behind Cloudflare Tunnel, with the safeguards in `HOSTING.md` 2. Local installs still bind loopback only.** POST/DELETE requests check that `Origin` matches the server's own origin (on the hosted server, exactly `https://` + `public_host`).
 
 ### 12.2 Routes
 
@@ -1011,7 +1011,7 @@ With both media types ticked, steps 2 to 8 run per media type with separate batc
 Answered on 2026-12-12 and built into this spec: LLM backend (OpenRouter now; Anthropic, OpenAI, DeepSeek as options; no local inference), US users (NASA and US public domain used normally), Openverse left out, contact details kept as a plain setting.
 
 1. **API key handling** (section 9): **decided 2026-12-13**, see `KEY-ROUTING.md`: up to 3 keys per service with rotation on rate limits, fetched by plain GET from Matt's key server (`KEY-SERVER.md`), with a local keys file as fallback.
-2. **Dashboard on the network:** needs an auth method (and HTTPS) before it binds anything but localhost.
+2. **Dashboard on the network:** **decided 2026-12-15**, see `HOSTING.md`: one hosted server on an Azure VM, reached through Cloudflare Tunnel, with no login; local installs stay on localhost.
 3. **Client mode per request** instead of one setting for the whole service (needs the `clipcut` change in section 14, item 2).
 4. **Query planner:** a third LLM step that turns the description into per-source keywords.
 5. **Europeana:** apply for a project or production key, or leave the source off.

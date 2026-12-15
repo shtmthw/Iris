@@ -3,10 +3,13 @@
 package logx
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/shtmthw/Iris/iris/internal/atomicfile"
 )
 
 // Rotator is an io.Writer that rotates name -> name.1 -> ... -> name.<keep-1>.
@@ -64,4 +67,44 @@ func (r *Rotator) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.f.Close()
+}
+
+// Filter rewrites every file of the log (the live one and the rotated
+// ones), keeping only the lines keep accepts. A rotated file left with no
+// lines is removed. The live file is reopened afterwards.
+func (r *Rotator) Filter(keep func(line []byte) bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.f.Close()
+	var first error
+	for i := r.keep - 1; i >= 0; i-- {
+		p := r.path
+		if i > 0 {
+			p = fmt.Sprintf("%s.%d", r.path, i)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var out []byte
+		for _, line := range bytes.SplitAfter(data, []byte("\n")) {
+			if len(bytes.TrimSpace(line)) > 0 && keep(line) {
+				out = append(out, line...)
+			}
+		}
+		if len(out) == len(data) {
+			continue
+		}
+		if len(out) == 0 && i > 0 {
+			os.Remove(p)
+			continue
+		}
+		if err := atomicfile.Write(p, out, 0o600); err != nil && first == nil {
+			first = err
+		}
+	}
+	if err := r.open(); err != nil {
+		return err
+	}
+	return first
 }

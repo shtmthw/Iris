@@ -1,0 +1,36 @@
+# Iris hosted server (HOSTING.md 5.4). Installed by deploy/install-vm.sh to
+# /etc/systemd/system/iris.service. Iris binds 127.0.0.1 only; cloudflared
+# is the only thing that talks to it.
+[Unit]
+Description=Iris hosted server (behind Cloudflare Tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=iris
+Group=iris
+# IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET (mode 0600).
+EnvironmentFile=/etc/iris/keyserver.env
+ExecStart=/usr/local/bin/iris serve -config /etc/iris/iris.json
+Restart=on-failure
+RestartSec=5
+# A graceful stop marks running requests cancelled; give it time.
+TimeoutStopSec=30
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/iris
+PrivateTmp=yes
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

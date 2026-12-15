@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -162,6 +165,29 @@ type Keys struct {
 	// LocalOnly services take keys only from the keys file or environment,
 	// never from the key server (SOURCES-US-GOV.md 6.3) [DEFAULT empty].
 	LocalOnly []string `json:"local_only"`
+	// ServerHeaders is accepted here only empty: the key server's Cloudflare
+	// Access token is a secret, so it comes from the keys file or
+	// IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET (HOSTING.md
+	// 2.8). Validate refuses any entry.
+	ServerHeaders map[string]string `json:"server_headers,omitempty"`
+}
+
+// Caps are the whole server's daily limits (HOSTING.md 2.3), counted per
+// UTC day. 0 = no cap, which is every local install's default.
+type Caps struct {
+	RequestsPerDay   int `json:"requests_per_day"`    // footage requests created, by the form or a script [hosted DEFAULT 80]
+	ScriptsPerDay    int `json:"scripts_per_day"`     // script uploads and "Find topics again" [hosted DEFAULT 20]
+	LeadRunsPerDay   int `json:"lead_runs_per_day"`   // lead runs started [hosted DEFAULT 10]
+	NicheFilesPerDay int `json:"niche_files_per_day"` // niche file uploads and re-runs [hosted DEFAULT 10]
+}
+
+// Retention is the hourly janitor's deletion ages (HOSTING.md 2.5). 0 turns
+// a rule off, which is every local install's default.
+type Retention struct {
+	SourceVideos Duration `json:"source_videos"` // InputRoot/<request>/ after the request finished [hosted DEFAULT 48h]
+	Requests     Duration `json:"requests"`      // the whole request after it finished [hosted DEFAULT 336h]
+	Scripts      Duration `json:"scripts"`       // a script after its last change [hosted DEFAULT 720h]
+	NicheFiles   Duration `json:"niche_files"`   // a niche file after its last change [hosted DEFAULT 720h]
 }
 
 // Config is the whole configuration.
@@ -170,6 +196,17 @@ type Config struct {
 	OutputRoot string `json:"output_root"`
 	DataRoot   string `json:"data_root"`
 	Listen     string `json:"listen"`
+
+	// PublicHost is the hosted server's hostname behind Cloudflare Tunnel,
+	// with no scheme or port (HOSTING.md 2.1); "" = local only [DEFAULT].
+	PublicHost   string `json:"public_host"`
+	PublicScheme string `json:"public_scheme"` // [DEFAULT "https"]
+	// MinFreeDisk is the free space, in bytes, each root's filesystem must
+	// keep; below it new requests are refused and downloads skipped
+	// (HOSTING.md 2.6). 0 = no check [DEFAULT locally].
+	MinFreeDisk int64     `json:"min_free_disk"`
+	Caps        Caps      `json:"caps"`
+	Retention   Retention `json:"retention"`
 
 	ContactURL   string `json:"contact_url"`
 	ContactEmail string `json:"contact_email"`
@@ -232,8 +269,9 @@ var DefaultModels = map[string]string{
 // Default returns the configuration with every [DEFAULT] filled in.
 func Default() Config {
 	return Config{
-		Listen:     "127.0.0.1:8787",
-		ClientMode: true,
+		Listen:       "127.0.0.1:8787",
+		PublicScheme: "https",
+		ClientMode:   true,
 		DefaultSources: map[sources.MediaType][]string{
 			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.DVIDS, sources.NationalArchive, sources.InternetArchive, sources.Europeana, sources.YouTube},
 			sources.Image: {sources.Pexels, sources.Pixabay, sources.Unsplash, sources.Commons, sources.NASA, sources.Europeana, sources.Openverse},
@@ -439,13 +477,56 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if !c.ClientMode {
 		warnings = append(warnings, "client_mode is off: NonCommercial and NoDerivatives licences will be kept")
 	}
-	if host := strings.Split(c.Listen, ":")[0]; host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]" {
-		problems = append(problems, "listen must be a localhost address: serving on the network needs auth first (PIPELINE.md 16, item 2)")
+	if host, _, err := net.SplitHostPort(c.Listen); err != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
+		problems = append(problems, "listen must be a loopback address and port, such as 127.0.0.1:8787: a hosted server is reached only through Cloudflare Tunnel (HOSTING.md 1)")
 	}
+	problems = append(problems, c.hostingProblems()...)
 	if len(problems) > 0 {
 		return warnings, errors.New(strings.Join(problems, "; "))
 	}
 	return warnings, nil
+}
+
+// hostnameRE is a bare DNS hostname: labels of letters, digits and inner
+// hyphens, at least two of them. No scheme, port, path or wildcard.
+var hostnameRE = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+// ValidPublicHost reports whether h is a bare hostname for public_host.
+func ValidPublicHost(h string) bool {
+	return len(h) <= 253 && hostnameRE.MatchString(h) && net.ParseIP(h) == nil
+}
+
+// hostingProblems checks the HOSTING.md settings.
+func (c *Config) hostingProblems() []string {
+	var out []string
+	if c.PublicHost != "" && !ValidPublicHost(c.PublicHost) {
+		out = append(out, "public_host must be a bare hostname such as iris.example.org: no scheme, port, path or wildcard")
+	}
+	switch c.PublicScheme {
+	case "https", "http":
+	default:
+		out = append(out, `public_scheme must be "https" or "http"`)
+	}
+	if len(c.Keys.ServerHeaders) > 0 {
+		out = append(out, "keys.server_headers must not be in the config file: the key server's access token goes in the keys file (server_headers) or in IRIS_KEYSERVER_CLIENT_ID and IRIS_KEYSERVER_CLIENT_SECRET")
+	}
+	if c.MinFreeDisk < 0 {
+		out = append(out, "min_free_disk must not be negative")
+	}
+	for name, v := range map[string]int{"requests_per_day": c.Caps.RequestsPerDay, "scripts_per_day": c.Caps.ScriptsPerDay,
+		"lead_runs_per_day": c.Caps.LeadRunsPerDay, "niche_files_per_day": c.Caps.NicheFilesPerDay} {
+		if v < 0 {
+			out = append(out, "caps."+name+" must not be negative")
+		}
+	}
+	for name, d := range map[string]Duration{"source_videos": c.Retention.SourceVideos, "requests": c.Retention.Requests,
+		"scripts": c.Retention.Scripts, "niche_files": c.Retention.NicheFiles} {
+		if d < 0 {
+			out = append(out, "retention."+name+" must not be negative")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (t Topics) problems() []string {

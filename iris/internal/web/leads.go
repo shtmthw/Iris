@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/request"
 )
@@ -370,14 +371,20 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"niche_file_id": "Unknown niche file."})
 		return
 	}
+	if !s.takeCap(w, caps.LeadRuns) {
+		return
+	}
 	id, ferrs, err := s.leads.StartRun(body.Niches, body.NicheFileID)
 	switch {
 	case err != nil:
+		s.p.Caps().Return(caps.LeadRuns)
 		s.log.Error("leads: run start failed", "err", err)
 		fieldErrs(w, http.StatusInternalServerError, map[string]string{"form": "Internal error."})
 	case ferrs != nil:
+		s.p.Caps().Return(caps.LeadRuns)
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
+		auditID(r, id)
 		writeJSON(w, http.StatusCreated, map[string]string{"run_id": id})
 	}
 }
@@ -448,13 +455,19 @@ func (s *Server) nicheUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.takeCap(w, caps.NicheFiles) {
+		return
+	}
 	id, ferrs, err := s.leads.CreateNicheFile(leads.Upload{FileName: u.FileName, Data: u.Data, Pasted: u.Pasted, Title: u.Title, Focus: u.Focus})
 	switch {
 	case err != nil:
+		s.p.Caps().Return(caps.NicheFiles)
 		s.leadErr(w, r, err)
 	case ferrs != nil:
+		s.p.Caps().Return(caps.NicheFiles)
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
+		auditID(r, id)
 		writeJSON(w, http.StatusCreated, map[string]string{"file_id": id})
 	}
 }
@@ -493,11 +506,16 @@ func (s *Server) nicheRerun(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
 		return
 	}
+	if !s.takeCap(w, caps.NicheFiles) {
+		return
+	}
 	ferrs, err := s.leads.RerunNiches(id, body.Focus)
 	switch {
 	case err != nil:
+		s.p.Caps().Return(caps.NicheFiles)
 		s.leadErr(w, r, err)
 	case ferrs != nil:
+		s.p.Caps().Return(caps.NicheFiles)
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
