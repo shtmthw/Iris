@@ -325,36 +325,49 @@ a.run:hover .open{text-decoration:underline;text-underline-offset:3px}
 .lhead h2{margin:0}
 .lfilter{display:flex;flex-wrap:wrap;gap:8px}
 .lfilter .chip span{margin-left:4px;opacity:.7;font-variant-numeric:tabular-nums}
-.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;align-items:start}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px}
 .lbatch{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:18px;margin:36px 0 16px;padding-top:18px;border-top:2px solid var(--ink)}
 .lbatch .muted{font-size:15px;font-weight:400}
-.lc{display:grid;gap:14px;min-width:0;padding:18px 20px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+/* every lead card is the same height: each part has a fixed number of lines */
+.lc{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-radius:8px}
 .lc[hidden],.lbatchwrap[hidden]{display:none}
-.lc-top{display:flex;align-items:flex-start;gap:14px}
-.lc-fit{flex:none;width:48px;margin:0;padding:7px 0 6px;border:1.5px solid var(--ink);border-radius:6px;text-align:center;line-height:1}
-.lc-fit b{display:block;font-size:20px;font-weight:700}
+.lc-top{display:flex;align-items:center;gap:12px;min-width:0}
+.lc-fit{flex:none;width:46px;margin:0;padding:6px 0 5px;border:1.5px solid var(--ink);border-radius:6px;text-align:center;line-height:1}
+.lc-fit b{display:block;font-size:19px;font-weight:700}
 .lc-fit small{font-size:11px;color:var(--muted)}
-.lc-name{min-width:0}
-.lc-name h3{margin:0;font-size:17px;line-height:1.3;overflow-wrap:anywhere}
+.lc-name{flex:1;min-width:0}
+.lc-name h3,.lc-name p,.lc-style,.lc-mail code,.lc-links a{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lc-name h3{margin:0;font-size:17px;line-height:1.35}
 .lc-name h3 a{text-decoration:none}
 .lc-name h3 a:hover{text-decoration:underline}
-.lc-name p{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
-.lc-style{justify-self:start;margin:0;padding:4px 10px;border-radius:4px;background:var(--ground);font-size:13px;font-weight:600}
-.lc-cx{display:grid;gap:10px;padding-top:14px;border-top:1px solid var(--line);font-size:14px}
-.lc-cx>p{margin:0;font-size:13px}
-.lc-mail{display:grid;gap:6px;margin:0;padding:0;list-style:none}
-.lc-mail li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 5px 5px 12px;border-radius:6px;background:var(--ground)}
-.lc-mail code{min-width:0;font:inherit;font-weight:600;overflow-wrap:anywhere}
-.lc-mail .chip{flex:none;height:28px;padding:0 12px;font-size:13px;background:var(--card)}
-.lc .lk{display:grid;grid-template-columns:9ch minmax(0,1fr);gap:10px;align-items:baseline}
-.lc .lk b{font-size:12px;font-weight:600;color:var(--muted)}
-.lc .lk>span{display:flex;flex-wrap:wrap;gap:4px 14px;min-width:0}
-.lc .lk a{font-weight:500;overflow-wrap:anywhere}
-.lc details summary{cursor:pointer;font-size:13px;color:var(--muted)}
-.lc details[open]{flex-basis:100%}
-.lc details a{display:inline-block;margin:4px 14px 0 0}
-.lc-foot{margin:0;font-size:13px}
+.lc-name p{margin:2px 0 0;font-size:13px;line-height:1.4}
+.lc-style{align-self:flex-start;max-width:100%;margin:0;padding:3px 10px;border-radius:4px;background:var(--ground);font-size:13px;font-weight:600;line-height:1.5}
+.lc-cx{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+.lc-mail{display:flex;align-items:center;gap:10px;height:38px;margin:0;padding:0 5px 0 12px;border-radius:6px;background:var(--ground);font-size:14px}
+.lc-mail code{flex:1;min-width:0;font:inherit;font-weight:600}
+.lc-mail.none{color:var(--muted);font-size:13px}
+.lc .chip.copy,.lc .chip.all{flex:none;height:28px;padding:0 12px;font-size:13px}
+.lc-mail .chip{background:var(--card)}
+.lc-links{display:flex;flex-direction:column;height:78px;margin:0;padding:0;list-style:none;font-size:14px}
+.lc-links li{display:grid;grid-template-columns:8.5ch minmax(0,1fr);gap:10px;align-items:center;height:26px}
+.lc-links b{overflow:hidden;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;text-overflow:ellipsis}
+.lc-links a{font-weight:500}
+.lc-links .hint{display:block;height:auto;font-size:13px;line-height:1.45;color:var(--muted)}
+.lc-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:30px;margin-top:auto;font-size:13px}
 .lc-foot a{display:inline-flex;align-items:center;gap:6px}
+.cxd{width:min(560px,calc(100% - 32px));max-height:min(80vh,720px);padding:0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.cxd::backdrop{background:rgb(0 0 0 / .55)}
+.cxd-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+.cxd-head h2{margin:0;font-size:18px;min-width:0;overflow-wrap:anywhere}
+.cxd-head .chip{flex:none}
+.cxd-body{display:grid;gap:10px;padding:16px 18px 20px;font-size:14px}
+.cx-mail{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;padding:5px 5px 5px 12px;border-radius:6px;background:var(--ground)}
+.cx-mail code{min-width:0;font:inherit;font-weight:600;overflow-wrap:anywhere}
+.cx-mail .chip{flex:none;height:28px;padding:0 12px;font-size:13px;background:var(--card)}
+.cx-lk{display:grid;grid-template-columns:9ch minmax(0,1fr);gap:10px;align-items:baseline}
+.cx-lk b{font-size:12px;font-weight:600;color:var(--muted)}
+.cx-lk span{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cx-lk a{font-weight:500;overflow-wrap:anywhere}
 .rundetails{margin-top:44px;padding-top:16px;border-top:1px solid var(--line)}
 .rundetails summary{cursor:pointer;font-weight:600}
 .rundetails h3{font-size:16px;margin:18px 0 8px}

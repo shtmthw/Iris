@@ -94,6 +94,30 @@ type leadRow struct {
 	URL, About string
 	Groups     []linkGroup
 	Class      string // email, links or nothing
+	// Shown are the links a card has room for; Hidden counts the emails
+	// and links only Show all lists.
+	Shown  []shownLink
+	Hidden int
+}
+
+// linksOnCard is how many links a lead card shows: every card keeps the
+// same height, whatever a channel publishes.
+const linksOnCard = 3
+
+// shownLink is one link row on a card.
+type shownLink struct{ Name, URL, Text string }
+
+// cardText is a link as a card shows it: a social profile's handle, or a
+// website's address.
+func cardText(l leads.Link) string {
+	t := linkText(l.URL)
+	if l.Kind == leads.LinkWebsite || l.Kind == leads.LinkAggregator {
+		return t
+	}
+	if _, rest, ok := strings.Cut(t, "/"); ok && rest != "" {
+		return rest
+	}
+	return t
 }
 
 // leadBatch is one search of a run and the leads it added.
@@ -132,6 +156,16 @@ func rowOf(l leads.Lead) leadRow {
 			r.Groups = append(r.Groups, lg)
 		}
 	}
+	n := 0
+	for _, g := range r.Groups {
+		for _, ln := range append(slices.Clone(g.Links), g.More...) {
+			n++
+			if len(r.Shown) < linksOnCard {
+				r.Shown = append(r.Shown, shownLink{Name: g.Name, URL: ln.URL, Text: cardText(ln)})
+			}
+		}
+	}
+	r.Hidden = n - len(r.Shown) + max(0, len(l.Emails)-1)
 	return r
 }
 

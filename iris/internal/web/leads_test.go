@@ -190,7 +190,7 @@ func TestLeadsPageEscapes(t *testing.T) {
 		t.Fatal("a link that is not https must never be rendered")
 	}
 	for _, want := range []string{`href="https://linktr.ee/evil"`, `>linktr.ee/evil</a>`, `href="https://www.instagram.com/evil/?hl=en"`, `>instagram.com/evil</a>`,
-		`href="https://www.youtube.com/channel/` + evilCh + `/about"`, `<summary>1 more</summary>`, `<code>deals@evil.example.org</code>`} {
+		`href="https://www.youtube.com/channel/` + evilCh + `/about"`, `Show all · 4 more`, `<template id="cx-` + evilCh + `">`, `<code>deals@evil.example.org</code>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("run page lacks %s", want)
 		}
