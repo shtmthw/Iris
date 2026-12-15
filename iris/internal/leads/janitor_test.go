@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -109,11 +110,11 @@ func TestNicheFiles(t *testing.T) {
 	dir := filepath.Join(e.data, "leads", "niches", id)
 	for _, f := range []string{OriginalFile, TextFile, NichesFile, StatusFile} {
 		fi, err := os.Stat(filepath.Join(dir, f))
-		if err != nil || fi.Mode().Perm() != 0o600 {
+		if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v", f, err)
 		}
 	}
-	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(dir); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatal(fi.Mode())
 	}
 	// Ticked niches run, recording the file.

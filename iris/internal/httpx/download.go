@@ -310,6 +310,12 @@ func (d *Downloader) Download(ctx context.Context, t Target) (Result, error) {
 	hw := &headWriter{}
 	sum := sha256.New()
 	n, err := copyCapped(io.MultiWriter(f, hw, sum), resp.Body, t.MaxBytes)
+	if err == nil {
+		// A cancel can race the end of the body (the server ends the
+		// stream as the client resets it): a cancelled download is never
+		// kept, even when every byte seemed to arrive.
+		err = ctx.Err()
+	}
 	if err != nil {
 		return Result{}, unwrapURLErr(err)
 	}
@@ -350,8 +356,8 @@ func (d *Downloader) Fetch(ctx context.Context, t Target) ([]byte, Kind, error) 
 	}
 	defer resp.Body.Close()
 	var buf bytes.Buffer
-	if _, err := copyCapped(&buf, resp.Body, t.MaxBytes); err != nil {
-		return nil, "", unwrapURLErr(err)
+	if _, err := copyCapped(&buf, resp.Body, t.MaxBytes); err != nil || ctx.Err() != nil {
+		return nil, "", unwrapURLErr(cmpOr(err, ctx.Err()))
 	}
 	kind := Sniff(buf.Bytes()[:min(buf.Len(), SniffLen)])
 	if kind == "" || !slices.Contains(t.Kinds, kind) {
@@ -361,3 +367,13 @@ func (d *Downloader) Fetch(ctx context.Context, t Target) ([]byte, Kind, error) 
 }
 
 func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
+
+// cmpOr returns the first non-nil error.
+func cmpOr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}

@@ -416,6 +416,9 @@ func TestLeadSearchForMore(t *testing.T) {
 	if !strings.Contains(page, `id="more"`) || !strings.Contains(page, "Uses at most 1 YouTube search call;") {
 		t.Fatal("the Search for more button and its cost")
 	}
+	if !strings.Contains(page, "root.classList.add('noscroll')") {
+		t.Fatal("Show all locks the page's scrolling")
+	}
 	if strings.Contains(page, "more@morehistory.com") || strings.Contains(page, `class="lbatch"`) {
 		t.Fatal("nothing from a second search yet")
 	}

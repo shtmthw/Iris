@@ -115,7 +115,10 @@
     });
     document.getElementById('none').hidden = shown > 0;
   }));
-  const dlg = document.getElementById('cxd');
+  const dlg = document.getElementById('cxd'), root = document.documentElement;
+  // The page behind Show all doesn't scroll; closing it any way (Close,
+  // the backdrop, Esc) lets it scroll again.
+  dlg.addEventListener('close', () => root.classList.remove('noscroll'));
   async function copy(b){
     try { await navigator.clipboard.writeText(b.dataset.copy); } catch (e) {
       const t = document.createElement('textarea'); t.value = b.dataset.copy; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
@@ -129,7 +132,9 @@
       const t = document.getElementById(b.dataset.for);
       document.getElementById('cxd-title').textContent = b.dataset.title;
       document.getElementById('cxd-body').replaceChildren(t.content.cloneNode(true));
+      root.classList.add('noscroll');
       dlg.showModal();
+      dlg.scrollTop = 0;
     } else if (b && b.id === 'cxd-close') dlg.close();
     else if (e.target === dlg) dlg.close(); // a click on the backdrop
   });

@@ -3,6 +3,7 @@ package leads
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,11 +60,11 @@ func TestStoreMerge(t *testing.T) {
 	if err != nil || len(in) != 2 || !in[chA] || !in[chB] {
 		t.Fatal(in, err)
 	}
-	// Files are private.
-	if fi, err := os.Stat(filepath.Join(s.dir, LeadsFile)); err != nil || fi.Mode().Perm() != 0o600 {
+	// Files are private (Windows has no Unix modes).
+	if fi, err := os.Stat(filepath.Join(s.dir, LeadsFile)); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("%v %v", fi.Mode(), err)
 	}
-	if fi, _ := os.Stat(s.dir); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(s.dir); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("leads dir %v", fi.Mode())
 	}
 }
