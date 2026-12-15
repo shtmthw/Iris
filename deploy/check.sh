@@ -33,7 +33,7 @@ printf '%s' "$hdrs" | grep -qi '^x-robots-tag: noindex, nofollow, noarchive' && 
 printf '%s' "$hdrs" | grep -qi '^strict-transport-security: max-age=31536000' && ok "HSTS set" || bad "HSTS missing"
 
 # Nothing but SSH may listen on a non-loopback address.
-public=$(ss -Htln | awk '{print $4}' | grep -vE '^(127\.[0-9.]+|\[::1\]|::1):[0-9]+$' | grep -vE '[:.]22$' || true)
+public=$(ss -Htln | awk '{print $4}' | grep -vE '^(127\.[0-9.]+|\[::1\]|::1)(%[A-Za-z0-9]+)?:[0-9]+$' | grep -vE '[:.]22$' || true)
 [ -z "$public" ] && ok "nothing but SSH listens on a public interface" || bad "listening on a public interface: $public"
 
 systemctl is-active --quiet iris && ok "iris.service is active" || bad "iris.service is not active"
