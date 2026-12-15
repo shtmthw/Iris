@@ -47,6 +47,33 @@
         ],
         "createdAt": "2026-12-14T18:48:08.087Z",
         "reason": "agent: static scan reads the raw Go template, where styles come from {{template \"style\"}} and are not inlined, so every role measures 16px; rendered page checked in browser has h1 34px, h2 22px, body 15px"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/leads.html"
+        ],
+        "createdAt": "2026-12-14T23:34:12.125Z",
+        "reason": "Claude (agent) judgment: these templates set no font sizes; the scale comes from the shared style.html template (88/34/22/15 px per DESIGN.md), which a per-file scan does not see"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/leadrun.html"
+        ],
+        "createdAt": "2026-12-14T23:34:12.133Z",
+        "reason": "Claude (agent) judgment: these templates set no font sizes; the scale comes from the shared style.html template (88/34/22/15 px per DESIGN.md), which a per-file scan does not see"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "iris/internal/web/templates/niches.html"
+        ],
+        "createdAt": "2026-12-14T23:34:12.140Z",
+        "reason": "Claude (agent) judgment: these templates set no font sizes; the scale comes from the shared style.html template (88/34/22/15 px per DESIGN.md), which a per-file scan does not see"
       }
     ]
   }

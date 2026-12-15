@@ -829,6 +829,8 @@ Go `net/http` with Go 1.22+ routing patterns, `html/template`, no JavaScript fra
 | `GET /files/{id}/{kind}/{name}` | `kind` in `clips, previews, thumbs, images, image_thumbs`; `name` matches `^[A-Za-z0-9_-]{1,64}\.(mp4|jpg|png|webp)$`; `{id}` matches the id pattern |
 | `GET /files/{id}/credits/{name}` | `name` in `CREDITS.md, IMAGE_CREDITS.md, credits.json, image_credits.json` |
 
+With `leads.enabled`, the Leads tab adds the routes in `LEADS.md` (repo root) section 9.2.
+
 ### 12.3 `results.json` contract
 
 ```json

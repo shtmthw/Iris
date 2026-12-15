@@ -131,7 +131,8 @@ $cfg = Get-Content (Join-Path $App 'iris.json') -Raw | ConvertFrom-Json
 if (-not ($cfg.keep_unknown_licence_videos -and $cfg.keep_unknown_licence_images)) { Fail 'unlicensed media not kept' }
 if (-not $cfg.client_mode -or @($cfg.disabled_sources).Count -ne 0) { Fail 'sources/client mode differ' }
 if ($cfg.form.clip_max -ne 15 -or $cfg.form.image_max_results -ne 5) { Fail 'form defaults differ' }
-Pass "config keeps unlicensed videos and images, with Matt's form defaults"
+if ($cfg.leads -and $cfg.leads.enabled) { Fail 'leads must stay off in team installs (LEADS.md 2)' }
+Pass "config keeps unlicensed videos and images, with Matt's form defaults; leads off"
 $st = Status $Port
 if ($st.origin -notlike 'Keys from the key server*') { Fail "keys did not come from the server: $($st.origin)" }
 if ((Slot $st 'openrouter' 0) -ne 'in_use') { Fail 'openrouter slot 1 not in use' }
@@ -141,6 +142,7 @@ $page = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/").Content
 if ($page -notmatch 'Find footage') { Fail 'form page missing' }
 if ($page -match 'class="banner" role="alert"') { Fail 'form page says new requests are unavailable' }
 if ($page -match 'No OpenRouter API key') { Fail 'dashboard says there is no LLM key' }
+if ($page -match 'href="/leads"') { Fail 'the Leads tab is on in a team install' }
 if (-not (Select-String -Path (Join-Path $Work 'stub.log') -Pattern '"GET /api/v1/models' -Quiet)) { Fail 'the startup model check did not reach the stub' }
 Pass 'dashboard accepts requests; startup model check passed'
 

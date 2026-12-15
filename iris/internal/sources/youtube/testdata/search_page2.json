@@ -1,0 +1,11 @@
+{
+  "kind": "youtube#searchListResponse",
+  "prevPageToken": "CDIQAQ",
+  "pageInfo": {"totalResults": 1000000, "resultsPerPage": 50},
+  "items": [
+    {"kind": "youtube#searchResult", "id": {"kind": "youtube#video", "videoId": "vid00000003"},
+     "snippet": {"publishedAt": "2026-11-28T10:00:00Z", "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa", "title": "Carthage must be destroyed"}},
+    {"kind": "youtube#searchResult", "id": {"kind": "youtube#video", "videoId": "vid00000004"},
+     "snippet": {"publishedAt": "2026-11-27T10:00:00Z", "channelId": "UCgonegonegonegonegone00", "title": "A deleted channel's video"}}
+  ]
+}

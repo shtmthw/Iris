@@ -64,7 +64,12 @@ type Pipeline struct {
 	wg        sync.WaitGroup
 	stop      context.CancelFunc
 	baseCtx   context.Context
+	daily     []func(context.Context) // extra daily janitors (the lead refresh)
 }
+
+// AddDaily adds a job to the daily janitor pass (LEADS.md 8.2: the lead
+// refresh). Call it before Janitors starts.
+func (p *Pipeline) AddDaily(f func(context.Context)) { p.daily = append(p.daily, f) }
 
 // ErrUnavailable is returned by Submit when no LLM backend is usable.
 var ErrUnavailable = errors.New("Iris is not accepting requests")
@@ -482,6 +487,9 @@ func (p *Pipeline) Janitors(ctx context.Context, cache *httpx.Cache) {
 	purge := func() {
 		store.PurgeYouTube(p.d.Cfg.OutputRoot, time.Now(), p.log)
 		store.PurgeNARA(p.d.Cfg.OutputRoot, time.Now(), p.log)
+		for _, f := range p.daily {
+			f(ctx)
+		}
 	}
 	purge()
 	for {

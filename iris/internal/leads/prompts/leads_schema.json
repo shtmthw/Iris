@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "channels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cid":    { "type": "string" },
+          "fit":    { "type": "integer" },
+          "style":  { "type": "string" },
+          "reason": { "type": "string" }
+        },
+        "required": ["cid", "fit", "style", "reason"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["channels"],
+  "additionalProperties": false
+}

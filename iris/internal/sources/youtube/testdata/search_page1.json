@@ -1,0 +1,18 @@
+{
+  "kind": "youtube#searchListResponse",
+  "etag": "x1",
+  "nextPageToken": "CDIQAA",
+  "regionCode": "US",
+  "pageInfo": {"totalResults": 1000000, "resultsPerPage": 50},
+  "items": [
+    {"kind": "youtube#searchResult", "etag": "e1", "id": {"kind": "youtube#video", "videoId": "vid00000001"},
+     "snippet": {"publishedAt": "2026-11-30T10:00:00Z", "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa", "title": "The fall of Rome, explained",
+       "description": "Mail: hello@example.org", "channelTitle": "Faceless History", "liveBroadcastContent": "none"}},
+    {"kind": "youtube#searchResult", "etag": "e2", "id": {"kind": "youtube#video", "videoId": "vid00000002"},
+     "snippet": {"publishedAt": "2026-11-29T10:00:00Z", "channelId": "UCbbbbbbbbbbbbbbbbbbbbbb", "title": "Byzantium in 10 minutes", "channelTitle": "Hidden Subs"}},
+    {"kind": "youtube#searchResult", "etag": "e3", "id": {"kind": "youtube#video", "videoId": "bad id"},
+     "snippet": {"channelId": "UCcccccccccccccccccccccc"}},
+    {"kind": "youtube#searchResult", "etag": "e4", "id": {"kind": "youtube#channel", "channelId": "UCdddddddddddddddddddddd"},
+     "snippet": {"channelId": "UCdddddddddddddddddddddd"}}
+  ]
+}

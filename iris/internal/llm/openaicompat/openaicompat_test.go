@@ -426,3 +426,43 @@ func TestTopicsPurpose(t *testing.T) {
 		}
 	}
 }
+
+// LEADS.md 5.3 and 6: niche calls use NicheModel (falling back to the topic
+// model), lead calls LeadModel (falling back to the scoring model), both with
+// structured output; the model check covers them.
+func TestNicheAndLeadPurposes(t *testing.T) {
+	srv, r := server(t, func(n int, w http.ResponseWriter, b []byte) { io.WriteString(w, okScore) })
+	c := New(Options{Variant: OpenRouter, BaseURL: srv.URL, Key: "sk-test-KEY", Settings: llm.Settings{
+		ScoreModel: "m-score", SteerModel: "m-steer", NicheModel: "m-niche", LeadModel: "m-lead", ScoreEffort: "low", NicheEffort: "medium", LeadEffort: "high"}})
+	for _, p := range []string{llm.PurposeNiches, llm.PurposeLeads} {
+		if _, err := c.Chat(context.Background(), llm.Request{Purpose: p, Messages: []llm.Message{{Role: llm.User, Text: "hi"}}, JSONSchema: schema, SchemaName: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, l := decode(t, r.bodies[0]), decode(t, r.bodies[1])
+	if n["model"] != "m-niche" || n["reasoning"].(map[string]any)["effort"] != "medium" || l["model"] != "m-lead" || l["reasoning"].(map[string]any)["effort"] != "high" ||
+		l["response_format"].(map[string]any)["type"] != "json_schema" {
+		t.Fatal(n, l)
+	}
+	s := llm.Settings{ScoreModel: "s", TopicModel: "t", ScoreEffort: "low"}
+	if s.Model(llm.PurposeNiches) != "t" || s.Model(llm.PurposeLeads) != "s" || s.Effort(llm.PurposeLeads) != "low" {
+		t.Fatal("fallbacks")
+	}
+	if (llm.Settings{ScoreModel: "s"}).Model(llm.PurposeNiches) != "s" {
+		t.Fatal("niche falls back to the scoring model")
+	}
+	models := `{"data":[{"id":"good","supported_parameters":["tools","response_format"],"architecture":{"input_modalities":["text","image"]}},
+	 {"id":"no-json","supported_parameters":["tools"],"architecture":{"input_modalities":["text","image"]}}]}`
+	ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, models) }))
+	defer ms.Close()
+	for _, tc := range []struct{ niche, lead, want string }{
+		{"", "", ""}, {"good", "good", ""}, {"no-json", "", `niche model "no-json" does not support response_format`},
+		{"", "nope", `lead model "nope" not found`},
+	} {
+		c := New(Options{Variant: OpenRouter, BaseURL: ms.URL, Key: "k", Settings: llm.Settings{ScoreModel: "good", SteerModel: "good", NicheModel: tc.niche, LeadModel: tc.lead}})
+		err := c.CheckModels(context.Background(), false)
+		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

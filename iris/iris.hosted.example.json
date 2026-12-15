@@ -1,0 +1,73 @@
+{
+  "input_root": "/srv/iris/in",
+  "output_root": "/srv/iris/out",
+  "data_root": "/srv/iris/data",
+  "listen": "127.0.0.1:8787",
+
+  "contact_url": "https://example.org/replace-with-a-contact-page",
+  "contact_email": "replace-me@example.org",
+
+  "client_mode": true,
+  "keep_unknown_licence_videos": false,
+  "disabled_sources": ["europeana"],
+
+  "keys": {
+    "server_url": "https://keys.example.com/keys",
+    "file": "",
+    "cache_fetched": true,
+    "refresh": "10m",
+    "source_max_wait": "30s",
+    "llm_max_wait": "60s",
+    "steer_pin_wait": "60s"
+  },
+
+  "topics": {
+    "enabled": true,
+    "max_concurrent": 1,
+    "max_upload_bytes": 10485760,
+    "max_text_runes": 400000,
+    "max_segments": 4000,
+    "chunk_runes": 60000,
+    "max_per_chunk": 40,
+    "max_topics": 50,
+    "min_importance": 1,
+    "max_batch_search": 10,
+    "merge_similar": true,
+    "formats": ["txt", "md", "fountain", "srt", "vtt", "html", "csv", "tsv", "json", "fdx", "docx", "odt"]
+  },
+
+  "leads": {
+    "enabled": true,
+    "max_concurrent": 1,
+    "recent_days": 90,
+    "pages_per_query": 1,
+    "recent_uploads": 10,
+    "min_uploads_per_month": 0,
+    "reuse_within": "24h",
+    "refresh_after": "600h",
+    "max_niches_per_run": 30,
+    "max_niches_per_chunk": 30,
+    "max_niches": 60,
+    "score_batch_size": 10,
+    "score_concurrency": 2,
+    "min_fit_shown": 50,
+    "max_emails": 5,
+    "max_links": 10
+  },
+
+  "llm": {
+    "backend": "openrouter",
+    "score_model": "anthropic/claude-opus-5.5",
+    "steer_model": "anthropic/claude-opus-5.5",
+    "score_effort": "low",
+    "steer_effort": "medium",
+    "topic_model": "",
+    "topic_effort": "medium",
+    "niche_model": "",
+    "niche_effort": "medium",
+    "lead_model": "",
+    "lead_effort": "",
+    "max_tokens": 16000,
+    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "deny" }
+  }
+}

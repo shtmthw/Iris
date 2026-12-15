@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/shtmthw/Iris/credits"
 	"github.com/shtmthw/Iris/iris/internal/config"
@@ -120,7 +121,7 @@ func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client, log *slog
 			return nara.New(c, nara.Options{Limit: cfg.PageSize, Quota: q, Logger: log})
 		},
 		sources.YouTube: func() sources.Adapter {
-			return youtube.New(c, youtube.Options{Quota: youtube.NewQuota(filepath.Join(quotaDir, "youtube.json"))})
+			return youtube.New(c, youtube.Options{Quota: YouTubeQuota(cfg)})
 		},
 	}
 	adapters := map[string]sources.Adapter{}
@@ -143,6 +144,24 @@ func Adapters(cfg *config.Config, reg *keys.Registry, c *httpx.Client, log *slog
 	return adapters, infos
 }
 
+var ytQuotas sync.Map // path -> *quota.Counter
+
+// YouTubeQuota returns the one YouTube quota counter for cfg's data root
+// (DataRoot/quota/youtube.json). Discovery and lead runs share it
+// (LEADS.md 4.5), so they must share the instance and its lock.
+func YouTubeQuota(cfg *config.Config) *quota.Counter {
+	path := filepath.Join(cfg.DataRoot, "quota", "youtube.json")
+	q, _ := ytQuotas.LoadOrStore(path, youtube.NewQuota(path))
+	return q.(*quota.Counter)
+}
+
+// LeadYouTube builds the YouTube client lead runs use: the same HTTP
+// client, key and quota counter as discovery (LEADS.md 4.1), whether or
+// not YouTube is switched off as a footage source.
+func LeadYouTube(cfg *config.Config, c *httpx.Client) *youtube.Adapter {
+	return youtube.New(c, youtube.Options{Quota: YouTubeQuota(cfg)})
+}
+
 // Model builds the configured LLM backend. It is built even with no key yet:
 // the pipeline refuses requests while the backend has no usable key, and
 // accepts them as soon as keys load, with no restart. OpenRouter's model
@@ -153,12 +172,18 @@ func Model(ctx context.Context, cfg *config.Config, reg *keys.Registry) (llm.Mod
 	svc := keys.Service(l.Backend)
 	wait := timeDur(cfg.Keys.LLMMaxWait)
 	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, TopicModel: l.TopicModel, MaxTokens: l.MaxTokens}
+	if cfg.Leads.Enabled {
+		// Only checked at startup (OpenRouter) when the feature is on.
+		settings.NicheModel, settings.LeadModel = l.NicheModel, l.LeadModel
+	}
 	switch l.Backend {
 	case "anthropic":
 		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
+		settings.NicheEffort, settings.LeadEffort = l.NicheEffort, l.LeadEffort
 		return anthropic.New(anthropic.Options{Keys: reg, MaxWait: wait, Settings: settings, BaseURL: l.BaseURL}), "", nil
 	case "openrouter":
 		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
+		settings.NicheEffort, settings.LeadEffort = l.NicheEffort, l.LeadEffort
 		c := openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenRouter, BaseURL: l.BaseURL, Keys: reg, MaxWait: wait, Settings: settings,
 			AppTitle: l.OpenRouter.AppTitle, Referer: l.OpenRouter.Referer, DataCollection: l.OpenRouter.DataCollection,
 			ScoreWithThumbnails: cfg.ScoreWithThumbnails})

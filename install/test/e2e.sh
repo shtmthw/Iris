@@ -148,8 +148,9 @@ c = json.load(open(sys.argv[1]))
 assert c["keep_unknown_licence_videos"] is True and c["keep_unknown_licence_images"] is True, "unlicensed media not kept"
 assert c["client_mode"] is True and c["disabled_sources"] == [], "sources/client mode differ"
 assert c["form"]["clip_max"] == 15 and c["form"]["image_max_results"] == 5, "form defaults differ"
+assert c.get("leads", {}).get("enabled", False) is False, "leads must stay off in team installs (LEADS.md 2)"
 PY
-pass "config keeps unlicensed videos and images, with Matt's form defaults"
+pass "config keeps unlicensed videos and images, with Matt's form defaults; leads off"
 origin=$(status_field $PORT 'r["origin"]')
 case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come from the server: $origin" ;; esac
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="openrouter"][0]["slots"][0]["state"]')" = in_use ] || fail "openrouter slot 1 not in use"
@@ -159,6 +160,8 @@ page=$(curl -fs "http://127.0.0.1:$PORT/")
 grep -q 'Find footage' <<<"$page" || fail "form page missing"
 grep -q 'class="banner" role="alert"' <<<"$page" && fail "form page says new requests are unavailable"
 grep -q 'No OpenRouter API key' <<<"$page" && fail "dashboard says there is no LLM key"
+grep -q 'href="/leads"' <<<"$page" && fail "the Leads tab is on in a team install"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/leads")" = 404 ] || fail "/leads answers in a team install"
 grep -q 'stub: .*"GET /api/v1/models' "$WORK/stub.log" || fail "the startup model check did not reach the stub"
 pass "dashboard accepts requests; startup model check passed"
 

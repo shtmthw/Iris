@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lead run · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads" aria-current="page">Leads</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+{{$closed := or (eq .R.State "failed") (eq .R.State "cancelled")}}
+<section class="sign{{if $closed}} closed{{end}}" aria-label="Run status"><div class="wrap">
+  <div class="pict">{{template "icon" (or (and (eq .R.State "done") "done") (and (eq .R.State "failed") "failed") (and (eq .R.State "cancelled") "cancelled") "search")}}</div>
+  <div><h1>{{range $i, $n := .R.Niches}}{{if lt $i 3}}{{if $i}}, {{end}}{{$n.Label}}{{end}}{{end}}{{if gt (len .R.Niches) 3}} and {{sub (len .R.Niches) 3}} more{{end}}</h1>
+    <p class="detail">{{runword .R.State}}{{if and (eq .R.State "searching") .R.Progress.Total}}: query {{inc .R.Progress.Done}} of {{.R.Progress.Total}}{{else if and (eq .R.State "qualifying") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels read{{else if and (eq .R.State "scoring") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels scored{{end}}{{with .R.Message}} · {{.}}{{end}}</p></div>
+  <p class="big">{{if eq .R.State "done"}}{{.R.Counts.New}}<small>new lead{{if ne .R.Counts.New 1}}s{{end}}</small>{{else}}{{.R.Counts.Channels}}<small>channel{{if ne .R.Counts.Channels 1}}s{{end}}</small>{{end}}</p>
+  {{if eq .R.State "done"}}<a class="next" href="#h-leads"><span class="arr">{{template "icon" "arrow-down"}}</span><span>Then<b>See the emails and links</b></span></a>{{else if not .Terminal}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{if gt .R.Batch 1}}New leads are added below{{else}}Leads appear when the run is done{{end}}</b></span></p>{{end}}
+</div></section>
+<nav class="route" aria-label="From niches to leads"><div class="wrap"><ol>
+{{range .Route}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{if eq .State "done"}}{{template "icon" "done"}}{{end}}{{.Name}}{{with .Detail}} <span class="d">{{.}}</span>{{end}}</li>{{end}}
+</ol></div></nav>
+<main class="wrap" id="page" data-id="{{.R.ID}}" data-terminal="{{.Terminal}}">
+{{if not .Terminal}}<div class="meta">
+  <p class="progress" aria-live="polite">{{with .R.Message}}{{.}}{{else}}Working…{{end}} This page updates by itself.</p>
+  <p class="meta-acts"><button class="btn secondary small" id="cancel">Stop</button> <span id="cancel-msg" role="status"></span></p>
+</div>{{end}}
+{{if .Notes}}<ul class="notes" aria-label="Notes">{{range .Notes}}<li class="note-{{.Level}}">{{.Message}}{{if gt .Count 1}} ({{.Count}}×){{end}}</li>{{end}}</ul>{{end}}
+<section class="leadsec" aria-labelledby="h-leads">
+<div class="lhead">
+  <h2 id="h-leads">Channels <span class="muted">{{.Total}}</span></h2>
+  {{if .Total}}<div class="lfilter" role="group" aria-label="Show channels">
+    <button type="button" class="chip" aria-pressed="true" data-f="">All <span>{{.Total}}</span></button>
+    <button type="button" class="chip" aria-pressed="false" data-f="email">With email <span>{{index .Classes "email"}}</span></button>
+    <button type="button" class="chip" aria-pressed="false" data-f="links">Links only <span>{{index .Classes "links"}}</span></button>
+    <button type="button" class="chip" aria-pressed="false" data-f="nothing">Nothing found <span>{{index .Classes "nothing"}}</span></button>
+  </div>{{end}}
+</div>
+{{range .Batches}}<div class="lbatchwrap">
+  {{if gt .N 1}}<h3 class="lbatch">Search {{.N}} <span class="muted">· {{len .Rows}} more channel{{if ne (len .Rows) 1}}s{{end}}</span></h3>{{end}}
+  <div class="lgrid">{{range .Rows}}{{template "lead-card" .}}{{end}}</div>
+</div>{{else}}<p class="empty">{{if .Terminal}}This run added no channels.{{else}}Channels appear here when the run is done.{{end}}</p>{{end}}
+<p class="empty" id="none" hidden>No channel matches this filter.</p>
+{{if .CanMore}}<div class="more" id="more-box">
+  <button type="button" class="btn" id="more"><span>Search for more</span> {{template "icon" "arrow"}}</button>
+  <p class="muted">Reads the next page of YouTube results for each query and adds the channels this run doesn't have yet below. Uses at most {{.MoreCalls}} YouTube search call{{if ne .MoreCalls 1}}s{{end}}{{if ge .SearchLeft 0}}; {{.SearchLeft}} of 100 are left today{{end}}.</p>
+  <p class="err" id="more-err" role="alert"></p>
+</div>{{else if eq .R.State "done"}}<p class="muted spaced">YouTube has no more results for these searches.</p>{{end}}
+</section>
+<details class="rundetails">
+  <summary>Run details</summary>
+  <p class="muted">Started {{.R.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{.R.Queries}} quer{{if eq .R.Queries 1}}y{{else}}ies{{end}}, at most {{.R.MaxSearchCalls}} search calls · videos published since {{.R.PublishedAfter.Local.Format "Jan 2, 2006"}}{{if gt .R.Batch 1}} · {{.R.Batch}} searches{{end}} · {{runword .R.State}}</p>
+  <table class="tbl stack counts">
+    <tr class="head"><th>Queries searched</th><th>Videos found</th><th>Channels found</th><th>New to the list</th><th>Left out</th><th>Scored</th><th>With email</th><th>Links only</th><th>Nothing</th></tr>
+    <tr><td data-label="Queries searched">{{.R.Counts.Queries}}</td><td data-label="Videos found">{{.R.Counts.Videos}}</td><td data-label="Channels found">{{.R.Counts.Channels}}</td><td data-label="New to the list">{{.R.Counts.New}}</td>
+      <td data-label="Left out">{{if .Dropped}}{{join .Dropped ", "}}{{else}}0{{end}}</td><td data-label="Scored">{{.R.Counts.Scored}}</td><td data-label="With email">{{.R.Counts.WithEmail}}</td><td data-label="Links only">{{.R.Counts.LinksOnly}}</td><td data-label="Nothing">{{.R.Counts.Nothing}}</td></tr>
+  </table>
+  <h3>Niches</h3>
+  <ul class="nlist">{{range .R.Niches}}<li><b>{{.Label}}</b>{{with .About}} · {{.}}{{end}}<br><span class="muted">Searched: {{join .Queries "; "}}</span></li>{{end}}</ul>
+</details>
+</main>
+{{define "lead-card"}}<article class="lc" data-contact="{{.Class}}">
+  <div class="lc-top">
+    <p class="lc-fit" title="How well the channel fits the niche, 0 to 100"><b>{{.Fit}}</b><small>fit</small></p>
+    <div class="lc-name">
+      <h3><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a></h3>
+      <p class="muted">{{with .CustomURL}}{{.}} · {{end}}{{subs .SubscribersHidden .Subscribers}}{{with .Country}} · {{.}}{{end}}</p>
+    </div>
+  </div>
+  {{with .Style}}<p class="lc-style">{{.}}</p>{{end}}
+  <div class="lc-cx">
+    {{if .Emails}}<ul class="lc-mail">{{range .Emails}}<li><code>{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></li>{{end}}</ul>{{end}}
+    {{range .Groups}}<div class="lk"><b>{{.Name}}</b><span>{{range .Links}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}{{if .More}}<details><summary>{{len .More}} more</summary>{{range .More}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}</details>{{end}}</span></div>{{end}}
+    {{if eq .Class "nothing"}}<p class="muted">No email or links in the channel's descriptions. YouTube may show a business email on the About page.</p>{{end}}
+  </div>
+  <p class="lc-foot"><a href="{{.About}}" target="_blank" rel="noopener noreferrer">Open the About page {{template "icon" "link"}}</a></p>
+</article>{{end}}
+{{template "footer" .}}
+<script nonce="{{.Nonce}}">
+(function(){
+  const page = document.getElementById('page'), c = document.getElementById('cancel');
+  if (c) c.addEventListener('click', async () => {
+    if (!confirm('Stop this run? The leads found so far are kept.')) return;
+    c.disabled = true;
+    try { await fetch('/api/leads/runs/' + encodeURIComponent(page.dataset.id) + '/cancel', {method: 'POST'}); } catch (e) {}
+    document.getElementById('cancel-msg').textContent = 'Stopping…';
+  });
+  const more = document.getElementById('more');
+  if (more) more.addEventListener('click', async () => {
+    const err = document.getElementById('more-err'); err.textContent = '';
+    more.disabled = true; more.querySelector('span').textContent = 'Starting…';
+    let r = null, j = {};
+    try { r = await fetch('/api/leads/runs/' + encodeURIComponent(page.dataset.id) + '/more', {method: 'POST'}); j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) { location.reload(); return; }
+    more.disabled = false; more.querySelector('span').textContent = 'Search for more';
+    err.textContent = (j.errors && j.errors.form) || (r ? 'Iris could not start this. Try again.' : 'Iris is not answering. Check that it is running, then try again.');
+  });
+  const chips = document.querySelectorAll('.lfilter .chip');
+  chips.forEach(c => c.addEventListener('click', () => {
+    const f = c.dataset.f;
+    chips.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+    let shown = 0;
+    document.querySelectorAll('.lbatchwrap').forEach(b => {
+      let n = 0;
+      b.querySelectorAll('.lc').forEach(card => { const ok = !f || card.dataset.contact === f; card.hidden = !ok; if (ok) n++; });
+      b.hidden = n === 0; shown += n;
+    });
+    document.getElementById('none').hidden = shown > 0;
+  }));
+  document.querySelectorAll('button.copy').forEach(b => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (e) {
+      const t = document.createElement('textarea'); t.value = b.dataset.copy; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1500);
+  }));
+  if (page.dataset.terminal !== 'true') setInterval(() => {
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
+    location.reload();
+  }, 5000);
+})();
+</script>
+</body></html>

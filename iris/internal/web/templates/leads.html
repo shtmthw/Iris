@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Leads · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads" aria-current="page">Leads</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+<section class="sign" aria-label="YouTube leads"><div class="wrap">
+  <div class="pict">{{template "icon" "search"}}</div>
+  <div><h1>Find YouTube leads</h1><p class="detail">Type the niches you work in. Iris finds YouTube creators in them and lists the emails and social links they publish.</p></div>
+  <p class="big">{{.Total}}<small>lead{{if ne .Total 1}}s{{end}}</small></p>
+</div></section>
+<nav class="route" aria-label="How it works"><div class="wrap"><ol>
+  <li class="current" aria-current="step">Niches</li>
+  <li class="todo">Search YouTube</li>
+  <li class="todo">Qualify</li>
+  <li class="todo">Score</li>
+  <li class="todo">Contacts</li>
+  <li class="todo">Review</li>
+</ol></div></nav>
+<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}">
+{{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Runs still search YouTube, and scoring waits for the AI model.</span></p>{{end}}
+<div class="cols">
+  <form class="card upload" id="start" novalidate>
+    <h2>New run</h2>
+    <div class="modes toggles" role="radiogroup" aria-label="How to give niches">
+      <label class="tog"><input type="radio" name="mode" value="type" checked><span>{{template "icon" "done"}}Type niches</span></label>
+      <label class="tog"><input type="radio" name="mode" value="file"><span>{{template "icon" "done"}}Upload a file</span></label>
+    </div>
+    <div id="m-type">
+      <div class="field"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written)</span></label>
+        <textarea id="niches" rows="7" placeholder="faceless history documentaries&#10;car review channels" aria-describedby="err-niches quota"></textarea>
+        <div class="err" id="err-niches" data-for="niches"></div></div>
+      <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls (<span id="q-n">0</span> {{if gt .PagesPerQuery 1}}queries × {{.PagesPerQuery}} pages{{else}}queries × 1 page{{end}}).{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
+      <p class="hint" id="q-warn" hidden>That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>
+    </div>
+    <div id="m-file" hidden>
+      <label class="drop" id="drop" for="file">
+        <input type="file" id="file" name="file" accept="{{.Accept}}" aria-describedby="fmt err-file">
+        <span class="di">{{template "icon" "upload"}}</span>
+        <span><b>Drop a document about the agency here, or choose a file</b><span class="fmt" id="fmt">Services, past clients or a niche list: {{.Exts}}; up to {{.MaxMB}} MB</span></span>
+      </label>
+      <div class="chosen" id="picked" hidden>{{template "icon" "doc"}}<span><b id="pk-name"></b></span>
+        <button type="button" class="btn secondary small" id="pk-clear">Choose another</button></div>
+      <div class="err" id="err-file" data-for="file"></div>
+      <div class="field"><label for="title">Title <span class="muted">(optional)</span></label><input type="text" id="title" maxlength="120"><div class="err" data-for="title"></div></div>
+      <div class="field"><label for="focus">Note for the AI <span class="muted">(optional, for example “only gaming and tech”)</span></label><textarea id="focus" rows="2" maxlength="500"></textarea><div class="err" data-for="focus"></div></div>
+      <p class="privacy">The text is sent to the AI model set up for this tool.</p>
+    </div>
+    <div class="err" data-for="form" role="alert"></div>
+    <p class="spaced"><button type="submit" class="btn" id="go"><span>Find leads</span> {{template "icon" "arrow"}}</button></p>
+    <p class="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 600 of the 10,000 daily units.</p>
+  </form>
+  <aside>
+    <h2>Runs</h2>
+    {{if .Runs}}<table class="tbl" id="runs">
+    <tr><th>Run</th><th class="num">Leads</th><th class="num">State</th></tr>
+    {{range $i, $r := .Runs}}{{if lt $i 10}}{{template "lead-run-row" $r}}{{end}}{{end}}
+    {{if gt (len .Runs) 10}}<tbody id="older" hidden>{{range $i, $x := .Runs}}{{if ge $i 10}}{{template "lead-run-row" $x}}{{end}}{{end}}</tbody>{{end}}
+    </table>
+    {{if gt (len .Runs) 10}}<button type="button" class="older-btn" aria-expanded="false" aria-controls="older"><span>Show older runs</span> <span class="muted">{{sub (len .Runs) 10}}</span><span class="chev">{{template "icon" "chevron"}}</span></button>{{end}}
+    {{else}}<p class="empty">No runs yet.</p>{{end}}
+    {{if .Files}}<h2>Niche files</h2>
+    <table class="tbl">
+    <tr><th>File</th><th class="num">State</th></tr>
+    {{range $i, $f := .Files}}{{if lt $i 10}}<tr><td><a href="/leads/niches/{{$f.ID}}">{{$f.Title}}</a><br><span class="muted">{{$f.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{$f.Format}}</span></td>
+      <td class="num"><span class="state {{if not $f.State.Terminal}}running{{else}}{{$f.State}}{{end}}">{{fileword $f.State}}</span></td></tr>{{end}}{{end}}
+    </table>{{end}}
+  </aside>
+</div>
+
+</main>
+{{template "footer" .}}
+{{define "lead-run-row"}}<tr data-run="{{.ID}}" data-state="{{.State}}"><td><a href="/leads/runs/{{.ID}}">{{range $i, $n := .Niches}}{{if lt $i 3}}{{if $i}}, {{end}}{{$n.Label}}{{end}}{{end}}{{if gt (len .Niches) 3}} and {{sub (len .Niches) 3}} more{{end}}</a><br><span class="muted">{{.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{.Queries}} quer{{if eq .Queries 1}}y{{else}}ies{{end}}{{if .Counts.Channels}} · {{.Counts.Channels}} channels{{end}}{{if and (not .State.Terminal) .Progress.Total}} · {{.Progress.Done}} of {{.Progress.Total}} {{if eq .State "searching"}}queries{{else if eq .State "scoring"}}scored{{else}}read{{end}}{{end}}</span>{{with .Message}}<br><span class="muted">{{.}}</span>{{end}}</td>
+  <td class="num">{{if eq .State "done"}}{{.Counts.New}} new{{end}}</td>
+  <td class="num"><span class="state {{if not .State.Terminal}}running{{else}}{{.State}}{{end}}">{{runword .State}}</span></td></tr>{{end}}
+<script nonce="{{.Nonce}}">
+(function(){
+  const $ = id => document.getElementById(id), page = $('page');
+  document.querySelectorAll('.older-btn').forEach(b => b.addEventListener('click', () => {
+    const t = $(b.getAttribute('aria-controls')), open = t.hidden;
+    t.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    b.querySelector('span').textContent = (open ? 'Hide older ' : 'Show older ') + 'runs';
+  }));
+  // ---- start a run ----
+  const f = $('start'), go = $('go'), label = go.querySelector('span'), file = $('file'), drop = $('drop');
+  const mode = () => f.querySelector('input[name=mode]:checked').value;
+  const pages = +page.dataset.pages, left = +page.dataset.left, maxN = +page.dataset.max;
+  function lines(){ return $('niches').value.split('\n').map(s => s.trim()).filter(Boolean); }
+  function quota(){
+    const n = new Set(lines().map(s => s.toLowerCase())).size;
+    $('q-n').textContent = n; $('q-max').textContent = n * pages;
+    $('q-warn').hidden = !(left >= 0 && n * pages > left);
+  }
+  function setMode(m){
+    f.querySelector('input[name=mode][value="' + m + '"]').checked = true;
+    $('m-type').hidden = m !== 'type'; $('m-file').hidden = m !== 'file';
+    label.textContent = m === 'type' ? 'Find leads' : 'Find niches';
+  }
+  f.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => setMode(r.value)));
+  $('niches').addEventListener('input', quota); quota();
+  function showFile(){ const x = file.files[0]; drop.hidden = !!x; $('picked').hidden = !x; if (x) $('pk-name').textContent = x.name; }
+  file.addEventListener('change', showFile);
+  $('pk-clear').addEventListener('click', () => { file.value = ''; showFile(); file.focus(); });
+  ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer.files.length) { file.files = ev.dataTransfer.files; showFile(); } });
+  function showErrs(errs){
+    for (const k in errs) {
+      const el = f.querySelector('.err[data-for="' + k + '"]') || f.querySelector('.err[data-for=form]');
+      el.textContent = errs[k];
+    }
+  }
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (go.disabled) return;
+    f.querySelectorAll('.err').forEach(x => x.textContent = '');
+    let r = null, j = {}, url, opts;
+    if (mode() === 'type') {
+      const ls = lines();
+      if (!ls.length) { showErrs({niches: 'Type at least one niche.'}); return; }
+      if (ls.length > maxN) { showErrs({niches: 'Type at most ' + maxN + ' niches.'}); return; }
+      url = '/api/leads/runs';
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''}))})};
+    } else {
+      const fd = new FormData(), x = file.files[0];
+      if (!x) { showErrs({file: 'Choose a file.'}); return; }
+      fd.append('file', x, x.name);
+      fd.append('title', $('title').value); fd.append('focus', $('focus').value);
+      url = '/api/leads/niches'; opts = {method: 'POST', body: fd};
+    }
+    go.disabled = true; label.textContent = 'Starting…';
+    try { r = await fetch(url, opts); j = await r.json().catch(() => ({})); } catch (err) {}
+    if (r && r.ok && j.run_id) { location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
+    if (r && r.ok && j.file_id) { location.href = '/leads/niches/' + encodeURIComponent(j.file_id); return; }
+    go.disabled = false; setMode(mode());
+    showErrs(j.errors || {form: r ? 'Iris could not start this. Try again.' : 'Iris is not answering. Check that it is running, then try again.'});
+  });
+  // ---- updates while a run is going ----
+  if (page.dataset.active === 'true') {
+    const seen = {};
+    document.querySelectorAll('tr[data-run]').forEach(t => seen[t.dataset.run] = t.dataset.state);
+    setInterval(async () => {
+      const a = document.activeElement;
+      if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return;
+      let rs = [];
+      try { rs = await (await fetch('/api/leads/runs')).json(); } catch (e) { return; }
+      if (rs.some(r => seen[r.id] !== undefined && seen[r.id] !== r.state)) location.reload();
+    }, 5000);
+  }
+})();
+</script>
+</body></html>

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/keys"
+	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/script"
@@ -48,6 +49,7 @@ type Server struct {
 	log        *slog.Logger
 	tmpl       *template.Template
 	scripts    *script.Service // nil when topics from a script are off
+	leads      *leads.Service  // nil when the lead finder is off
 }
 
 // New returns a dashboard server.
@@ -55,7 +57,7 @@ func New(p *pipeline.Pipeline, outputRoot, listen string, log *slog.Logger) *Ser
 	if log == nil {
 		log = slog.Default()
 	}
-	t := template.Must(template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.html"))
+	t := template.Must(template.New("").Funcs(funcs).Funcs(leadFuncs).ParseFS(tmplFS, "templates/*.html"))
 	return &Server{p: p, outputRoot: outputRoot, listen: listen, log: log, tmpl: t}
 }
 
@@ -164,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /keys/status", s.keyStatus)
 	mux.HandleFunc("GET /fonts/{name}", fontFile)
 	s.scriptRoutes(mux)
+	s.leadRoutes(mux)
 	return s.guard(mux)
 }
 
@@ -232,6 +235,7 @@ func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	n := nonce()
 	data["Nonce"] = n
 	data["ScriptsOn"] = s.scripts != nil
+	data["LeadsOn"] = s.leads != nil
 	if s.naraOn() {
 		data["NARANotice"] = nara.Notice // required wording, on every page
 	}

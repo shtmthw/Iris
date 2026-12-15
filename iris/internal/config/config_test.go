@@ -3,8 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/sources"
 )
@@ -136,5 +138,82 @@ func TestTopicsConfig(t *testing.T) {
 	off.Topics = Topics{}
 	if _, err := off.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLeadsConfig(t *testing.T) {
+	c := roots(t)
+	if _, err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	l := c.Leads
+	if l.Enabled || l.MaxConcurrent != 1 || l.RecentDays != 90 || l.PagesPerQuery != 1 || l.RecentUploads != 10 || l.MinUploadsPerMonth != 0 ||
+		time.Duration(l.ReuseWithin) != 24*time.Hour || time.Duration(l.RefreshAfter) != 600*time.Hour || l.MaxNichesPerRun != 30 ||
+		l.MaxNichesPerChunk != 30 || l.MaxNiches != 60 || l.ScoreBatchSize != 10 || l.ScoreConcurrency != 2 || l.MinFitShown != 50 ||
+		l.MaxEmails != 5 || l.MaxLinks != 10 {
+		t.Fatalf("defaults: %+v", l)
+	}
+	if c.LLM.NicheModel != c.LLM.TopicModel || c.LLM.NicheEffort != "medium" || c.LLM.LeadModel != c.LLM.ScoreModel || c.LLM.LeadEffort != c.LLM.ScoreEffort {
+		t.Fatalf("%+v", c.LLM)
+	}
+	// Enabled needs no agency details (Matt, 2026-12-15).
+	on := roots(t)
+	on.Leads.Enabled = true
+	if _, err := on.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := roots(t)
+	bad.Leads.Enabled = true
+	bad.Leads.RefreshAfter = Duration(30 * 24 * time.Hour)
+	bad.Leads.PagesPerQuery = 4
+	bad.Leads.RecentUploads = 51
+	bad.Leads.MaxEmails = 0
+	bad.LLM.LeadEffort = "huge"
+	_, err := bad.Validate()
+	for _, want := range []string{"refresh_after", "pages_per_query", "recent_uploads", "max_emails", `unknown effort "huge"`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in %v", want, err)
+		}
+	}
+	// JSON names are snake_case; unknown keys inside the block are errors.
+	p := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(p, []byte(`{"leads":{"enabled":true,"pages_per_query":2,"refresh_after":"500h"},"llm":{"lead_model":"m","niche_effort":"high"}}`), 0o644)
+	got, err := Load(p)
+	if err != nil || !got.Leads.Enabled || got.Leads.PagesPerQuery != 2 ||
+		got.LLM.LeadModel != "m" || got.LLM.NicheEffort != "high" || got.Leads.RecentDays != 90 {
+		t.Fatalf("%+v %v", got.Leads, err)
+	}
+	for _, bad := range []string{`{"leads":{"subscriber_min":1000}}`, `{"leads":{"sender":{"agency_name":"x"}}}`} {
+		os.WriteFile(p, []byte(bad), 0o644)
+		if _, err := Load(p); err == nil {
+			t.Fatal("unknown leads key accepted:", bad)
+		}
+	}
+}
+
+func TestExampleConfigLeadsOff(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "iris.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Leads.Enabled {
+		t.Fatalf("the example ships leads off: %+v", c.Leads)
+	}
+}
+
+// LEADA.md A4: the hosted example turns leads on; everything else matches
+// the local example, which keeps them off.
+func TestHostedExampleConfigLeadsOn(t *testing.T) {
+	h, err := Load(filepath.Join("..", "..", "iris.hosted.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.Leads.Enabled || len(h.Leads.problems()) != 0 {
+		t.Fatalf("%+v %v", h.Leads, h.Leads.problems())
+	}
+	l, _ := Load(filepath.Join("..", "..", "iris.example.json"))
+	h.Leads.Enabled = false
+	if !reflect.DeepEqual(h, l) {
+		t.Fatal("the hosted example differs from the local one by more than leads.enabled")
 	}
 }

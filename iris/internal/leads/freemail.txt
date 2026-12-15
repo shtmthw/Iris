@@ -1,0 +1,26 @@
+# Free-mail domains (LEADS.md 10.3) [DEFAULT]. An address on one of these is
+# typed "personal"; every other address is "business". "name.*" matches the
+# name under any country or generic suffix (yahoo.co.uk, gmx.de).
+gmail.com
+googlemail.com
+yahoo.*
+ymail.com
+outlook.*
+hotmail.*
+live.*
+msn.com
+icloud.com
+me.com
+mac.com
+aol.com
+proton.me
+protonmail.com
+protonmail.ch
+pm.me
+gmx.*
+yandex.*
+mail.ru
+qq.com
+163.com
+zoho.com
+zohomail.com

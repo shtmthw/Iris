@@ -261,7 +261,7 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 		return llm.Response{}, err
 	}
 	timeout := c.o.SteerTimeout
-	if r.Purpose == llm.PurposeScore {
+	if llm.UsesScoreTimeout(r.Purpose) {
 		timeout = c.o.ScoreTimeout
 	}
 	var lastErr error

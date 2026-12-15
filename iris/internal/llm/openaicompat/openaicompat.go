@@ -600,7 +600,7 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 		return llm.Response{}, err
 	}
 	timeout := c.o.SteerTimeout
-	if r.Purpose == llm.PurposeScore {
+	if llm.UsesScoreTimeout(r.Purpose) {
 		timeout = c.o.ScoreTimeout
 	}
 	model := c.o.Settings.Model(r.Purpose)
@@ -861,13 +861,20 @@ func (c *Client) CheckModels(ctx context.Context, scoreWithThumbnails bool) erro
 		}
 		c.SetVision(llm.PurposeScore, img)
 	}
-	// The topic model (TOPICS.md 4.1) needs structured output, like scoring.
-	if tm := c.o.Settings.Model(llm.PurposeTopics); tm != c.o.Settings.ScoreModel {
-		switch topic := find(tm); {
-		case topic == nil:
-			problems = append(problems, fmt.Sprintf("topic model %q not found", tm))
-		case !has(topic.SupportedParameters, "response_format"):
-			problems = append(problems, fmt.Sprintf("topic model %q does not support response_format", topic.ID))
+	// The topic, niche and lead models (TOPICS.md 4.1, LEADS.md 5.3 and 6)
+	// need structured output, like scoring.
+	checked := map[string]bool{c.o.Settings.ScoreModel: true}
+	for _, pm := range []struct{ purpose, what string }{{llm.PurposeTopics, "topic"}, {llm.PurposeNiches, "niche"}, {llm.PurposeLeads, "lead"}} {
+		m := c.o.Settings.Model(pm.purpose)
+		if checked[m] {
+			continue
+		}
+		checked[m] = true
+		switch found := find(m); {
+		case found == nil:
+			problems = append(problems, fmt.Sprintf("%s model %q not found", pm.what, m))
+		case !has(found.SupportedParameters, "response_format"):
+			problems = append(problems, fmt.Sprintf("%s model %q does not support response_format", pm.what, found.ID))
 		}
 	}
 	if len(problems) > 0 {

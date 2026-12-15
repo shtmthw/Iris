@@ -1,0 +1,671 @@
+package web
+
+// The Leads tab (LEADS.md 9): its three pages and its API. With
+// leads.enabled false none of it is registered.
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/shtmthw/Iris/iris/internal/leads"
+	"github.com/shtmthw/Iris/iris/internal/request"
+)
+
+// WithLeads adds the YouTube lead finder.
+func (s *Server) WithLeads(sv *leads.Service) *Server {
+	s.leads = sv
+	return s
+}
+
+func (s *Server) leadRoutes(mux *http.ServeMux) {
+	if s.leads == nil {
+		return
+	}
+	mux.HandleFunc("GET /leads", s.leadsPage)
+	mux.HandleFunc("GET /leads/runs/{id}", s.leadRunPage)
+	mux.HandleFunc("GET /leads/niches/{id}", s.nichePage)
+	mux.HandleFunc("POST /api/leads/runs", s.leadRunStart)
+	mux.HandleFunc("GET /api/leads/runs", s.leadRunList)
+	mux.HandleFunc("GET /api/leads/runs/{id}", s.leadRunJSON)
+	mux.HandleFunc("POST /api/leads/runs/{id}/cancel", s.leadRunCancel)
+	mux.HandleFunc("POST /api/leads/runs/{id}/more", s.leadRunMore)
+	mux.HandleFunc("POST /api/leads/niches", s.nicheUpload)
+	mux.HandleFunc("GET /api/leads/niches/{id}", s.nicheJSON)
+	mux.HandleFunc("POST /api/leads/niches/{id}/rerun", s.nicheRerun)
+	mux.HandleFunc("POST /api/leads/niches/{id}/cancel", s.nicheCancel)
+	mux.HandleFunc("DELETE /api/leads/niches/{id}", s.nicheDelete)
+	mux.HandleFunc("GET /api/leads", s.leadList)
+}
+
+// runWords are the run states as the dashboard shows them.
+var runWords = map[leads.RunState]string{
+	leads.Queued: "Waiting", leads.Searching: "Searching YouTube", leads.Qualifying: "Reading channels",
+	leads.Scoring: "Scoring", leads.Extracting: "Reading contacts", leads.Done: "Done", leads.Failed: "Failed", leads.Cancelled: "Stopped",
+}
+
+func runWord(s leads.RunState) string {
+	if w, ok := runWords[s]; ok {
+		return w
+	}
+	return string(s)
+}
+
+var fileWords = map[leads.FileState]string{
+	leads.FileQueued: "Waiting", leads.FileExtracting: "Reading the file", leads.FileFindingNiche: "Finding niches",
+	leads.FileDone: "Done", leads.FileFailed: "Failed", leads.FileCancelled: "Cancelled",
+}
+
+func fileWord(s leads.FileState) string {
+	if w, ok := fileWords[s]; ok {
+		return w
+	}
+	return string(s)
+}
+
+var linkWords = map[string]string{
+	leads.LinkWebsite: "Website", leads.LinkInstagram: "Instagram", leads.LinkX: "X", leads.LinkTikTok: "TikTok",
+	leads.LinkFacebook: "Facebook", leads.LinkLinkedIn: "LinkedIn", leads.LinkTwitch: "Twitch", leads.LinkDiscord: "Discord",
+	leads.LinkPatreon: "Patreon", leads.LinkThreads: "Threads", leads.LinkAggregator: "Link page",
+}
+
+// linkOrder puts the social profiles first and plain websites last.
+var linkOrder = []string{leads.LinkInstagram, leads.LinkX, leads.LinkTikTok, leads.LinkFacebook, leads.LinkThreads,
+	leads.LinkLinkedIn, leads.LinkTwitch, leads.LinkDiscord, leads.LinkPatreon, leads.LinkAggregator, leads.LinkWebsite}
+
+// linksShown is how many links of one kind a row shows before "more".
+const linksShown = 3
+
+// linkGroup is one kind of link on a lead row.
+type linkGroup struct {
+	Kind, Name  string
+	Links, More []leads.Link
+}
+
+// leadRow is one lead in a run's table: the channel and the contacts its
+// descriptions publish.
+type leadRow struct {
+	leads.Lead
+	URL, About string
+	Groups     []linkGroup
+	Class      string // email, links or nothing
+}
+
+// leadBatch is one search of a run and the leads it added.
+type leadBatch struct {
+	N    int
+	Rows []leadRow
+}
+
+// subsWords is a subscriber count as "620K subscribers".
+func subsWords(hidden bool, n int64) string {
+	switch {
+	case hidden:
+		return "subscribers hidden"
+	case n < 1000:
+		return strconv.FormatInt(n, 10) + " subscribers"
+	case n < 1_000_000:
+		return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1000, 'f', 1, 64), ".0") + "K subscribers"
+	}
+	return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64), ".0") + "M subscribers"
+}
+
+func rowOf(l leads.Lead) leadRow {
+	r := leadRow{Lead: l, URL: leads.ChannelURL(l.ChannelID), About: leads.AboutURL(l.ChannelID), Class: l.ContactClass()}
+	for _, k := range linkOrder {
+		var g []leads.Link
+		for _, ln := range l.Links {
+			if ln.Kind == k && strings.HasPrefix(ln.URL, "https://") {
+				g = append(g, ln)
+			}
+		}
+		if len(g) > 0 {
+			lg := linkGroup{Kind: k, Name: linkWords[k], Links: g}
+			if len(g) > linksShown {
+				lg.Links, lg.More = g[:linksShown], g[linksShown:]
+			}
+			r.Groups = append(r.Groups, lg)
+		}
+	}
+	return r
+}
+
+// linkText is a link as shown: no scheme, "www.", query or trailing slash.
+// The href keeps the whole URL.
+func linkText(raw string) string {
+	t := strings.TrimPrefix(raw, "https://")
+	t = strings.TrimPrefix(t, "www.")
+	if i := strings.IndexAny(t, "?#"); i >= 0 {
+		t = t[:i]
+	}
+	if t = strings.TrimSuffix(t, "/"); t == "" {
+		return raw
+	}
+	return t
+}
+
+// runView is one run row.
+type leadRunView struct {
+	leads.Run
+	Queries int
+}
+
+func runViews(rs []leads.Run) []leadRunView {
+	out := make([]leadRunView, len(rs))
+	for i, r := range rs {
+		q := 0
+		for _, n := range r.Niches {
+			q += len(n.Queries)
+		}
+		out[i] = leadRunView{Run: r, Queries: q}
+	}
+	return out
+}
+
+func (s *Server) leadCommon() map[string]any {
+	cfg := s.leads.Config()
+	avail, why := s.leads.LLMAvailableNow()
+	return map[string]any{
+		"Keys":          s.keyReport(),
+		"PagesPerQuery": cfg.PagesPerQuery, "SearchLeft": s.leads.SearchCallsLeft(), "MaxNiches": cfg.MaxNichesPerRun,
+		"MinFit": cfg.MinFitShown, "LLMOK": avail, "LLMWhy": why,
+	}
+}
+
+// leadsPage is GET /leads.
+func (s *Server) leadsPage(w http.ResponseWriter, r *http.Request) {
+	all, err := s.leads.Store().All()
+	if err != nil {
+		s.log.Error("leads: list failed", "err", err)
+		http.Error(w, "The lead list could not be read.", http.StatusInternalServerError)
+		return
+	}
+	runs := runViews(s.leads.Runs())
+	active := false
+	for _, rv := range runs {
+		active = active || !rv.State.Terminal()
+	}
+	data := s.leadCommon()
+	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
+	data["Files"] = s.leads.NicheFiles()
+	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
+	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
+	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
+	s.page(w, "leads.html", data)
+}
+
+func (s *Server) leadRunID(w http.ResponseWriter, r *http.Request) (leads.Run, bool) {
+	id := r.PathValue("id")
+	if !request.ValidID(id) || !strings.HasPrefix(id, "run_") {
+		http.NotFound(w, r)
+		return leads.Run{}, false
+	}
+	run, err := s.leads.LoadRun(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return leads.Run{}, false
+	}
+	return run, true
+}
+
+// leadRunPage is GET /leads/runs/{id}.
+func (s *Server) leadRunPage(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.leadRunID(w, r)
+	if !ok {
+		return
+	}
+	all, _ := s.leads.Store().All()
+	// Each search's leads come after the earlier searches', highest fit
+	// first within a search: Search for more appends.
+	var batches []leadBatch
+	classes := map[string]int{}
+	total := 0
+	for _, l := range all {
+		b := l.Batch(run.ID)
+		if b == 0 {
+			continue
+		}
+		i := slices.IndexFunc(batches, func(x leadBatch) bool { return x.N == b })
+		if i < 0 {
+			batches = append(batches, leadBatch{N: b})
+			i = len(batches) - 1
+		}
+		r := rowOf(l)
+		batches[i].Rows = append(batches[i].Rows, r)
+		classes[r.Class]++
+		total++
+	}
+	slices.SortStableFunc(batches, func(a, b leadBatch) int { return a.N - b.N })
+	calls := leads.MoreCalls(run)
+	data := s.leadCommon()
+	data["R"], data["Batches"], data["Total"], data["Classes"], data["Terminal"] = leadRunViews1(run), batches, total, classes, run.State.Terminal()
+	data["MoreCalls"] = calls
+	data["CanMore"] = run.State == leads.Done && calls > 0 && !s.leads.Running(run.ID)
+	data["Route"] = leadRoute(run)
+	data["Dropped"] = droppedWords(run.Counts.Dropped)
+	data["Notes"] = mergeNotes(run.Notes)
+	s.page(w, "leadrun.html", data)
+}
+
+func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0] }
+
+func droppedWords(m map[string]int) []string {
+	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable"}
+	var out []string
+	for _, k := range []string{leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+		if n := m[k]; n > 0 {
+			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
+		}
+	}
+	return out
+}
+
+// leadRoute is the route strip: Niches → Search YouTube → Qualify → Score
+// → Contacts → Review (LEADS.md 9.1).
+func leadRoute(r leads.Run) []step {
+	names := []string{"Niches", "Search YouTube", "Qualify", "Score", "Contacts", "Review"}
+	cur := map[leads.RunState]int{leads.Queued: 1, leads.Searching: 1, leads.Qualifying: 2, leads.Scoring: 3, leads.Extracting: 4, leads.Done: 5}
+	out := make([]step, len(names))
+	c := r.Counts
+	details := []string{
+		itoa(len(r.Niches)) + " " + plural(len(r.Niches), "niche", "niches"),
+		itoa(c.Queries) + " " + plural(c.Queries, "query", "queries") + ", " + itoa(c.Videos) + " videos",
+		itoa(c.Channels) + " " + plural(c.Channels, "channel", "channels"),
+		itoa(c.Scored) + " scored",
+		itoa(c.WithEmail) + " with email",
+		itoa(c.New) + " new",
+	}
+	at, ok := cur[r.State]
+	for i := range names {
+		out[i] = step{Name: names[i]}
+		switch {
+		case !ok: // failed or cancelled
+			out[i].State = "todo"
+			if i == 0 {
+				out[i].State = "done"
+			}
+		case i < at:
+			out[i].State, out[i].Detail = "done", details[i]
+		case i == at:
+			out[i].State = "current"
+			if r.State == leads.Done {
+				out[i].Detail = details[i]
+			}
+		default:
+			out[i].State = "todo"
+		}
+	}
+	out[0].Detail = details[0]
+	return out
+}
+
+// nichePage is GET /leads/niches/{id}.
+func (s *Server) nichePage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !request.ValidID(id) || !s.leads.NicheFileExists(id) {
+		http.NotFound(w, r)
+		return
+	}
+	nf, err := s.leads.NicheFile(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	data := s.leadCommon()
+	data["F"], data["St"], data["Terminal"], data["Busy"] = nf, nf.Status, nf.Status.State.Terminal(), s.leads.NicheBusy(id)
+	data["Notes"] = mergeNotes(nf.Status.Notes)
+	s.page(w, "niches.html", data)
+}
+
+// leadRunStart is POST /api/leads/runs.
+func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Niches      []leads.Niche `json:"niches"`
+		NicheFileID string        `json:"niche_file_id"`
+	}
+	if err := decodeStrict(r, &body); err != nil {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
+		return
+	}
+	if body.NicheFileID != "" && !request.ValidID(body.NicheFileID) {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"niche_file_id": "Unknown niche file."})
+		return
+	}
+	id, ferrs, err := s.leads.StartRun(body.Niches, body.NicheFileID)
+	switch {
+	case err != nil:
+		s.log.Error("leads: run start failed", "err", err)
+		fieldErrs(w, http.StatusInternalServerError, map[string]string{"form": "Internal error."})
+	case ferrs != nil:
+		fieldErrs(w, http.StatusBadRequest, ferrs)
+	default:
+		writeJSON(w, http.StatusCreated, map[string]string{"run_id": id})
+	}
+}
+
+func (s *Server) leadRunList(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.leads.Runs())
+}
+
+func (s *Server) leadRunJSON(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.leadRunID(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) leadRunCancel(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.leadRunID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.leads.Cancel(run.ID); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "not running"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "stopping"})
+}
+
+// leadRunMore is POST /api/leads/runs/{id}/more: Search for more.
+func (s *Server) leadRunMore(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.leadRunID(w, r)
+	if !ok {
+		return
+	}
+	n, err := s.leads.SearchMore(run.ID)
+	if err != nil {
+		s.leadErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"search": n})
+}
+
+func (s *Server) leadErr(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, leads.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, leads.ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "It is still being worked on; cancel it first.", "errors": map[string]string{"form": "It is still being worked on; cancel it first."}})
+	case errors.Is(err, leads.ErrNoText):
+		fieldErrs(w, http.StatusConflict, map[string]string{"form": "The document's text was not read, so niches can't be found again. Upload it again."})
+	case errors.Is(err, leads.ErrUnavailable):
+		fieldErrs(w, http.StatusServiceUnavailable, map[string]string{"form": err.Error()})
+	case errors.Is(err, leads.ErrNoMore):
+		fieldErrs(w, http.StatusConflict, map[string]string{"form": "YouTube has no more results for these searches."})
+	case errors.Is(err, leads.ErrNotDone):
+		fieldErrs(w, http.StatusConflict, map[string]string{"form": "The run has to finish first."})
+	default:
+		s.log.Error("leads request failed", "path", r.URL.Path, "err", err)
+		fieldErrs(w, http.StatusInternalServerError, map[string]string{"form": "Internal error."})
+	}
+}
+
+// nicheUpload is POST /api/leads/niches, read part by part under
+// MaxBytesReader as script uploads are.
+func (s *Server) nicheUpload(w http.ResponseWriter, r *http.Request) {
+	limit := s.leads.MaxUploadBytes()
+	u, ok := readUpload(w, r, limit)
+	if !ok {
+		return
+	}
+	id, ferrs, err := s.leads.CreateNicheFile(leads.Upload{FileName: u.FileName, Data: u.Data, Pasted: u.Pasted, Title: u.Title, Focus: u.Focus})
+	switch {
+	case err != nil:
+		s.leadErr(w, r, err)
+	case ferrs != nil:
+		fieldErrs(w, http.StatusBadRequest, ferrs)
+	default:
+		writeJSON(w, http.StatusCreated, map[string]string{"file_id": id})
+	}
+}
+
+func (s *Server) nicheID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !request.ValidID(id) || !s.leads.NicheFileExists(id) {
+		http.NotFound(w, r)
+		return "", false
+	}
+	return id, true
+}
+
+func (s *Server) nicheJSON(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.nicheID(w, r)
+	if !ok {
+		return
+	}
+	nf, err := s.leads.NicheFile(id)
+	if err != nil {
+		s.leadErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, nf)
+}
+
+func (s *Server) nicheRerun(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.nicheID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Focus *string `json:"focus"`
+	}
+	if err := decodeStrict(r, &body); err != nil {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
+		return
+	}
+	ferrs, err := s.leads.RerunNiches(id, body.Focus)
+	switch {
+	case err != nil:
+		s.leadErr(w, r, err)
+	case ferrs != nil:
+		fieldErrs(w, http.StatusBadRequest, ferrs)
+	default:
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+	}
+}
+
+func (s *Server) nicheCancel(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.nicheID(w, r)
+	if !ok {
+		return
+	}
+	if !s.leads.CancelNiches(id) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "not running"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelling"})
+}
+
+func (s *Server) nicheDelete(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.nicheID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.leads.DeleteNicheFile(id); err != nil {
+		s.leadErr(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// LeadFilter is the Leads page's filters, as GET /api/leads takes them.
+type LeadFilter struct {
+	Niche, Contact, EmailType, Country, Name string
+	MinFit                                   int
+}
+
+// ParseLeadFilter reads the filters; min_fit "" means
+// leads.min_fit_shown.
+func ParseLeadFilter(q url.Values, minFit int) LeadFilter {
+	f := LeadFilter{Niche: q.Get("niche"), Contact: q.Get("contact"), EmailType: q.Get("email_type"),
+		Country: q.Get("country"), Name: strings.ToLower(strings.TrimSpace(q.Get("name"))), MinFit: minFit}
+	if v, err := strconv.Atoi(q.Get("min_fit")); err == nil && v >= 0 && v <= 100 {
+		f.MinFit = v
+	}
+	return f
+}
+
+// Match reports whether a lead passes the filters.
+func (f LeadFilter) Match(l leads.Lead) bool {
+	if f.Niche != "" && !slices.Contains(l.Niches, f.Niche) {
+		return false
+	}
+	if f.Contact != "" && l.ContactClass() != f.Contact {
+		return false
+	}
+	if f.EmailType != "" && !slices.ContainsFunc(l.Emails, func(e leads.Email) bool { return e.Type == f.EmailType }) {
+		return false
+	}
+	if f.Country != "" {
+		c := l.Country
+		if c == "" {
+			c = "unknown"
+		}
+		if !strings.EqualFold(c, f.Country) {
+			return false
+		}
+	}
+	if l.Fit < f.MinFit {
+		return false
+	}
+	if f.Name != "" && !strings.Contains(strings.ToLower(l.Title+" "+l.CustomURL), f.Name) {
+		return false
+	}
+	return true
+}
+
+// leadList is GET /api/leads with the page's filters as query parameters.
+func (s *Server) leadList(w http.ResponseWriter, r *http.Request) {
+	all, err := s.leads.Store().All()
+	if err != nil {
+		s.leadErr(w, r, err)
+		return
+	}
+	f := ParseLeadFilter(r.URL.Query(), s.leads.Config().MinFitShown)
+	out := []leads.Lead{}
+	for _, l := range all {
+		if f.Match(l) {
+			out = append(out, l)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"leads": out})
+}
+
+// upload is one multipart upload read under the size cap.
+type upload struct {
+	FileName, Title, Focus string
+	Data                   []byte
+	Pasted                 bool
+}
+
+// readUpload reads a file-or-text upload part by part under
+// MaxBytesReader. It writes the error answer itself and reports false.
+func readUpload(w http.ResponseWriter, r *http.Request, limit int64) (upload, bool) {
+	tooBig := fmt.Sprintf("The file is larger than %d MB.", limit>>20)
+	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The upload could not be read."})
+		return upload{}, false
+	}
+	var u upload
+	var file, text []byte
+	gotFile := false
+	fail := func(err error) {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			fieldErrs(w, http.StatusRequestEntityTooLarge, map[string]string{"file": tooBig})
+			return
+		}
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The upload could not be read."})
+	}
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			fail(err)
+			return upload{}, false
+		}
+		read := func(n int64) ([]byte, bool) {
+			b, err := io.ReadAll(io.LimitReader(part, n+1))
+			if err != nil {
+				fail(err)
+				return nil, false
+			}
+			return b, true
+		}
+		switch part.FormName() {
+		case "file":
+			b, ok := read(limit)
+			if !ok {
+				return upload{}, false
+			}
+			if int64(len(b)) > limit {
+				fieldErrs(w, http.StatusRequestEntityTooLarge, map[string]string{"file": tooBig})
+				return upload{}, false
+			}
+			file, u.FileName = b, part.FileName()
+			gotFile = u.FileName != "" || len(file) > 0
+		case "text":
+			b, ok := read(limit)
+			if !ok {
+				return upload{}, false
+			}
+			if int64(len(b)) > limit {
+				fieldErrs(w, http.StatusRequestEntityTooLarge, map[string]string{"text": fmt.Sprintf("The text is longer than %d MB.", limit>>20)})
+				return upload{}, false
+			}
+			text = b
+		case "title", "focus":
+			n := int64(maxTitleBytes)
+			if part.FormName() == "focus" {
+				n = maxFocusBytes
+			}
+			b, ok := read(n)
+			if !ok {
+				return upload{}, false
+			}
+			if int64(len(b)) > n {
+				b = b[:n]
+			}
+			if part.FormName() == "title" {
+				u.Title = string(b)
+			} else {
+				u.Focus = string(b)
+			}
+		default:
+			io.Copy(io.Discard, part)
+		}
+		part.Close()
+	}
+	hasText := strings.TrimSpace(string(text)) != ""
+	switch {
+	case gotFile && hasText:
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "Upload a file or paste text, not both."})
+		return upload{}, false
+	case gotFile:
+		u.Data = file
+	case hasText:
+		u.Data, u.Pasted = text, true
+	default:
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"file": "Choose a file, or paste the text."})
+		return upload{}, false
+	}
+	return u, true
+}
+
+// leadFuncs are the template helpers for the Leads pages.
+var leadFuncs = map[string]any{
+	"runword":  runWord,
+	"fileword": fileWord,
+	"linktext": linkText,
+	"subs":     subsWords,
+}

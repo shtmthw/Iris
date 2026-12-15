@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.St.Title}} · Leads · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads" aria-current="page">Leads</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+{{$closed := or (eq .St.State "failed") (eq .St.State "cancelled")}}
+<section class="sign{{if $closed}} closed{{end}}" aria-label="Niche file status"><div class="wrap">
+  <div class="pict">{{template "icon" (or (and (eq .St.State "done") "doc") (and (eq .St.State "failed") "failed") (and (eq .St.State "cancelled") "cancelled") "search")}}</div>
+  <div><h1>{{.St.Title}}</h1><p class="detail">{{if eq .St.State "done"}}{{if .F.Niches}}Niches found: tick the ones to search YouTube for{{else}}No niches found{{end}}{{else if eq .St.State "finding_niches"}}The AI is finding niches…{{else}}{{fileword .St.State}}{{end}}</p></div>
+  {{if eq .St.State "done"}}<p class="big">{{len .F.Niches}}<small>niche{{if ne (len .F.Niches) 1}}s{{end}}</small></p>{{else}}<span></span>{{end}}
+  {{if and (eq .St.State "done") .F.Niches}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>Tick niches and run</b></span></p>{{end}}
+</div></section>
+<nav class="route" aria-label="From niches to leads"><div class="wrap"><ol>
+  <li class="current" aria-current="step">Niches{{if eq .St.State "done"}} <span class="d">{{len .F.Niches}} found</span>{{end}}</li>
+  <li class="todo">Search YouTube</li><li class="todo">Qualify</li><li class="todo">Score</li><li class="todo">Contacts</li><li class="todo">Review</li>
+</ol></div></nav>
+<main class="wrap" id="page" data-id="{{.St.ID}}" data-terminal="{{.Terminal}}" data-max="{{.MaxNiches}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}">
+<div class="meta">
+  <p class="muted">{{with .St.FileName}}{{.}} · {{end}}{{.St.Format}}{{with .St.Focus}} · Note for the AI: “{{.}}”{{end}} · State: <strong>{{fileword .St.State}}</strong></p>
+  {{if .Busy}}<p class="meta-acts"><button class="btn secondary small" id="cancel">Cancel</button></p>{{end}}
+</div>
+{{if not .Terminal}}<p class="progress" aria-live="polite">{{if and (eq .St.State "finding_niches") (gt .St.Progress.Total 1)}}Finding niches: {{.St.Progress.Done}} of {{.St.Progress.Total}} parts done.{{else}}Working…{{end}} This page updates by itself.</p>{{end}}
+{{if .Notes}}<ul class="notes" aria-label="Notes">{{range .Notes}}<li class="note-{{.Level}}">{{.Message}}{{if gt .Count 1}} ({{.Count}}×){{end}}</li>{{end}}</ul>{{end}}
+
+{{if .F.Niches}}
+<form id="pick" novalidate>
+<ul class="topics spaced" id="list">
+{{range $i, $n := .F.Niches}}<li class="topic niche" data-id="{{$n.ID}}">
+  <input type="checkbox" class="pick" id="p-{{$n.ID}}" aria-label="Run {{$n.Label}}">
+  <div class="body">
+    <label class="name" for="p-{{$n.ID}}">{{$n.Label}}</label>
+    {{with $n.About}}<p class="desc">{{.}}</p>{{end}}
+    <div class="queries">{{range $j, $q := $n.Queries}}<input type="text" class="q" value="{{$q}}" maxlength="100" aria-label="Search query {{inc $j}} for {{$n.Label}}">{{end}}{{if lt (len $n.Queries) 3}}<input type="text" class="q" value="" maxlength="100" placeholder="Another query (optional)" aria-label="Another search query for {{$n.Label}}">{{end}}</div>
+  </div>
+</li>{{end}}
+</ul>
+<div class="bar">
+  <span class="sel" id="sel">None ticked</span>
+  <button type="submit" class="btn" id="run" disabled><span>Run selected</span> {{template "icon" "arrow"}}</button>
+  <span class="msg muted" id="quota">Tick up to {{.MaxNiches}} niches. Each query uses {{.PagesPerQuery}} of YouTube's 100 daily search calls{{if ge .SearchLeft 0}}; {{.SearchLeft}} are left today{{end}}.</span>
+  <div class="err" data-for="form" role="alert"></div>
+</div>
+</form>
+{{else if .Terminal}}<p class="empty spaced">{{if eq .St.State "done"}}The AI found no niches in this document. Try Find niches again with a note, or type niches on the Leads page.{{else}}No niches yet.{{end}}</p>{{end}}
+
+{{if .Terminal}}<section class="tools">
+  <h2>This file</h2>
+  <div class="tool-row">
+    <form id="again" novalidate><div class="field"><label for="focus">Find niches again <span class="muted">(optional new note for the AI)</span></label><textarea id="focus" rows="2" maxlength="500">{{.St.Focus}}</textarea><div class="err" data-for="focus"></div></div>
+      <div class="err" data-for="form" role="alert"></div>
+      <p class="spaced"><button type="submit" class="btn secondary" {{if not .LLMOK}}disabled{{end}}>Find niches again</button></p></form>
+    <p class="del"><button type="button" class="btn secondary small" id="del">Delete this file</button><span class="muted">Leads it found keep their niche names.</span></p>
+  </div>
+</section>{{end}}
+</main>
+{{template "footer" .}}
+<script nonce="{{.Nonce}}">
+(function(){
+  const $ = id => document.getElementById(id), page = $('page'), base = '/api/leads/niches/' + encodeURIComponent(page.dataset.id);
+  const maxN = +page.dataset.max, pages = +page.dataset.pages, left = +page.dataset.left;
+  const pick = $('pick');
+  if (pick) {
+    const run = $('run'), boxes = [...pick.querySelectorAll('.pick')];
+    function upd(){
+      const on = boxes.filter(b => b.checked);
+      boxes.forEach(b => b.closest('li').classList.toggle('picked', b.checked));
+      let q = 0; on.forEach(b => q += [...b.closest('li').querySelectorAll('.q')].filter(i => i.value.trim()).length);
+      $('sel').textContent = on.length ? on.length + ' ticked' : 'None ticked';
+      $('sel').classList.toggle('on', on.length > 0);
+      run.disabled = !on.length || on.length > maxN;
+      run.querySelector('span').textContent = on.length ? 'Run ' + on.length + ' niche' + (on.length === 1 ? '' : 's') : 'Run selected';
+      if (on.length) $('quota').textContent = 'At most ' + (q * pages) + ' search calls' + (left >= 0 ? ' of the ' + left + ' left today' : '') + (left >= 0 && q * pages > left ? '; the run waits for the reset at midnight Pacific and goes on by itself.' : '.') + (on.length > maxN ? ' Tick at most ' + maxN + '.' : '');
+    }
+    pick.addEventListener('change', upd); pick.addEventListener('input', upd); upd();
+    pick.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (run.disabled) return;
+      const niches = boxes.filter(b => b.checked).map(b => {
+        const li = b.closest('li');
+        return {label: li.querySelector('.name').textContent.trim(), about: (li.querySelector('.desc') || {textContent: ''}).textContent.trim(),
+          queries: [...li.querySelectorAll('.q')].map(i => i.value.trim()).filter(Boolean)};
+      });
+      run.disabled = true;
+      let r = null, j = {};
+      try { r = await fetch('/api/leads/runs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches, niche_file_id: page.dataset.id})}); j = await r.json().catch(() => ({})); } catch (err) {}
+      if (r && r.ok && j.run_id) { location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
+      const es = j.errors || {form: 'Iris could not start the run. Try again.'};
+      pick.querySelector('.err[data-for=form]').textContent = Object.values(es).join(' ');
+      upd();
+    });
+  }
+  const again = $('again');
+  if (again) again.addEventListener('submit', async e => {
+    e.preventDefault();
+    let r = null, j = {};
+    try { r = await fetch(base + '/rerun', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({focus: $('focus').value})}); j = await r.json().catch(() => ({})); } catch (err) {}
+    if (r && r.ok) { location.reload(); return; }
+    const es = j.errors || {form: j.error || 'That did not work. Try again.'};
+    for (const k in es) (again.querySelector('.err[data-for="' + k + '"]') || again.querySelector('.err[data-for=form]')).textContent = es[k];
+  });
+  const del = $('del');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('Delete this file and its niches? Leads already found are kept.')) return;
+    let r = null;
+    try { r = await fetch(base, {method: 'DELETE'}); } catch (err) {}
+    if (r && r.ok) location.href = '/leads';
+  });
+  const c = $('cancel');
+  if (c) c.addEventListener('click', async () => { c.disabled = true; try { await fetch(base + '/cancel', {method: 'POST'}); } catch (e) {} location.reload(); });
+  if (page.dataset.terminal !== 'true') setInterval(() => {
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
+    location.reload();
+  }, 5000);
+})();
+</script>
+</body></html>

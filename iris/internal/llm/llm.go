@@ -58,7 +58,14 @@ const (
 	PurposeScore  = "score"
 	PurposeSteer  = "steer"
 	PurposeTopics = "topics" // finding topics in a script (TOPICS.md 4)
+	PurposeNiches = "niches" // finding YouTube niches in an agency document (LEADS.md 5.3)
+	PurposeLeads  = "leads"  // scoring YouTube channels against a niche (LEADS.md 6)
 )
+
+// UsesScoreTimeout reports whether a purpose's calls take the scoring
+// timeout; the others take the steering timeout (topic and niche calls read
+// long documents).
+func UsesScoreTimeout(purpose string) bool { return purpose == PurposeScore || purpose == PurposeLeads }
 
 // Request is one chat call.
 type Request struct {
@@ -156,6 +163,12 @@ type Settings struct {
 	// TopicModel and TopicEffort are for PurposeTopics; an empty
 	// TopicModel means ScoreModel (TOPICS.md 4.1).
 	TopicModel, TopicEffort string
+	// NicheModel and NicheEffort are for PurposeNiches; an empty NicheModel
+	// means TopicModel, else ScoreModel (LEADS.md 5.3).
+	NicheModel, NicheEffort string
+	// LeadModel and LeadEffort are for PurposeLeads; empty means
+	// ScoreModel and ScoreEffort (LEADS.md 6).
+	LeadModel, LeadEffort string
 }
 
 // Model returns the model for a purpose.
@@ -166,6 +179,16 @@ func (s Settings) Model(purpose string) string {
 	case PurposeTopics:
 		if s.TopicModel != "" {
 			return s.TopicModel
+		}
+		return s.ScoreModel
+	case PurposeNiches:
+		if s.NicheModel != "" {
+			return s.NicheModel
+		}
+		return s.Model(PurposeTopics)
+	case PurposeLeads:
+		if s.LeadModel != "" {
+			return s.LeadModel
 		}
 		return s.ScoreModel
 	}
@@ -179,6 +202,13 @@ func (s Settings) Effort(purpose string) string {
 		return s.ScoreEffort
 	case PurposeTopics:
 		return s.TopicEffort
+	case PurposeNiches:
+		return s.NicheEffort
+	case PurposeLeads:
+		if s.LeadEffort != "" {
+			return s.LeadEffort
+		}
+		return s.ScoreEffort
 	}
 	return s.SteerEffort
 }

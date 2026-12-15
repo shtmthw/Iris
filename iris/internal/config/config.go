@@ -60,11 +60,19 @@ type LLM struct {
 	SteerEffort string `json:"steer_effort"`
 	// TopicModel and TopicEffort are for finding topics in a script
 	// (TOPICS.md 4.1); an empty TopicModel means ScoreModel [DEFAULT].
-	TopicModel  string            `json:"topic_model"`
-	TopicEffort string            `json:"topic_effort"` // [DEFAULT "medium"]
-	MaxTokens   int               `json:"max_tokens"`
-	BaseURL     string            `json:"base_url,omitempty"` // override, e.g. a gateway
-	OpenRouter  OpenRouterOptions `json:"openrouter"`
+	TopicModel  string `json:"topic_model"`
+	TopicEffort string `json:"topic_effort"` // [DEFAULT "medium"]
+	// NicheModel and NicheEffort find niches in an agency document
+	// (LEADS.md 5.3); an empty NicheModel means TopicModel, else ScoreModel.
+	NicheModel  string `json:"niche_model"`
+	NicheEffort string `json:"niche_effort"` // [DEFAULT "medium"]
+	// LeadModel and LeadEffort score YouTube channels against a niche
+	// (LEADS.md 6); empty means ScoreModel and ScoreEffort.
+	LeadModel  string            `json:"lead_model"`
+	LeadEffort string            `json:"lead_effort"`
+	MaxTokens  int               `json:"max_tokens"`
+	BaseURL    string            `json:"base_url,omitempty"` // override, e.g. a gateway
+	OpenRouter OpenRouterOptions `json:"openrouter"`
 	// For OpenAI (no capability endpoint is used): whether the configured
 	// models take images. Steering needs it.
 	ImageInput bool `json:"image_input,omitempty"`
@@ -110,6 +118,31 @@ type Topics struct {
 	MergeSimilar bool     `json:"merge_similar"`
 	Formats      []string `json:"formats"` // accepted upload formats [DEFAULT all but pdf]
 }
+
+// Leads configures the YouTube lead finder (LEADS.md 11). With Enabled
+// false the tab, routes, queue and janitor don't exist.
+type Leads struct {
+	Enabled            bool     `json:"enabled"`               // [DEFAULT false]
+	MaxConcurrent      int      `json:"max_concurrent"`        // lead runs at once [DEFAULT 1]
+	RecentDays         int      `json:"recent_days"`           // search.list publishedAfter [DEFAULT 90]
+	PagesPerQuery      int      `json:"pages_per_query"`       // 1 to 3 [DEFAULT 1]
+	RecentUploads      int      `json:"recent_uploads"`        // 1 to 50 [DEFAULT 10]
+	MinUploadsPerMonth float64  `json:"min_uploads_per_month"` // [DEFAULT 0: nothing dropped]
+	ReuseWithin        Duration `json:"reuse_within"`          // [DEFAULT 24h]
+	RefreshAfter       Duration `json:"refresh_after"`         // under 30 days [DEFAULT 600h]
+	MaxNichesPerRun    int      `json:"max_niches_per_run"`    // [DEFAULT 30]
+	MaxNichesPerChunk  int      `json:"max_niches_per_chunk"`  // [DEFAULT 30]
+	MaxNiches          int      `json:"max_niches"`            // [DEFAULT 60]
+	ScoreBatchSize     int      `json:"score_batch_size"`      // [DEFAULT 10]
+	ScoreConcurrency   int      `json:"score_concurrency"`     // [DEFAULT 2]
+	MinFitShown        int      `json:"min_fit_shown"`         // [DEFAULT 50]
+	MaxEmails          int      `json:"max_emails"`            // [DEFAULT 5]
+	MaxLinks           int      `json:"max_links"`             // [DEFAULT 10]
+}
+
+// MaxLeadAge is how long YouTube API data may be kept without a refresh
+// (Developer Policies III.E.4, LEADS.md 8.2).
+const MaxLeadAge = 30 * 24 * time.Hour
 
 // TopicFormats are every format TOPICS.md 3.1 reads.
 var TopicFormats = []string{"txt", "md", "fountain", "srt", "vtt", "html", "csv", "tsv", "json", "fdx", "docx", "odt"}
@@ -183,6 +216,7 @@ type Config struct {
 
 	LLM     LLM                  `json:"llm"`
 	Topics  Topics               `json:"topics"`
+	Leads   Leads                `json:"leads"`
 	Keys    Keys                 `json:"keys"`
 	Clipcut ClipcutOptions       `json:"clipcut"`
 	Limits  map[string]RateLimit `json:"limits"`
@@ -233,7 +267,10 @@ func Default() Config {
 		Topics: Topics{Enabled: true, MaxConcurrent: 1, MaxUploadBytes: 10 << 20, MaxTextRunes: 400_000, MaxSegments: 4000,
 			ChunkRunes: 60_000, MaxPerChunk: 40, MaxTopics: 50, MinImportance: 1, MaxBatchSearch: 10, MergeSimilar: true,
 			Formats: append([]string(nil), TopicFormats...)},
-		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", MaxTokens: 16000,
+		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, RecentUploads: 10, ReuseWithin: Duration(24 * time.Hour),
+			RefreshAfter: Duration(600 * time.Hour), MaxNichesPerRun: 30, MaxNichesPerChunk: 30, MaxNiches: 60,
+			ScoreBatchSize: 10, ScoreConcurrency: 2, MinFitShown: 50, MaxEmails: 5, MaxLinks: 10},
+		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", NicheEffort: "medium", MaxTokens: 16000,
 			OpenRouter: OpenRouterOptions{AppTitle: "Iris", DataCollection: "deny"}},
 		Keys: Keys{CacheFetched: true, Refresh: Duration(10 * time.Minute), SourceMaxWait: Duration(30 * time.Second),
 			LLMMaxWait: Duration(60 * time.Second), SteerPinWait: Duration(60 * time.Second)},
@@ -285,6 +322,15 @@ func (c *Config) fillModels() {
 	if c.LLM.TopicModel == "" {
 		c.LLM.TopicModel = c.LLM.ScoreModel
 	}
+	if c.LLM.NicheModel == "" {
+		c.LLM.NicheModel = c.LLM.TopicModel
+	}
+	if c.LLM.LeadModel == "" {
+		c.LLM.LeadModel = c.LLM.ScoreModel
+	}
+	if c.LLM.LeadEffort == "" {
+		c.LLM.LeadEffort = c.LLM.ScoreEffort
+	}
 }
 
 // Validate checks the roots and the LLM settings. Warnings are returned for
@@ -335,7 +381,7 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {
 		warnings = append(warnings, "llm: deepseek steering model "+c.LLM.SteerModel+" may not accept images")
 	}
-	for _, e := range []string{c.LLM.ScoreEffort, c.LLM.SteerEffort, c.LLM.TopicEffort} {
+	for _, e := range []string{c.LLM.ScoreEffort, c.LLM.SteerEffort, c.LLM.TopicEffort, c.LLM.NicheEffort, c.LLM.LeadEffort} {
 		switch e {
 		case "", "low", "medium", "high", "xhigh", "max":
 		default:
@@ -365,6 +411,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.Topics.Enabled {
 		problems = append(problems, c.Topics.problems()...)
+	}
+	if c.Leads.Enabled {
+		problems = append(problems, c.Leads.problems()...)
 	}
 	if c.NaraMonthlyStop < 0 {
 		problems = append(problems, "nara_monthly_stop must not be negative")
@@ -425,6 +474,39 @@ func (t Topics) problems() []string {
 		if !ok {
 			out = append(out, fmt.Sprintf("topics.formats: unknown format %q (use %s)", f, strings.Join(TopicFormats, ", ")))
 		}
+	}
+	return out
+}
+
+func (l Leads) problems() []string {
+	var out []string
+	for name, v := range map[string]int{"max_concurrent": l.MaxConcurrent, "recent_days": l.RecentDays,
+		"max_niches_per_run": l.MaxNichesPerRun, "max_niches_per_chunk": l.MaxNichesPerChunk, "max_niches": l.MaxNiches,
+		"score_batch_size": l.ScoreBatchSize, "score_concurrency": l.ScoreConcurrency, "max_emails": l.MaxEmails, "max_links": l.MaxLinks} {
+		if v < 1 {
+			out = append(out, "leads."+name+" must be at least 1")
+		}
+	}
+	if l.PagesPerQuery < 1 || l.PagesPerQuery > 3 {
+		out = append(out, "leads.pages_per_query must be 1 to 3")
+	}
+	if l.RecentUploads < 1 || l.RecentUploads > 50 {
+		out = append(out, "leads.recent_uploads must be 1 to 50")
+	}
+	if l.ScoreBatchSize > 50 {
+		out = append(out, "leads.score_batch_size must be at most 50")
+	}
+	if l.MinUploadsPerMonth < 0 {
+		out = append(out, "leads.min_uploads_per_month must not be negative")
+	}
+	if l.MinFitShown < 0 || l.MinFitShown > 100 {
+		out = append(out, "leads.min_fit_shown must be 0 to 100")
+	}
+	if l.ReuseWithin < 0 {
+		out = append(out, "leads.reuse_within must not be negative")
+	}
+	if l.RefreshAfter <= 0 || time.Duration(l.RefreshAfter) >= MaxLeadAge {
+		out = append(out, "leads.refresh_after must be more than 0 and under 30 days (720h): YouTube data may not be kept longer without a refresh")
 	}
 	return out
 }

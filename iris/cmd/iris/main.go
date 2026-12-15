@@ -29,6 +29,7 @@ import (
 	clipcut "github.com/shtmthw/Iris"
 	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/keys"
+	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/logx"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
@@ -139,8 +140,21 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 
 	p.Start()
 	defer p.Shutdown()
-	go p.Janitors(ctx, client.Cache())
 	dash := web.New(p, cfg.OutputRoot, cfg.Listen, log)
+	if cfg.Leads.Enabled {
+		// YouTube leads (LEADS.md): their own queue, the shared YouTube key
+		// and quota counter, and a daily refresh on the janitor ticker.
+		ls := leads.NewService(leads.Options{DataRoot: cfg.DataRoot, Leads: cfg.Leads, Topics: cfg.Topics,
+			YouTube: setup.LeadYouTube(&cfg, client), Quota: setup.YouTubeQuota(&cfg), Model: model, MaxTokens: cfg.LLM.MaxTokens,
+			LLMAvailable: p.Available, LLMCooling: p.LLMCoolingUntil, Log: log})
+		if err := ls.Start(); err != nil {
+			return err
+		}
+		defer ls.Shutdown()
+		p.AddDaily(func(ctx context.Context) { ls.Janitor(ctx) })
+		dash.WithLeads(ls)
+	}
+	go p.Janitors(ctx, client.Cache())
 	if cfg.Topics.Enabled {
 		// Topics from a script (TOPICS.md): their own queue beside the
 		// request queue, sharing the LLM key ring.

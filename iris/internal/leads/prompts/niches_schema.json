@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "niches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label":   { "type": "string" },
+          "queries": { "type": "array", "items": { "type": "string" } },
+          "about":   { "type": "string" }
+        },
+        "required": ["label", "queries", "about"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["niches"],
+  "additionalProperties": false
+}

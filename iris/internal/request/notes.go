@@ -60,6 +60,16 @@ const (
 	CodeEmptyScript          = "empty_script"           // no text left after extraction
 	CodeTopicsChunkFailed    = "topics_chunk_failed"    // one chunk's topic call failed twice
 	CodeNoTopics             = "no_topics"              // the model returned no usable topics
+	// LEADS.md 7.4: lead runs and niche files share the note list.
+	CodeLeadsQuotaWait      = "leads_quota_wait"      // waiting for YouTube's daily reset
+	CodeLeadsLLMWait        = "leads_llm_wait"        // waiting for an LLM key
+	CodeChannelUnavailable  = "channel_unavailable"   // channel missing from channels.list
+	CodeLeadScoreFailed     = "lead_score_failed"     // a lead batch failed twice
+	CodeLeadReasonBlanked   = "lead_reason_blanked"   // contact-like text removed from LLM output
+	CodeNichesChunkFailed   = "niches_chunk_failed"   // a niche chunk failed twice
+	CodeNicheDroppedContact = "niche_dropped_contact" // contact-like text in a niche
+	CodeNoNiches            = "no_niches"             // a niche file gave no usable niches
+	CodeNoLeads             = "no_leads"              // a run found no channels
 )
 
 // Notef builds a note.
