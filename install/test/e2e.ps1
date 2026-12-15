@@ -83,7 +83,7 @@ $ks = Bg keyserver $KeyServer @('--file', $keysFile, '--listen', '127.0.0.1:6969
 # trycloudflare.com rate-limits quick tunnels (HTTP 429), and the CI VMs share
 # addresses: retry with back-off.
 $tunnel = $null
-for ($attempt = 1; $attempt -le 5 -and -not $tunnel; $attempt++) {
+for ($attempt = 1; $attempt -le 8 -and -not $tunnel; $attempt++) {
     $cf = Bg "cloudflared$attempt" $Cloudflared @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:6969')
     for ($i = 0; $i -lt 60 -and -not $tunnel; $i++) {
         Start-Sleep 1
@@ -93,11 +93,12 @@ for ($attempt = 1; $attempt -le 5 -and -not $tunnel; $attempt++) {
     }
     if (-not $tunnel) {
         Stop-Process -Id $cf.Id -Force -ErrorAction SilentlyContinue
-        Write-Host "quick tunnel attempt $attempt failed; retrying in $($attempt * 30)s"
-        Start-Sleep ($attempt * 30)
+        $wait = [Math]::Min($attempt * 30, 180)
+        Write-Host "quick tunnel attempt $attempt failed; retrying in ${wait}s"
+        Start-Sleep $wait
     }
 }
-if (-not $tunnel) { Fail 'no quick tunnel URL after 5 attempts' }
+if (-not $tunnel) { Fail 'no quick tunnel URL after 8 attempts' }
 $tunnelHost = $tunnel -replace '^https://', ''
 WaitFor 180 'quick tunnel name in public DNS' { [bool](Resolve-DnsName -Name $tunnelHost -Server 1.1.1.1 -Type A -DnsOnly -ErrorAction Stop) }
 Clear-DnsClientCache -ErrorAction SilentlyContinue

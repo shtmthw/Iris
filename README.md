@@ -8,6 +8,9 @@
   <img alt="Built with Go and ffmpeg" src="https://img.shields.io/badge/built_with-Go_+_ffmpeg-1a1a1a?style=flat-square&logo=go&logoColor=ffcc00">
 </p>
 
+<p align="center"><strong>Use it now: <a href="https://iris.anon14none.dpdns.org">iris.anon14none.dpdns.org</a></strong><br>
+Open it in any browser and search. No install, no sign-in, no keys.</p>
+
 **Iris finds b-roll for the shot you describe.** It searches free libraries, drops anything whose licence isn't safe, has an LLM score each candidate against your description, downloads the best ones and cuts the videos into short clips with [`clipcut`](#clipcut). Every clip and image comes with its licence and a credit line you can paste straight into your project.
 
 Have a whole script instead of one shot? Drop it on the **From a script** tab and Iris picks out the topics worth searching for, ready to search one by one or all at once.

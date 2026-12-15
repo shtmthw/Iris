@@ -96,7 +96,9 @@ KS_PID=${PIDS[${#PIDS[@]}-1]}
 # trycloudflare.com rate-limits quick tunnels (HTTP 429), and the CI VMs share
 # addresses: retry with back-off.
 TUNNEL=""
-for attempt in 1 2 3 4 5; do
+# trycloudflare.com answers 429 for minutes when runners sharing an address
+# just made tunnels: back off up to 3 minutes a try, 8 tries.
+for attempt in 1 2 3 4 5 6 7 8; do
   bg cloudflared "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6969
   CF_PID=${PIDS[${#PIDS[@]}-1]}
   for _ in $(seq 60); do
@@ -107,10 +109,11 @@ for attempt in 1 2 3 4 5; do
   done
   [ -n "$TUNNEL" ] && break
   kill "$CF_PID" 2>/dev/null || true
-  echo "quick tunnel attempt $attempt failed: $(grep -m1 -E 'failed|ERR' "$WORK/cloudflared.log" || echo timeout); retrying in $((attempt * 30))s"
-  sleep $((attempt * 30))
+  wait_s=$((attempt * 30 > 180 ? 180 : attempt * 30))
+  echo "quick tunnel attempt $attempt failed: $(grep -m1 -E 'failed|ERR' "$WORK/cloudflared.log" || echo timeout); retrying in ${wait_s}s"
+  sleep $wait_s
 done
-[ -n "$TUNNEL" ] || fail "no quick tunnel URL after 5 attempts"
+[ -n "$TUNNEL" ] || fail "no quick tunnel URL after 8 attempts"
 # Ask public DNS until the new name exists before the system resolver looks it
 # up: macOS caches "no such name" for a long time.
 host=${TUNNEL#https://}

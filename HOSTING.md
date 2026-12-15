@@ -44,7 +44,7 @@ Local installs (unchanged): Iris on 127.0.0.1, keys from the same key server, le
 
 - Iris keeps binding `127.0.0.1`. Only `cloudflared` on the same VM talks to it.
 - The VM's network security group denies **all inbound** traffic. There is no inbound port for HTTP, HTTPS or SSH (5.3).
-- The public hostname is plain, for example `iris.<domain>` [DEFAULT]. It is set in the VM's config only, never in the repo (the repo is public).
+- The public hostname is plain, for example `iris.<domain>` [DEFAULT]. It was meant to stay out of the repo (the repo is public); Matt chose on 2026-12-15 to link it at the top of the repo README, so the link is public.
 
 ---
 
