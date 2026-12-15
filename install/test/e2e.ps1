@@ -103,7 +103,9 @@ WaitFor 180 'quick tunnel name in public DNS' { [bool](Resolve-DnsName -Name $tu
 Clear-DnsClientCache -ErrorAction SilentlyContinue
 WaitFor 180 'quick tunnel answering /healthz' { (Invoke-WebRequest -UseBasicParsing "$tunnel/healthz" -TimeoutSec 5).Content -eq 'ok' }
 $Server = "$tunnel/k-e2e-test"
-if (-not ((Invoke-WebRequest -UseBasicParsing $Server).Content -match $OrKey)) { Fail 'key document not served through the tunnel' }
+if (-not ((Invoke-WebRequest -UseBasicParsing $Server -Headers @{ Authorization = "Bearer $Token" }).Content -match $OrKey)) { Fail 'key document not served through the tunnel' }
+$noTok = try { (Invoke-WebRequest -UseBasicParsing $Server).StatusCode } catch { [int]$_.Exception.Response.StatusCode }
+if ($noTok -ne 404) { Fail "the key server answered $noTok without the token" }
 Pass "key server with fake keys at $tunnel (https)"
 
 Step 'Port fallback: 47812 is taken before installing'

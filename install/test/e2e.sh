@@ -125,8 +125,9 @@ for i in $(seq 60); do
 done
 [ -n "$ok" ] || fail "quick tunnel answering /healthz (waited 180s)"
 SERVER="$TUNNEL/k-e2e-test"
-curl -fs "$SERVER" | grep -q "$OR_KEY" || fail "key document not served through the tunnel"
-pass "key server with fake keys at $TUNNEL (https)"
+curl -fs -H "Authorization: Bearer $TOKEN" "$SERVER" | grep -q "$OR_KEY" || fail "key document not served through the tunnel"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$SERVER")" = 404 ] || fail "the key server served keys without the token"
+pass "key server with fake keys at $TUNNEL (https); 404 without the token"
 
 step "Port fallback: 47812 is taken before installing"
 bg blocker python3 -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",47812)); s.listen(); time.sleep(10**6)'
