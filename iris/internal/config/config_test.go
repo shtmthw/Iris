@@ -113,6 +113,29 @@ func TestValidateGovFields(t *testing.T) {
 	}
 }
 
+func TestCutMaxFramesPerCall(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(p, []byte(`{"input_root":"/x"}`), 0o644)
+	c, err := Load(p)
+	if err != nil || c.CutMaxFramesPerCall != 8 || c.CutMaxFrames != 32 {
+		t.Fatal(c.CutMaxFramesPerCall, c.CutMaxFrames, err)
+	}
+	os.WriteFile(p, []byte(`{"input_root":"/x","cut_max_frames_per_call":4}`), 0o644)
+	if c, err := Load(p); err != nil || c.CutMaxFramesPerCall != 4 {
+		t.Fatal(c.CutMaxFramesPerCall, err)
+	}
+	off := roots(t)
+	off.CutMaxFramesPerCall = 0 // no limit
+	if _, err := off.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := roots(t)
+	bad.CutMaxFramesPerCall = -1
+	if _, err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "cut_max_frames_per_call") {
+		t.Fatal(err)
+	}
+}
+
 func TestTopicsConfig(t *testing.T) {
 	c := roots(t)
 	if _, err := c.Validate(); err != nil {

@@ -239,6 +239,7 @@ type Config struct {
 	CutConcurrency        int     `json:"cut_concurrency"`
 	CutMaxRounds          int     `json:"cut_max_rounds"`
 	CutMaxFrames          int     `json:"cut_max_frames"`
+	CutMaxFramesPerCall   int     `json:"cut_max_frames_per_call"` // images in one steering request; 0 = no limit [DEFAULT 8]
 	FetchConcurrency      int     `json:"fetch_concurrency"`
 	// Extra videos fetched and cut, per request, to replace videos whose cut
 	// loop found nothing that matched (outcome no_clips); 0 = never
@@ -296,6 +297,7 @@ func Default() Config {
 		CutConcurrency:        2,
 		CutMaxRounds:          15,
 		CutMaxFrames:          32,
+		CutMaxFramesPerCall:   8,
 		FetchConcurrency:      2,
 		NoClipsBackfill:       2,
 		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
@@ -464,6 +466,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.Leads.Enabled {
 		problems = append(problems, c.Leads.problems()...)
+	}
+	if c.CutMaxFramesPerCall < 0 {
+		problems = append(problems, "cut_max_frames_per_call must not be negative (0 means no limit)")
 	}
 	if c.NaraMonthlyStop < 0 {
 		problems = append(problems, "nara_monthly_stop must not be negative")

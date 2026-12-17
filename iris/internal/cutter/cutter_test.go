@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +155,136 @@ func TestFrameBudget(t *testing.T) {
 	r3 := lastResults(m)[0]
 	if len(r2.Images) != 2 || !strings.HasSuffix(r2.JSON, FrameBudgetNote) || len(r3.Images) != 0 || !strings.HasSuffix(r3.JSON, FrameBudgetNote) {
 		t.Fatalf("round2 %d %q round3 %d %q", len(r2.Images), r2.JSON, len(r3.Images), r3.JSON)
+	}
+}
+
+// requestImages counts the images in one recorded request.
+func requestImages(r llm.Request) (n int) {
+	for _, m := range r.Messages {
+		n += len(m.Images)
+		for _, tr := range m.ToolResults {
+			n += len(tr.Images)
+		}
+	}
+	return n
+}
+
+// toolResults returns the first tool result of each tool message in r.
+func toolResults(r llm.Request) []llm.ToolResult {
+	var out []llm.ToolResult
+	for _, m := range r.Messages {
+		if m.Role == llm.Tool {
+			out = append(out, m.ToolResults[0])
+		}
+	}
+	return out
+}
+
+// sampleRounds returns a model that calls sample_frames once in each of n rounds.
+func sampleRounds(n int) *fake.Model {
+	var rs []llm.Response
+	for i := range n {
+		rs = append(rs, fake.ToolCalls(fake.Call(strconv.Itoa(i+1), "sample_frames", map[string]any{"asset_id": "a_x", "start": 0, "end": 4, "count": 8})))
+	}
+	return script(rs...)
+}
+
+// TestFramesPerCallWindow: with 8 frames a round and MaxFramesPerCall 8,
+// every request carries only the newest round's frames; older results keep
+// their JSON plus FramesNotResentNote, and the loop's own history is not
+// changed.
+func TestFramesPerCallWindow(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}, frames: 8}
+	m := sampleRounds(3)
+	l := loop(m, cc)
+	l.MaxFrames, l.MaxFramesPerCall = 32, 8
+	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count})
+	if err != nil || out.FramesSent != 24 || out.Stop != StopNoToolCalls {
+		t.Fatal(out, err)
+	}
+	calls := m.Calls()
+	if len(calls) != 4 {
+		t.Fatalf("%d calls", len(calls))
+	}
+	for i, c := range calls {
+		if n := requestImages(c); n > 8 {
+			t.Fatalf("request %d carried %d images", i, n)
+		}
+	}
+	last := toolResults(calls[3])
+	if len(last) != 3 {
+		t.Fatalf("%d tool messages", len(last))
+	}
+	for i, tr := range last[:2] {
+		if len(tr.Images) != 0 || !strings.HasSuffix(tr.JSON, "\n"+FramesNotResentNote) || !strings.HasPrefix(tr.JSON, `{"asset_id":"a_x"`) {
+			t.Fatalf("old result %d: %d images %q", i, len(tr.Images), tr.JSON)
+		}
+	}
+	if len(last[2].Images) != 8 || strings.Contains(last[2].JSON, "note") {
+		t.Fatalf("newest result: %d images %q", len(last[2].Images), last[2].JSON)
+	}
+	// Request 2 was recorded before the window dropped its frames in
+	// request 3: the stored history still holds them.
+	if r := toolResults(calls[1]); len(r[0].Images) != 8 || strings.Contains(r[0].JSON, "note") {
+		t.Fatalf("history changed: %d images %q", len(r[0].Images), r[0].JSON)
+	}
+}
+
+// TestFramesPerCallPartial: an older result that only partly fits keeps its
+// leading frames, which are the ones its caption names.
+func TestFramesPerCallPartial(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}, frames: 8}
+	m := sampleRounds(3)
+	l := loop(m, cc)
+	l.MaxFrames, l.MaxFramesPerCall = 32, 12
+	if _, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count}); err != nil {
+		t.Fatal(err)
+	}
+	trs := toolResults(m.Calls()[3])
+	if len(trs[0].Images) != 0 || len(trs[1].Images) != 4 || len(trs[2].Images) != 8 {
+		t.Fatalf("images %d %d %d", len(trs[0].Images), len(trs[1].Images), len(trs[2].Images))
+	}
+	if trs[1].Images[0][3] != 0 || trs[1].Images[3][3] != 3 || !strings.HasSuffix(trs[1].JSON, FramesNotResentNote) {
+		t.Fatalf("kept the wrong frames: %v %q", trs[1].Images, trs[1].JSON)
+	}
+}
+
+// TestFramesPerCallOneRound: two sample_frames calls in one round share
+// MaxFramesPerCall; frames past it are not sent or counted.
+func TestFramesPerCallOneRound(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}, frames: 8}
+	sf := func(id string) llm.ToolCall {
+		return fake.Call(id, "sample_frames", map[string]any{"asset_id": "a_x", "start": 0, "end": 4, "count": 8})
+	}
+	m := script(fake.ToolCalls(sf("1"), sf("2"), sf("3")))
+	l := loop(m, cc)
+	l.MaxFrames, l.MaxFramesPerCall = 32, 10
+	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count})
+	if err != nil || out.FramesSent != 10 {
+		t.Fatal(out, err)
+	}
+	rs := lastResults(m)
+	if len(rs[0].Images) != 8 || strings.Contains(rs[0].JSON, "note") ||
+		len(rs[1].Images) != 2 || !strings.HasSuffix(rs[1].JSON, FramesPerCallNote) ||
+		len(rs[2].Images) != 0 || !strings.HasSuffix(rs[2].JSON, FramesPerCallNote) {
+		t.Fatalf("%d %q / %d %q / %d %q", len(rs[0].Images), rs[0].JSON, len(rs[1].Images), rs[1].JSON, len(rs[2].Images), rs[2].JSON)
+	}
+	if n := requestImages(m.Calls()[1]); n != 10 {
+		t.Fatalf("request carried %d images", n)
+	}
+}
+
+// TestFramesPerCallOff: 0 keeps the old behaviour, every frame resent.
+func TestFramesPerCallOff(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}, frames: 8}
+	m := sampleRounds(3)
+	l := loop(m, cc)
+	l.MaxFrames = 32
+	if _, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count}); err != nil {
+		t.Fatal(err)
+	}
+	if n := requestImages(m.Calls()[3]); n != 24 {
+		t.Fatalf("request carried %d images", n)
 	}
 }
 
