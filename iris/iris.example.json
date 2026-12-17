@@ -10,6 +10,7 @@
   "client_mode": true,
   "keep_unknown_licence_videos": false,
   "disabled_sources": ["europeana"],
+  "cut_max_frames_per_call": 8,
 
   "keys": {
     "server_url": "https://keys.example.com/keys",

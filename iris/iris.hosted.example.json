@@ -8,6 +8,7 @@
 
   "max_concurrent_requests": 2,
   "cut_concurrency": 1,
+  "cut_max_frames_per_call": 8,
   "fetch_concurrency": 2,
   "min_free_disk": 8000000000,
   "caps": {"requests_per_day": 80, "scripts_per_day": 20, "lead_runs_per_day": 10, "niche_files_per_day": 10},

@@ -47,6 +47,15 @@ var ErrInternal = errors.New("cutter_internal_error")
 // FrameBudgetNote is added to sample_frames results once the budget is used.
 const FrameBudgetNote = `{"note":"frame budget used; choose times from what you have seen"}`
 
+// FramesPerCallNote is added to a sample_frames result whose frames did not
+// all fit under Loop.MaxFramesPerCall in one round.
+const FramesPerCallNote = `{"note":"too many frames for one request, so some of these frames are not shown; sample fewer frames at a time"}`
+
+// FramesNotResentNote is added, in the request only, to a sample_frames
+// result whose frames were shown in an earlier request and are left out of
+// this one to keep it under Loop.MaxFramesPerCall.
+const FramesNotResentNote = `{"note":"frames shown in an earlier request are not sent again; their times are in this result"}`
+
 // Asset is what the steering model is told about the video.
 type Asset struct {
 	ID     string
@@ -83,6 +92,13 @@ type Loop struct {
 	// KeyPinWait is how long a steering conversation waits for its own key
 	// to cool down before moving to another key [DEFAULT 60 s].
 	KeyPinWait time.Duration
+	// MaxFramesPerCall caps the images in one model request [DEFAULT 8];
+	// 0 means no cap. Each request resends the whole conversation, so
+	// without it a long loop sends every frame sampled so far. Older frames
+	// are left out (FramesNotResentNote), and one round adds at most this
+	// many new frames (FramesPerCallNote). MaxFrames still caps the loop's
+	// total.
+	MaxFramesPerCall int
 }
 
 // DefaultKeyPinWait is KeyPinWait's default [DEFAULT].
@@ -207,7 +223,7 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			return out, err
 		}
 		out.Rounds++
-		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: msgs, Tools: Tools{}, MaxTokens: l.MaxTokens, Pin: pin})
+		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: frameWindow(msgs, l.MaxFramesPerCall), Tools: Tools{}, MaxTokens: l.MaxTokens, Pin: pin})
 		switched := pin.SwitchedInLastCall()
 		out.KeySwitched = out.KeySwitched || switched
 		if err != nil {
@@ -248,6 +264,7 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 		}
 		results := make([]llm.ToolResult, 0, len(resp.Message.ToolCalls))
 		limitHit := false
+		roundFrames := 0 // images added this round, for MaxFramesPerCall
 		for _, call := range resp.Message.ToolCalls {
 			tr := llm.ToolResult{CallID: call.ID, Name: call.Name}
 			if js, answered := l.precheck(call, a.ID); answered {
@@ -274,16 +291,21 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			}
 			if len(res.Images) > 0 {
 				left := l.MaxFrames - out.FramesSent
+				note := FrameBudgetNote
+				if l.MaxFramesPerCall > 0 && l.MaxFramesPerCall-roundFrames < left {
+					left, note = l.MaxFramesPerCall-roundFrames, FramesPerCallNote
+				}
 				switch {
 				case left <= 0:
-					tr.JSON += "\n" + FrameBudgetNote
+					tr.JSON += "\n" + note
 				case len(res.Images) > left:
 					tr.Images = res.Images[:left]
-					tr.JSON += "\n" + FrameBudgetNote
+					tr.JSON += "\n" + note
 				default:
 					tr.Images = res.Images
 				}
 				out.FramesSent += len(tr.Images)
+				roundFrames += len(tr.Images)
 			}
 			results = append(results, tr)
 		}
@@ -299,6 +321,54 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 	}
 	out.Stop = StopRoundCap
 	return out, nil
+}
+
+// frameWindow returns the conversation to send, holding at most limit images
+// (0 = no limit). The newest tool results keep their images; going back, a
+// result that no longer fits keeps only its leading images (the ones a
+// caption names first) or none, and gets FramesNotResentNote. msgs itself is
+// not changed, so the full history stays available for later rounds.
+func frameWindow(msgs []llm.Message, limit int) []llm.Message {
+	if limit <= 0 {
+		return msgs
+	}
+	var out []llm.Message
+	left := limit
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != llm.Tool {
+			continue
+		}
+		var trs []llm.ToolResult
+		for j := len(m.ToolResults) - 1; j >= 0; j-- {
+			tr := m.ToolResults[j]
+			if len(tr.Images) == 0 {
+				continue
+			}
+			keep := min(len(tr.Images), left)
+			left -= keep
+			if keep == len(tr.Images) {
+				continue
+			}
+			if out == nil {
+				out = append([]llm.Message(nil), msgs...)
+			}
+			if trs == nil {
+				trs = append([]llm.ToolResult(nil), m.ToolResults...)
+			}
+			tr.Images = tr.Images[:keep:keep]
+			tr.JSON += "\n" + FramesNotResentNote
+			trs[j] = tr
+		}
+		if trs != nil {
+			m.ToolResults = trs
+			out[i] = m
+		}
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
 }
 
 func errorCode(js string) string {

@@ -654,7 +654,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 	go func() { fetchers.Wait(); close(readyCh) }()
 
 	loop := &cutter.Loop{Model: r.p.d.Model, Clipcut: r.p.clip, MaxRounds: cfg.CutMaxRounds, MaxFrames: cfg.CutMaxFrames,
-		ClipsPerAsset: r.req.ClipsPerAsset, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log,
+		MaxFramesPerCall: cfg.CutMaxFramesPerCall, ClipsPerAsset: r.req.ClipsPerAsset, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log,
 		KeyPinWait: time.Duration(cfg.Keys.SteerPinWait)}
 	var cutters sync.WaitGroup
 	var cutOnce sync.Once
