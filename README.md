@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="docs/images/banner.png" width="900" alt="Iris. Describe a shot. Get openly licensed video clips and images, cut to length, each with its credit line.">
-</p>
-
-<p align="center">
   <a href="https://github.com/shtmthw/Iris/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/shtmthw/Iris?style=flat-square&label=release&color=ffcc00&labelColor=0b0b0b"></a>
   <img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-1a1a1a?style=flat-square">
   <img alt="Built with Go and ffmpeg" src="https://img.shields.io/badge/built_with-Go_+_ffmpeg-1a1a1a?style=flat-square&logo=go&logoColor=ffcc00">
