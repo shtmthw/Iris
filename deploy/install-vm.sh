@@ -5,7 +5,8 @@
 #   curl -fsSL https://github.com/shtmthw/Iris/releases/download/TAG/install-vm.sh -o /root/install-vm.sh
 #   sh /root/install-vm.sh TAG PUBLIC_HOST
 #
-# It downloads the release's linux-amd64 binary, the systemd unit, check.sh
+# It downloads the release's Linux binary for this VM's CPU (amd64 or
+# arm64), the systemd unit, check.sh
 # and iris.hosted.example.json, checks each against the release's
 # SHA256SUMS, installs the binary to /usr/local/bin/iris, writes
 # /etc/iris/iris.json with public_host filled in (only if it doesn't exist),
@@ -24,6 +25,11 @@ say() { echo "==> $*"; }
 echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: install-vm.sh vX.Y.Z PUBLIC_HOST (tag missing or malformed)"
 echo "$HOST" | grep -Eiq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || die "PUBLIC_HOST must be a bare hostname such as iris.example.org"
 [ "$(id -u)" = 0 ] || die "run as root"
+case "$(uname -m)" in
+  x86_64 | amd64) BIN=iris-linux-amd64 ;;
+  aarch64 | arm64) BIN=iris-linux-arm64 ;;
+  *) die "no Iris build for this CPU ($(uname -m)); releases have amd64 and arm64" ;;
+esac
 for c in curl sha256sum systemctl ffmpeg ffprobe cloudflared; do
   command -v "$c" >/dev/null 2>&1 || die "$c is missing (cloud-init installs ffmpeg and cloudflared)"
 done
@@ -35,14 +41,14 @@ for d in /srv/iris /srv/iris/input /srv/iris/output /srv/iris/data; do
 done
 [ -d /etc/iris ] || install -d -o root -g root -m 0755 /etc/iris
 
-say "Downloading $TAG"
+say "Downloading $TAG ($BIN)"
 BASE=https://github.com/$REPO/releases/download/$TAG
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for f in SHA256SUMS iris-linux-amd64 iris.service check.sh iris.hosted.example.json; do
+for f in SHA256SUMS "$BIN" iris.service check.sh iris.hosted.example.json; do
   curl -fsSL --retry 3 -o "$tmp/$f" "$BASE/$f" || die "download failed: $f (is $TAG published with the deploy files?)"
 done
-for f in iris-linux-amd64 iris.service check.sh iris.hosted.example.json; do
+for f in "$BIN" iris.service check.sh iris.hosted.example.json; do
   want=$(awk -v n="$f" '$2 == n || $2 == "./" n {print $1}' "$tmp/SHA256SUMS")
   got=$(sha256sum "$tmp/$f" | awk '{print $1}')
   [ -n "$want" ] && [ "$want" = "$got" ] || die "SHA-256 mismatch for $f"
@@ -50,7 +56,7 @@ done
 say "SHA-256 verified"
 
 say "Installing"
-install -o root -g root -m 0755 "$tmp/iris-linux-amd64" /usr/local/bin/iris.new
+install -o root -g root -m 0755 "$tmp/$BIN" /usr/local/bin/iris.new
 mv -f /usr/local/bin/iris.new /usr/local/bin/iris
 install -d -o root -g root -m 0755 /usr/local/lib/iris
 install -o root -g root -m 0755 "$tmp/check.sh" /usr/local/lib/iris/check.sh

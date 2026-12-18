@@ -162,7 +162,7 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 
 	p.Start()
 	defer p.Shutdown()
-	dash := web.New(p, cfg.OutputRoot, cfg.Listen, log)
+	dash := web.New(p, cfg.OutputRoot, cfg.Listen, log).WithUI(cfg.Dashboard != "classic")
 	hosting := web.Hosting{PublicHost: cfg.PublicHost, PublicScheme: cfg.PublicScheme}
 	if cfg.Keys.ServerURL != "" {
 		hosting.TokenSet = loader.TokenSet

@@ -10,6 +10,16 @@ tag=${1:?usage: release.sh vX.Y.Z [notes]}
 notes=${2:-"Iris $tag"}
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit your changes first" >&2; exit 1; }
 
+# The dashboard (iris/web) is built into iris/internal/web/ui/dist, which the
+# Go binary embeds. The build is committed so `go build` needs no Node; here
+# it is rebuilt from the lockfile and must match what is committed.
+command -v npm >/dev/null || { echo "npm is missing: Node 20 or newer builds the dashboard" >&2; exit 1; }
+(cd iris/web && npm ci --no-audit --no-fund && npm run build)
+if [ -n "$(git status --porcelain -- iris/internal/web/ui/dist)" ]; then
+  echo "the dashboard build differs from iris/internal/web/ui/dist: commit the rebuilt files first" >&2
+  exit 1
+fi
+
 dist=$(mktemp -d)
 trap 'rm -rf "$dist"' EXIT
 cd iris
