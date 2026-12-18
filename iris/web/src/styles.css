@@ -125,6 +125,12 @@ textarea {
   font: inherit;
   color: inherit;
 }
+/* Phones draw their own coloured box over anything tapped. Turn it off and
+   give tappable things a soft press instead (end of file). Keyboard focus
+   still shows the outline, because :focus-visible only matches keyboard focus. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -2472,5 +2478,25 @@ ol.rows > li.rowlink:hover {
     height: 48px;
     padding: 0 20px;
     font-size: 15px;
+  }
+}
+
+/* ---- press feedback on touch screens (no hover there, no tap box) ---- */
+
+@media (hover: none) {
+  a.ticker:active,
+  .nav a:active,
+  .rowlink:active,
+  a.run:active,
+  .card:active,
+  .lc:active,
+  .chip:active,
+  .tlink:active,
+  .ulink:active,
+  .arrowlink:active,
+  .brand:active,
+  .btn:active,
+  .fab:active {
+    opacity: 0.7;
   }
 }
