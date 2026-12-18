@@ -16,3 +16,6 @@ keys.json
 /req_*/
 /.playwright-mcp/
 /.impeccable/reference/
+# Dashboard (iris/web): dependencies; the build in iris/internal/web/ui/dist is committed
+/iris/web/node_modules/
+/iris/web/*.tsbuildinfo

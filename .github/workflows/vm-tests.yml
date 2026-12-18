@@ -162,3 +162,27 @@ jobs:
             echo "::error::This VM runs macOS $v; the tests must run on $MACOS_REQUIRED."
             exit 1
           fi
+
+  dashboard:
+    # The dashboard (iris/web) builds from its lockfile and matches the
+    # build committed in iris/internal/web/ui/dist, which Go embeds.
+    name: dashboard build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: iris/web/package-lock.json
+      - name: Build
+        working-directory: iris/web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Matches the committed build
+        run: |
+          if [ -n "$(git status --porcelain -- iris/internal/web/ui/dist)" ]; then
+            git status --short -- iris/internal/web/ui/dist
+            echo "::error::Rebuild the dashboard (cd iris/web && npm run build) and commit iris/internal/web/ui/dist."
+            exit 1
+          fi

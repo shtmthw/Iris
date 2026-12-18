@@ -177,11 +177,13 @@ case "$origin" in "Keys from the key server"*) ;; *) fail "keys did not come fro
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="openrouter"][0]["slots"][0]["state"]')" = in_use ] || fail "openrouter slot 1 not in use"
 [ "$(status_field $PORT '[s for s in r["services"] if s["service"]=="pixabay"][0]["slots"][1]["state"]')" = ready ] || fail "pixabay slot 2 not ready"
 pass "keys loaded from the key server ($origin)"
-page=$(curl -fs "http://127.0.0.1:$PORT/")
-grep -q 'Find footage' <<<"$page" || fail "form page missing"
-grep -q 'class="banner" role="alert"' <<<"$page" && fail "form page says new requests are unavailable"
-grep -q 'No OpenRouter API key' <<<"$page" && fail "dashboard says there is no LLM key"
-grep -q 'href="/leads"' <<<"$page" && fail "the Leads tab is on in a team install"
+# The dashboard is an app: / is its page, and /api/ui/home is what the
+# form shows (whether requests are accepted, and the tabs).
+curl -fs "http://127.0.0.1:$PORT/" | grep -q '<div id="root">' || fail "dashboard page missing"
+home=$(curl -fs "http://127.0.0.1:$PORT/api/ui/home") || fail "form page data missing"
+why=$(python3 -c 'import json,sys; h=json.load(sys.stdin); print("" if h["Available"] else (h["Why"] or "unavailable"))' <<<"$home")
+case "$why" in "") ;; *"No OpenRouter API key"*) fail "dashboard says there is no LLM key" ;; *) fail "form page says new requests are unavailable: $why" ;; esac
+[ "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["LeadsOn"])' <<<"$home")" = False ] || fail "the Leads tab is on in a team install"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/leads")" = 404 ] || fail "/leads answers in a team install"
 grep -q 'stub: .*"GET /api/v1/models' "$WORK/stub.log" || fail "the startup model check did not reach the stub"
 pass "dashboard accepts requests; startup model check passed"

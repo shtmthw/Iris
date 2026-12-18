@@ -23,7 +23,7 @@ When it finishes, the dashboard opens at **http://127.0.0.1:47812**. If somethin
   <img src="../docs/images/form-light.webp" width="800" alt="The Iris dashboard as it opens: a yellow bar asking What shot do you need?, with options, the request list and the API-key panel">
 </picture>
 
-Describe the shot you need in the yellow box and choose **Find footage**. The [repo README](../README.md#how-it-works) walks through the rest.
+Describe the shot you need and choose **Find footage**. The [repo README](../README.md#how-it-works) walks through the rest.
 
 - **Update:** run the same command again. Your clips are kept.
 - **Uninstall:** Windows: the same command with `-Uninstall` instead of the URL (`... install.ps1))) -Uninstall`). macOS/Linux: `curl -fsSL https://github.com/shtmthw/Iris/releases/latest/download/install.sh | sh -s -- --uninstall`. Your `Iris` folder is kept.

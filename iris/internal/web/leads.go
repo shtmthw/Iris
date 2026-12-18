@@ -28,9 +28,9 @@ func (s *Server) leadRoutes(mux *http.ServeMux) {
 	if s.leads == nil {
 		return
 	}
-	mux.HandleFunc("GET /leads", s.leadsPage)
-	mux.HandleFunc("GET /leads/runs/{id}", s.leadRunPage)
-	mux.HandleFunc("GET /leads/niches/{id}", s.nichePage)
+	mux.HandleFunc("GET /leads", s.orUI(s.leadsPage))
+	mux.HandleFunc("GET /leads/runs/{id}", s.orUI(s.leadRunPage))
+	mux.HandleFunc("GET /leads/niches/{id}", s.orUI(s.nichePage))
 	mux.HandleFunc("POST /api/leads/runs", s.leadRunStart)
 	mux.HandleFunc("GET /api/leads/runs", s.leadRunList)
 	mux.HandleFunc("GET /api/leads/runs/{id}", s.leadRunJSON)
@@ -42,6 +42,7 @@ func (s *Server) leadRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/leads/niches/{id}/cancel", s.nicheCancel)
 	mux.HandleFunc("DELETE /api/leads/niches/{id}", s.nicheDelete)
 	mux.HandleFunc("GET /api/leads", s.leadList)
+	s.uiLeadRoutes(mux)
 }
 
 // runWords are the run states as the dashboard shows them.
@@ -214,11 +215,20 @@ func (s *Server) leadCommon() map[string]any {
 
 // leadsPage is GET /leads.
 func (s *Server) leadsPage(w http.ResponseWriter, r *http.Request) {
-	all, err := s.leads.Store().All()
+	data, err := s.leadsData()
 	if err != nil {
 		s.log.Error("leads: list failed", "err", err)
 		http.Error(w, "The lead list could not be read.", http.StatusInternalServerError)
 		return
+	}
+	s.page(w, "leads.html", data)
+}
+
+// leadsData is what the Leads page shows.
+func (s *Server) leadsData() (map[string]any, error) {
+	all, err := s.leads.Store().All()
+	if err != nil {
+		return nil, err
 	}
 	runs := runViews(s.leads.Runs())
 	active := false
@@ -231,7 +241,7 @@ func (s *Server) leadsPage(w http.ResponseWriter, r *http.Request) {
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
 	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
-	s.page(w, "leads.html", data)
+	return data, nil
 }
 
 func (s *Server) leadRunID(w http.ResponseWriter, r *http.Request) (leads.Run, bool) {
@@ -254,6 +264,11 @@ func (s *Server) leadRunPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.page(w, "leadrun.html", s.leadRunData(run))
+}
+
+// leadRunData is what a lead run's page shows.
+func (s *Server) leadRunData(run leads.Run) map[string]any {
 	all, _ := s.leads.Store().All()
 	// Each search's leads come after the earlier searches', highest fit
 	// first within a search: Search for more appends.
@@ -284,7 +299,7 @@ func (s *Server) leadRunPage(w http.ResponseWriter, r *http.Request) {
 	data["Route"] = leadRoute(run)
 	data["Dropped"] = droppedWords(run.Counts.Dropped)
 	data["Notes"] = mergeNotes(run.Notes)
-	s.page(w, "leadrun.html", data)
+	return data
 }
 
 func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0] }
@@ -341,20 +356,28 @@ func leadRoute(r leads.Run) []step {
 
 // nichePage is GET /leads/niches/{id}.
 func (s *Server) nichePage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !request.ValidID(id) || !s.leads.NicheFileExists(id) {
+	data, ok := s.nicheData(r.PathValue("id"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	s.page(w, "niches.html", data)
+}
+
+// nicheData is what a niche file's page shows; false when there is no
+// such file.
+func (s *Server) nicheData(id string) (map[string]any, bool) {
+	if !request.ValidID(id) || !s.leads.NicheFileExists(id) {
+		return nil, false
+	}
 	nf, err := s.leads.NicheFile(id)
 	if err != nil {
-		http.NotFound(w, r)
-		return
+		return nil, false
 	}
 	data := s.leadCommon()
 	data["F"], data["St"], data["Terminal"], data["Busy"] = nf, nf.Status, nf.Status.State.Terminal(), s.leads.NicheBusy(id)
 	data["Notes"] = mergeNotes(nf.Status.Notes)
-	s.page(w, "niches.html", data)
+	return data, true
 }
 
 // leadRunStart is POST /api/leads/runs.

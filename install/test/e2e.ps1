@@ -157,11 +157,16 @@ if ($logText -and $logText.Contains($Token)) { Fail 'the key server token is in 
 $ksLog = Get-Content (Join-Path $Work 'keyserver.log') -Raw -ErrorAction SilentlyContinue
 if ($ksLog -and $ksLog.Contains($Token)) { Fail 'the key server logged the token' }
 Pass 'key server token saved in the keys file, kept out of iris.json, the log and the dashboard'
+# The dashboard is an app: / is its page, and /api/ui/home is what the
+# form shows (whether requests are accepted, and the tabs).
 $page = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/").Content
-if ($page -notmatch 'Find footage') { Fail 'form page missing' }
-if ($page -match 'class="banner" role="alert"') { Fail 'form page says new requests are unavailable' }
-if ($page -match 'No OpenRouter API key') { Fail 'dashboard says there is no LLM key' }
-if ($page -match 'href="/leads"') { Fail 'the Leads tab is on in a team install' }
+if ($page -notmatch '<div id="root">') { Fail 'dashboard page missing' }
+$formData = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/ui/home"
+if (-not $formData.Available) {
+    if ($formData.Why -match 'No OpenRouter API key') { Fail 'dashboard says there is no LLM key' }
+    Fail "form page says new requests are unavailable: $($formData.Why)"
+}
+if ($formData.LeadsOn) { Fail 'the Leads tab is on in a team install' }
 if (-not (Select-String -Path (Join-Path $Work 'stub.log') -Pattern '"GET /api/v1/models' -Quiet)) { Fail 'the startup model check did not reach the stub' }
 Pass 'dashboard accepts requests; startup model check passed'
 

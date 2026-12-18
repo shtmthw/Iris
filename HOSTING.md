@@ -284,7 +284,7 @@ Done by Matt by hand:
 
 Done by `deploy/install-vm.sh TAG PUBLIC_HOST` (in the repo and attached to every release; run as root through Run command, safe to re-run):
 
-5. Downloads `iris-linux-amd64`, `iris.service`, `check.sh` and `iris.hosted.example.json` from the GitHub release `TAG` and checks each against the release's `SHA256SUMS`. Installs the binary to `/usr/local/bin/iris`.
+5. Downloads `iris-linux-amd64` or `iris-linux-arm64` (whichever matches the VM's CPU), `iris.service`, `check.sh` and `iris.hosted.example.json` from the GitHub release `TAG` and checks each against the release's `SHA256SUMS`. Installs the binary to `/usr/local/bin/iris`.
 6. Writes `/etc/iris/iris.json` from `iris.hosted.example.json` with `public_host` filled in, only if it doesn't exist yet, and checks it with `iris check`. It never creates or prints `keyserver.env`.
 7. Installs `deploy/iris.service`:
    - `User=iris`, `EnvironmentFile=/etc/iris/keyserver.env`, `ExecStart=/usr/local/bin/iris serve -config /etc/iris/iris.json`

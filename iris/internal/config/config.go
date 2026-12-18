@@ -207,6 +207,10 @@ type Config struct {
 	Caps        Caps      `json:"caps"`
 	Retention   Retention `json:"retention"`
 
+	// Dashboard picks the pages: "app" is the single-page dashboard built
+	// from iris/web, "classic" the html/template pages [DEFAULT "app"].
+	Dashboard string `json:"dashboard"`
+
 	ContactURL   string `json:"contact_url"`
 	ContactEmail string `json:"contact_email"`
 
@@ -271,6 +275,7 @@ func Default() Config {
 	return Config{
 		Listen:       "127.0.0.1:8787",
 		PublicScheme: "https",
+		Dashboard:    "app",
 		ClientMode:   true,
 		DefaultSources: map[sources.MediaType][]string{
 			sources.Video: {sources.Pexels, sources.Pixabay, sources.Coverr, sources.Commons, sources.NASA, sources.DVIDS, sources.NationalArchive, sources.InternetArchive, sources.Europeana, sources.YouTube},
@@ -523,6 +528,11 @@ func (c *Config) hostingProblems() []string {
 	case "https", "http":
 	default:
 		out = append(out, `public_scheme must be "https" or "http"`)
+	}
+	switch c.Dashboard {
+	case "app", "classic":
+	default:
+		out = append(out, `dashboard must be "app" or "classic"`)
 	}
 	if c.Keys.ServerToken != "" {
 		out = append(out, "keys.server_token must not be in the config file: the key server token goes in the keys file (server_token) or in IRIS_KEYSERVER_TOKEN")

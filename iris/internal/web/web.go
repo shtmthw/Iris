@@ -53,6 +53,7 @@ type Server struct {
 	scripts    *script.Service // nil when topics from a script are off
 	leads      *leads.Service  // nil when the lead finder is off
 	h          Hosting
+	ui         bool // pages are the single-page app (ui.go), not templates
 }
 
 // Hosting is the hosted server's settings (HOSTING.md 2). The zero value is
@@ -176,19 +177,20 @@ var stateWords = map[request.State]string{
 // /keys/status and /fonts/{name} (iris/README.md lists both).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.form)
+	mux.HandleFunc("GET /{$}", s.orUI(s.form))
 	mux.HandleFunc("POST /api/requests", s.create)
 	mux.HandleFunc("GET /api/requests", s.list)
 	mux.HandleFunc("GET /api/requests/{id}/status", s.jsonFile("status.json"))
 	mux.HandleFunc("GET /api/requests/{id}/results", s.jsonFile(store.ResultsFile))
 	mux.HandleFunc("POST /api/requests/{id}/cancel", s.cancel)
 	mux.HandleFunc("DELETE /api/requests/{id}", s.delete)
-	mux.HandleFunc("GET /requests/{id}", s.results)
+	mux.HandleFunc("GET /requests/{id}", s.orUI(s.results))
 	mux.HandleFunc("GET /files/{id}/credits/{name}", s.credits)
 	mux.HandleFunc("GET /files/{id}/{kind}/{name}", s.file)
 	mux.HandleFunc("GET /keys/status", s.keyStatus)
 	mux.HandleFunc("GET /fonts/{name}", fontFile)
 	mux.HandleFunc("GET /robots.txt", robots)
+	s.uiRoutes(mux)
 	s.scriptRoutes(mux)
 	s.leadRoutes(mux)
 	return s.guard(s.audited(mux))
@@ -302,9 +304,9 @@ func nonce() string {
 	return base64.StdEncoding.EncodeToString(b[:])
 }
 
-func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
-	n := nonce()
-	data["Nonce"] = n
+// common adds what every page shows: the tabs, the footer's caps line and
+// the National Archives notice.
+func (s *Server) common(data map[string]any) {
 	data["ScriptsOn"] = s.scripts != nil
 	data["LeadsOn"] = s.leads != nil
 	if left := s.p.Caps().Remaining(); left != nil {
@@ -313,6 +315,12 @@ func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
 	if s.naraOn() {
 		data["NARANotice"] = nara.Notice // required wording, on every page
 	}
+}
+
+func (s *Server) page(w http.ResponseWriter, name string, data map[string]any) {
+	n := nonce()
+	data["Nonce"] = n
+	s.common(data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; img-src 'self' data: https://i.ytimg.com; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
@@ -344,16 +352,27 @@ type formSource struct {
 }
 
 func (s *Server) form(w http.ResponseWriter, r *http.Request) {
-	ok, why := s.p.Available()
+	s.page(w, "form.html", s.formData(r))
+}
+
+// formSources lists the sources for the request form, with the media types
+// each one serves.
+func (s *Server) formSources() []formSource {
 	var srcs []formSource
 	for _, si := range s.p.Sources() {
 		srcs = append(srcs, formSource{si, si.SupportsType(sources.Video), si.SupportsType(sources.Image)})
 	}
+	return srcs
+}
+
+// formData is what the request form shows.
+func (s *Server) formData(r *http.Request) map[string]any {
+	ok, why := s.p.Available()
 	opts := s.p.ValidateOptions()
-	s.page(w, "form.html", map[string]any{
-		"Available": ok, "Why": why, "Sources": srcs, "Defaults": opts.Defaults,
+	return map[string]any{
+		"Available": ok, "Why": why, "Sources": s.formSources(), "Defaults": opts.Defaults,
 		"Requests": pipeline.List(s.outputRoot), "Keys": s.keyReport(), "Prefill": s.prefill(r),
-	})
+	}
 }
 
 // keyState is one slot's cell on the form page.
@@ -522,11 +541,21 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	data, ok := s.resultsData(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.page(w, "results.html", data)
+}
+
+// resultsData is what a request's results page shows; false when the
+// request has no results.json.
+func (s *Server) resultsData(id string) (map[string]any, bool) {
 	var res store.Results
 	dir := filepath.Join(s.outputRoot, id)
 	if err := store.Read(dir, store.ResultsFile, &res); err != nil || res.RequestID == "" {
-		http.NotFound(w, r)
-		return
+		return nil, false
 	}
 	// Sources whose terms ask for a visible credit in the app.
 	shown := map[string]bool{}
@@ -553,11 +582,11 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 			shown[im.Source] = true
 		}
 	}
-	s.page(w, "results.html", map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
+	return map[string]any{"R": res, "Pexels": shown[sources.Pexels], "Coverr": shown[sources.Coverr],
 		"Unsplash": shown[sources.Unsplash], "Openverse": shown[sources.Openverse], "DVIDS": shown[sources.DVIDS],
 		"Soundtrack": soundtrack, "Terminal": res.State.Terminal(),
 		"Sign": signFor(res), "Route": routeFor(res), "Keys": s.keyReport(), "Exact": exact, "Fast": fast, "Notes": mergeNotes(res.Notes),
-		"Origin": res.Origin, "OriginLink": res.Origin != nil && s.scripts != nil && s.scripts.Exists(res.Origin.ScriptID)})
+		"Origin": res.Origin, "OriginLink": res.Origin != nil && s.scripts != nil && s.scripts.Exists(res.Origin.ScriptID)}, true
 }
 
 // shownNote is a note on the results page; Count is how many identical

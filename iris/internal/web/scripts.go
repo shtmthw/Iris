@@ -14,7 +14,6 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/diskfree"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/script"
-	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/store"
 	"github.com/shtmthw/Iris/iris/internal/textx"
 	"github.com/shtmthw/Iris/iris/internal/topics"
@@ -32,8 +31,8 @@ func (s *Server) scriptRoutes(mux *http.ServeMux) {
 	if s.scripts == nil {
 		return
 	}
-	mux.HandleFunc("GET /scripts", s.scriptList)
-	mux.HandleFunc("GET /scripts/{id}", s.scriptPage)
+	mux.HandleFunc("GET /scripts", s.orUI(s.scriptList))
+	mux.HandleFunc("GET /scripts/{id}", s.orUI(s.scriptPage))
 	mux.HandleFunc("POST /api/scripts", s.scriptUpload)
 	mux.HandleFunc("GET /api/scripts", s.scriptListJSON)
 	mux.HandleFunc("GET /api/scripts/{id}", s.scriptJSON)
@@ -44,6 +43,7 @@ func (s *Server) scriptRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/scripts/{id}/search_all/cancel", s.scriptSearchAllCancel)
 	mux.HandleFunc("POST /api/scripts/{id}/cancel", s.scriptCancel)
 	mux.HandleFunc("DELETE /api/scripts/{id}", s.scriptDelete)
+	s.uiScriptRoutes(mux)
 }
 
 func fieldErrs(w http.ResponseWriter, status int, errs map[string]string) {
@@ -379,12 +379,17 @@ func (s *Server) scriptDelete(w http.ResponseWriter, r *http.Request) {
 
 // scriptList is GET /scripts: the upload form and the list.
 func (s *Server) scriptList(w http.ResponseWriter, r *http.Request) {
+	s.page(w, "scripts.html", s.scriptListData())
+}
+
+// scriptListData is what the scripts page shows.
+func (s *Server) scriptListData() map[string]any {
 	ok, why := s.scripts.Available()
-	s.page(w, "scripts.html", map[string]any{
+	return map[string]any{
 		"Available": ok, "Why": why, "Scripts": s.scripts.List(), "Keys": s.keyReport(),
 		"Accept": strings.Join(s.scripts.Extensions(), ","), "Exts": strings.Join(s.scripts.Extensions(), " "),
 		"MaxMB": s.scripts.MaxUploadBytes() >> 20,
-	})
+	}
 }
 
 // topicRow is one topic on the script page.
@@ -496,10 +501,19 @@ func (s *Server) scriptPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d, err := s.scripts.Get(id)
+	data, err := s.scriptPageData(id)
 	if err != nil {
 		s.scriptErr(w, r, err)
 		return
+	}
+	s.page(w, "script.html", data)
+}
+
+// scriptPageData is what a script's page shows.
+func (s *Server) scriptPageData(id string) (map[string]any, error) {
+	d, err := s.scripts.Get(id)
+	if err != nil {
+		return nil, err
 	}
 	runs := map[string][]runView{}
 	var running, clips, images int
@@ -535,10 +549,7 @@ func (s *Server) scriptPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(kinds, func(a, b string) int { return slices.Index(topics.Kinds, a) - slices.Index(topics.Kinds, b) })
-	var srcs []formSource
-	for _, si := range s.p.Sources() {
-		srcs = append(srcs, formSource{si, si.SupportsType(sources.Video), si.SupportsType(sources.Image)})
-	}
+	srcs := s.formSources()
 	searched := 0
 	for _, t := range shown {
 		if t.Searched {
@@ -547,14 +558,14 @@ func (s *Server) scriptPage(w http.ResponseWriter, r *http.Request) {
 	}
 	avail, why := s.scripts.Available()
 	st := d.Status.State
-	s.page(w, "script.html", map[string]any{
+	return map[string]any{
 		"Closed": st == script.Failed || st == script.Cancelled, "Route": scriptRoute(d, len(shown), searched, running, clips, images),
 		"Searched": searched, "Running": running, "Clips": clips, "Images": images,
 		"D": d, "S": d.Script, "St": d.Status, "Topics": shown, "Hidden": hidden, "Kinds": kinds,
 		"Terminal": d.Status.State.Terminal(), "Sources": srcs, "Defaults": s.p.ValidateOptions().Defaults,
 		"MaxBatch": s.scripts.MaxBatchSearch(), "Available": avail, "Why": why, "Keys": s.keyReport(),
 		"HasText": d.Segments > 0, "Batch": d.Batch, "BatchOn": s.scripts.BatchRunning(id),
-	})
+	}, nil
 }
 
 // prefill is the normal form's description and search terms for "Edit
