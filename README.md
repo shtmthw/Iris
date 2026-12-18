@@ -1,4 +1,4 @@
-# optine
+# Iris
 
 <p align="center">
   <a href="https://github.com/shtmthw/Iris/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/shtmthw/Iris?style=flat-square&label=release&color=ffcc00&labelColor=0b0b0b"></a>
