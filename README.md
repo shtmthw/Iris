@@ -19,7 +19,7 @@ It runs on your own computer as a small background service with a dashboard at `
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.webp">
-  <img src="docs/images/results-light.webp" alt="A finished Iris request: two clips cut from NASA spacewalk footage and four NASA photos, each with a licence badge and a Download button">
+  <img src="docs/images/results-light.webp" alt="A finished Iris request for &quot;bird flying over sea&quot;: 16 clips, the stage line from search to finish, and the first clips cut from Pixabay footage">
 </picture>
 
 ## How it works
@@ -30,16 +30,16 @@ Type what you need and choose **Find footage**. Everything else has a sensible d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/form-dark.webp">
-  <img src="docs/images/form-light.webp" alt="The Iris request form: a yellow search bar, media and source options, the request list and the API-key panel">
+  <img src="docs/images/form-light.webp" alt="The Iris request form: a search box for the shot, media and source options, the request list and the API-key panel">
 </picture>
 
 ### 2. Watch it work
 
-The yellow sign says what Iris is doing and what comes next. The strip under it counts each stage as it runs: search, licence check, score, download, cut and finish. The page refreshes itself, and you can cancel a request at any point.
+The status line at the top says what Iris is doing, and the stage line counts each stage as it runs: search, licence check, score, download, cut and finish. The page updates in place, so a clip you're watching keeps playing, and you can cancel a request at any point.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/progress-dark.webp">
-  <img src="docs/images/progress-light.webp" alt="A running request at the cut stage, with the stage strip showing search, licence check, score and download done">
+  <img src="docs/images/progress-light.webp" alt="A finished request: the clip count and the stage line, with the count for each stage from search to finish">
 </picture>
 
 ### 3. Review and download
@@ -47,11 +47,9 @@ The yellow sign says what Iris is doing and what comes next. The strip under it 
 Clips play in the page. Images open in a full-window viewer: step through them with the arrow keys or a swipe, and download from there. Anything that needs a second look, such as share-alike terms, identifiable people or a watermark, carries a flag.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/images-dark.webp">
-  <img src="docs/images/images-light.webp" alt="The image grid: four NASA launch photos with licence badges and View and Download buttons">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clips-dark.webp">
+  <img src="docs/images/clips-light.webp" alt="The clip grid: six seagull clips cut from Pixabay videos, each with its length, creator, licence badge and a Download button">
 </picture>
-
-<img src="docs/images/viewer.webp" alt="The full-window image viewer showing a rocket launch, with Download and Close buttons and arrows to step through the images">
 
 ### 4. Copy the credits
 
@@ -59,7 +57,7 @@ Each result's credit line names the title, the creator, the source and the licen
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/credits-dark.webp">
-  <img src="docs/images/credits-light.webp" alt="The credits section listing a credit line for every clip and image, with Copy all credits buttons">
+  <img src="docs/images/credits-light.webp" alt="The credits section listing a credit line for every clip, with its source link, licence and trim points, and Copy all credits buttons">
 </picture>
 
 ### Or start from a script
@@ -68,15 +66,10 @@ Open **From a script** and upload a script or paste its text. Iris reads plain t
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-new-dark.webp">
-  <img src="docs/images/script-new-light.webp" alt="The From a script page: an upload box for the script, optional title and note for the AI, and the list of scripts">
+  <img src="docs/images/script-new-light.webp" alt="The From a script page: the four steps from script to footage, an upload box for the script and the list of scripts">
 </picture>
 
-The AI turns the script into topics, each with a category (subject, place, action, event or nature), an importance rating, search terms and the places in the script it comes from. Search one topic, tick several, or use **Search all in a category**, which searches them in batches. Every topic becomes an ordinary request, and once it has run its card shows thumbnails of the footage with a link to review it. The strip under the yellow sign tracks the whole route from script to footage.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/script-topics-dark.webp">
-  <img src="docs/images/script-topics-light.webp" alt="A script page: six topics found in a voiceover script, the first already searched with thumbnails of NASA launch photos, the others ready to search">
-</picture>
+The AI turns the script into topics, each with a category (subject, place, action, event or nature), an importance rating, search terms and the places in the script it comes from. Search one topic, tick several, or use **Search all in a category**, which searches them in batches. Every topic becomes an ordinary request, and once it has run its card shows thumbnails of the footage with a link to review it. A route line on the script page tracks the whole way from script to footage.
 
 Scripts stay on your computer, in Iris's own data folder. Their text is sent only to the AI model Iris is set up with.
 
@@ -107,7 +100,7 @@ Iris is installed with one command on Windows, macOS or Linux. Matt sends the co
 | [`keyserver/`](keyserver/README.md) | The small Rust server that hands API keys to each install. |
 | [`install/`](install/README.md) | The one-line installers and their end-to-end tests. |
 
-The screenshots on this page show NASA media found by Iris; the credit lines are in [docs/images](docs/images/README.md#media-credits).
+The screenshots on this page show Pixabay videos found by Iris; the credit lines are in [docs/images](docs/images/README.md#media-credits).
 
 ---
 
