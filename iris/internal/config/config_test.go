@@ -248,3 +248,24 @@ func TestHostedExampleConfigLeadsOn(t *testing.T) {
 		t.Fatalf("the hosted example differs from the local one by more than HOSTING.md 3 lists:\nhosted %+v\nlocal  %+v", h, l)
 	}
 }
+
+func TestSteerFallbackModel(t *testing.T) {
+	c := roots(t)
+	c.LLM.SteerFallbackModel = "some/vision-model:free"
+	if w, err := c.Validate(); err != nil || len(w) != 0 {
+		t.Fatal(w, err)
+	}
+	a := roots(t)
+	a.LLM.Backend = "anthropic"
+	a.LLM.SteerFallbackModel = "x"
+	if _, err := a.Validate(); err == nil || !strings.Contains(err.Error(), "steer_fallback_model") {
+		t.Fatal(err)
+	}
+	// The key loads from iris.json.
+	path := filepath.Join(t.TempDir(), "iris.json")
+	os.WriteFile(path, []byte(`{"llm":{"steer_fallback_model":"fb/model"}}`), 0o600)
+	got, err := Load(path)
+	if err != nil || got.LLM.SteerFallbackModel != "fb/model" {
+		t.Fatal(err, got.LLM.SteerFallbackModel)
+	}
+}

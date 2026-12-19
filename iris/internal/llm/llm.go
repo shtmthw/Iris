@@ -30,6 +30,10 @@ type Message struct {
 	// Raw holds provider fields that must be re-sent unchanged (OpenRouter
 	// reasoning_details, DeepSeek reasoning_content, Anthropic content blocks).
 	Raw json.RawMessage
+	// Model is the model that wrote an assistant message, when the backend
+	// records it. A backend leaves out another model's reasoning when it
+	// replays the message (a steering fallback model answered that round).
+	Model string
 }
 
 // ToolCall is one tool call from the model. Args is always a JSON object; it
@@ -96,6 +100,9 @@ type Response struct {
 	Message                   Message
 	StopReason                string
 	InputTokens, OutputTokens int
+	// FellBack: the primary model failed and Settings.SteerFallbackModel
+	// answered (Message.Model names it).
+	FellBack bool
 }
 
 // Model is one configured backend.
@@ -158,6 +165,10 @@ func StatusCode(status int) string {
 type Settings struct {
 	ScoreModel, SteerModel   string
 	ScoreEffort, SteerEffort string
+	// SteerFallbackModel answers a steering round when SteerModel's call
+	// fails as unavailable or with a provider error; empty means none
+	// (OpenAI-format backends only).
+	SteerFallbackModel       string
 	ScoreVision, SteerVision bool // whether the models take images
 	MaxTokens                int
 	// TopicModel and TopicEffort are for PurposeTopics; an empty

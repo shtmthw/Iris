@@ -171,7 +171,8 @@ func Model(ctx context.Context, cfg *config.Config, reg *keys.Registry) (llm.Mod
 	l := cfg.LLM
 	svc := keys.Service(l.Backend)
 	wait := timeDur(cfg.Keys.LLMMaxWait)
-	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, TopicModel: l.TopicModel, MaxTokens: l.MaxTokens}
+	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, TopicModel: l.TopicModel, MaxTokens: l.MaxTokens,
+		SteerFallbackModel: l.SteerFallbackModel}
 	if cfg.Leads.Enabled {
 		// Only checked at startup (OpenRouter) when the feature is on.
 		settings.NicheModel, settings.LeadModel = l.NicheModel, l.LeadModel

@@ -61,6 +61,11 @@ type LLM struct {
 	SteerModel  string `json:"steer_model"`
 	ScoreEffort string `json:"score_effort"`
 	SteerEffort string `json:"steer_effort"`
+	// SteerFallbackModel answers a cutting round when steer_model's call
+	// fails as unavailable or with a provider error (for example OpenRouter's
+	// 503 when no provider of steer_model takes the request). It must take
+	// tools and images. Empty means none [DEFAULT]. Not for anthropic.
+	SteerFallbackModel string `json:"steer_fallback_model"`
 	// TopicModel and TopicEffort are for finding topics in a script
 	// (TOPICS.md 4.1); an empty TopicModel means ScoreModel [DEFAULT].
 	TopicModel  string `json:"topic_model"`
@@ -434,6 +439,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 		}
 	default:
 		problems = append(problems, fmt.Sprintf("llm.backend %q: use openrouter, anthropic, openai or deepseek", c.LLM.Backend))
+	}
+	if c.LLM.SteerFallbackModel != "" && c.LLM.Backend == "anthropic" {
+		problems = append(problems, "llm: steer_fallback_model works with the openrouter, openai and deepseek backends, not anthropic")
 	}
 	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {
 		warnings = append(warnings, "llm: deepseek steering model "+c.LLM.SteerModel+" may not accept images")
