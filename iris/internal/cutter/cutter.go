@@ -223,7 +223,8 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			return out, err
 		}
 		out.Rounds++
-		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: frameWindow(msgs, l.MaxFramesPerCall), Tools: Tools{}, MaxTokens: l.MaxTokens, Pin: pin})
+		window := frameWindow(msgs, l.MaxFramesPerCall)
+		resp, err := l.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeSteer, System: sys, Messages: window, Tools: Tools{}, MaxTokens: l.MaxTokens, Pin: pin})
 		switched := pin.SwitchedInLastCall()
 		out.KeySwitched = out.KeySwitched || switched
 		if err != nil {
@@ -238,9 +239,16 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			if llm.IsFatal(err) || ctx.Err() != nil {
 				return out, err
 			}
-			log.Warn("cutter: model call failed", "request", requestID, "asset", a.ID, "err", err)
+			// round and images tell a failure on image input (the first
+			// round with frames) from one on any long conversation.
+			log.Warn("cutter: model call failed", "request", requestID, "asset", a.ID, "round", out.Rounds,
+				"images", imageCount(window), "model", l.Model.Name(llm.PurposeSteer), "err", err)
 			out.Stop = StopLLMError
 			return out, nil
+		}
+		if resp.FellBack {
+			log.Info("cutter: fallback model answered", "request", requestID, "asset", a.ID, "round", out.Rounds,
+				"images", imageCount(window), "model", resp.Message.Model)
 		}
 		msgs = append(msgs, resp.Message)
 		if t := textx.Plain(resp.Message.Text, 300); t != "" {
@@ -369,6 +377,18 @@ func frameWindow(msgs []llm.Message, limit int) []llm.Message {
 		return msgs
 	}
 	return out
+}
+
+// imageCount is the number of images msgs carries.
+func imageCount(msgs []llm.Message) int {
+	n := 0
+	for _, m := range msgs {
+		n += len(m.Images)
+		for _, tr := range m.ToolResults {
+			n += len(tr.Images)
+		}
+	}
+	return n
 }
 
 func errorCode(js string) string {

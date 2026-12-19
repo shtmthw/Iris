@@ -230,11 +230,16 @@ type chatRequest struct {
 
 // BuildRequest returns the JSON body for r. Exported for tests.
 func (c *Client) BuildRequest(r llm.Request) ([]byte, error) {
-	msgs, err := c.encodeMessages(r)
+	return c.buildRequest(r, c.o.Settings.Model(r.Purpose))
+}
+
+// buildRequest returns the JSON body for r sent to model.
+func (c *Client) buildRequest(r llm.Request, model string) ([]byte, error) {
+	msgs, err := c.encodeMessages(r, model)
 	if err != nil {
 		return nil, err
 	}
-	body := chatRequest{Model: c.o.Settings.Model(r.Purpose), Messages: msgs}
+	body := chatRequest{Model: model, Messages: msgs}
 	maxTok := r.MaxTokens
 	if maxTok <= 0 {
 		maxTok = c.o.Settings.MaxTokens
@@ -309,7 +314,7 @@ type wireToolCall struct {
 	} `json:"function"`
 }
 
-func (c *Client) encodeMessages(r llm.Request) ([]json.RawMessage, error) {
+func (c *Client) encodeMessages(r llm.Request, model string) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	add := func(v any) error {
 		b, err := json.Marshal(v)
@@ -333,7 +338,12 @@ func (c *Client) encodeMessages(r llm.Request) ([]json.RawMessage, error) {
 			out = append(out, b)
 		case llm.Assistant:
 			if len(m.Raw) > 0 {
-				out = append(out, append(json.RawMessage(nil), m.Raw...))
+				raw := append(json.RawMessage(nil), m.Raw...)
+				if f := c.reasoningField(); f != "" && m.Model != "" && m.Model != model {
+					// Another model's reasoning: the API may reject it.
+					raw = dropField(raw, f)
+				}
+				out = append(out, raw)
 				continue
 			}
 			msg := map[string]any{"role": "assistant", "content": m.Text}
@@ -401,9 +411,67 @@ func frameCaption(tr llm.ToolResult, n int) string {
 	return id + " at " + strings.Join(ts, ", ")
 }
 
+// dropField returns the JSON object raw without key; raw unchanged when it
+// is not an object or lacks the key.
+func dropField(raw json.RawMessage, key string) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return raw
+	}
+	if _, ok := fields[key]; !ok {
+		return raw
+	}
+	delete(fields, key)
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
 type apiError struct {
 	Code    json.RawMessage `json:"code"`
 	Message string          `json:"message"`
+	// Metadata is OpenRouter's optional detail: provider_name and raw (the
+	// upstream provider's own error) on "Provider returned error" answers.
+	Metadata struct {
+		ProviderName string          `json:"provider_name"`
+		Raw          json.RawMessage `json:"raw"`
+	} `json:"metadata"`
+}
+
+// text is the message plus OpenRouter's provider detail, cleaned and cut:
+// safe to log and show (no keys, no request bodies).
+func (e *apiError) text() string {
+	msg := e.Message
+	var extra []string
+	if e.Metadata.ProviderName != "" {
+		extra = append(extra, "provider "+e.Metadata.ProviderName)
+	}
+	if raw := rawText(e.Metadata.Raw); raw != "" {
+		extra = append(extra, "provider said: "+raw)
+	}
+	if len(extra) > 0 {
+		msg += " (" + strings.Join(extra, "; ") + ")"
+	}
+	return textx.Plain(msg, 400)
+}
+
+// rawText turns metadata.raw (a string, or any JSON value) into text.
+func rawText(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, raw) == nil {
+		return b.String()
+	}
+	return ""
 }
 
 func (e *apiError) status() int {
@@ -548,7 +616,7 @@ func (c *Client) ParseResponse(body []byte) (llm.Response, error) {
 
 func errorResponse(e *apiError) (llm.Response, error) {
 	status := e.status()
-	msg := textx.Plain(e.Message, 200)
+	msg := e.text()
 	if code := llm.StatusCode(status); code != "" {
 		return llm.Response{}, &llm.Error{Code: code, Status: status, Message: msg}
 	}
@@ -594,8 +662,43 @@ func (c *Client) rawAssistant(msg json.RawMessage) (json.RawMessage, error) {
 // Chat implements llm.Model. Each attempt takes a key from the ring: a
 // rate limit, a spent account or a rejected key moves the call to the next
 // key; network failures, 408 and 5xx retry on the same key with backoff.
+// A steering call that still fails as unavailable or with a provider error
+// is sent once more to Settings.SteerFallbackModel, when one is set.
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) {
-	body, err := c.BuildRequest(r)
+	model := c.o.Settings.Model(r.Purpose)
+	resp, err := c.chatModel(ctx, r, model)
+	fb := c.o.Settings.SteerFallbackModel
+	if err == nil || r.Purpose != llm.PurposeSteer || fb == "" || fb == model || ctx.Err() != nil || !fallbackWorthy(err) {
+		return resp, err
+	}
+	fresp, ferr := c.chatModel(ctx, r, fb)
+	if ferr != nil {
+		var le *llm.Error
+		if errors.As(ferr, &le) && !le.Fatal() {
+			// Report both: the primary's failure is the one to fix.
+			return llm.Response{}, &llm.Error{Code: le.Code, Status: le.Status,
+				Message: textx.Plain(err.Error()+"; fallback "+fb+": "+le.Message, 600)}
+		}
+		return fresp, ferr
+	}
+	fresp.FellBack = true
+	return fresp, nil
+}
+
+// fallbackWorthy reports whether a primary failure may go to the fallback
+// model: the backend was unavailable or the provider refused the request,
+// but the key and account are fine.
+func fallbackWorthy(err error) bool {
+	var le *llm.Error
+	if !errors.As(err, &le) || le.Fatal() {
+		return false
+	}
+	return le.Code == llm.CodeUnavailable || le.Code == llm.CodeProvider
+}
+
+// chatModel runs one call to model with retries.
+func (c *Client) chatModel(ctx context.Context, r llm.Request, model string) (llm.Response, error) {
+	body, err := c.buildRequest(r, model)
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -603,7 +706,6 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 	if llm.UsesScoreTimeout(r.Purpose) {
 		timeout = c.o.ScoreTimeout
 	}
-	model := c.o.Settings.Model(r.Purpose)
 	svc := c.o.Variant.Service()
 	var lastErr error
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
@@ -641,7 +743,7 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 				return v, &llm.Error{Code: keyCode(v.Kind), Status: status, Message: errMessage(data)}
 			case status == 408 || status == 429 || status >= 500:
 				retry = true
-				return v, &retryErr{status: status, after: httpx.ParseRetryAfter(h.Get("Retry-After"), time.Now())}
+				return v, &retryErr{status: status, after: httpx.ParseRetryAfter(h.Get("Retry-After"), time.Now()), msg: errDetail(data)}
 			case status != http.StatusOK:
 				if code := llm.StatusCode(status); code != "" {
 					return v, &llm.Error{Code: code, Status: status, Message: errMessage(data)}
@@ -652,6 +754,7 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 			return v, err
 		})
 		if err == nil {
+			resp.Message.Model = model
 			return resp, nil
 		}
 		if le := llm.FromKeys(err); le != nil {
@@ -667,7 +770,13 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Response, error) 
 	}
 	var re *retryErr
 	if errors.As(lastErr, &re) {
-		return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Status: re.status, Message: "backend unavailable after retries"}
+		msg := "backend unavailable after retries"
+		if re.msg != "" {
+			// The last answer's own words, e.g. OpenRouter's 503 "no
+			// available model provider that meets your routing requirements".
+			msg += ": " + re.msg
+		}
+		return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Status: re.status, Message: msg}
 	}
 	return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Message: "backend unreachable after retries"}
 }
@@ -696,6 +805,7 @@ func (c *Client) classify(status int, h http.Header, data []byte) keys.Verdict {
 type retryErr struct {
 	status int
 	after  time.Duration
+	msg    string // the answer's error text, "" when there was none
 }
 
 func (e *retryErr) Error() string { return fmt.Sprintf("retryable HTTP %d", e.status) }
@@ -763,13 +873,26 @@ func (c *Client) freeDailyUsedUp(ctx context.Context, key string) (time.Time, bo
 }
 
 func errMessage(body []byte) string {
-	var e struct {
-		Error apiError `json:"error"`
-	}
-	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
-		return textx.Plain(e.Error.Message, 200)
+	if d := errDetail(body); d != "" {
+		return d
 	}
 	return "request rejected"
+}
+
+// errDetail is the error text of an error answer (with OpenRouter's
+// provider detail), or "" when the body holds none. A non-JSON body (a
+// proxy's HTML page) gives its first words.
+func errDetail(body []byte) string {
+	var e struct {
+		Error *apiError `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil {
+		if e.Error != nil && (e.Error.Message != "" || len(e.Error.Metadata.Raw) > 0) {
+			return e.Error.text()
+		}
+		return ""
+	}
+	return textx.Plain(string(body), 120)
 }
 
 // ModelInfo is the part of OpenRouter's /models entry the startup check uses.
@@ -846,6 +969,16 @@ func (c *Client) CheckModels(ctx context.Context, scoreWithThumbnails bool) erro
 			problems = append(problems, fmt.Sprintf("steering model %q does not take images", steer.ID))
 		}
 		c.SetVision(llm.PurposeSteer, has(steer.Architecture.InputModalities, "image"))
+	}
+	if fb := c.o.Settings.SteerFallbackModel; fb != "" {
+		switch m := find(fb); {
+		case m == nil:
+			problems = append(problems, fmt.Sprintf("steering fallback model %q not found", fb))
+		case !has(m.SupportedParameters, "tools"):
+			problems = append(problems, fmt.Sprintf("steering fallback model %q does not support tools", fb))
+		case !has(m.Architecture.InputModalities, "image"):
+			problems = append(problems, fmt.Sprintf("steering fallback model %q does not take images", fb))
+		}
 	}
 	score := find(c.o.Settings.ScoreModel)
 	switch {

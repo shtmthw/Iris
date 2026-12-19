@@ -1,10 +1,12 @@
 package cutter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -415,5 +417,51 @@ func TestKeySwitchRefusedEndsAsset(t *testing.T) {
 	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_1"), &Shared{})
 	if err != nil || out.Stop != StopKeySwitchFailed {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// TestFailureLogNamesRoundAndImages reproduces the VM's pattern: rounds 1
+// and 2 answer, round 3 is the first request with frames, and every request
+// with images is refused as unavailable. The warning says which round and
+// how many images, so a failure on image input reads as one.
+func TestFailureLogNamesRoundAndImages(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}, frames: 4}
+	replies := []llm.Response{
+		fake.ToolCalls(fake.Call("1", "detect_scenes", map[string]any{"asset_id": "a_x"})),
+		fake.ToolCalls(fake.Call("2", "sample_frames", map[string]any{"asset_id": "a_x", "start": 0, "end": 4, "count": 4})),
+	}
+	n := 0
+	m := &fake.Model{Func: func(_ context.Context, r llm.Request) (llm.Response, error) {
+		if imageCount(r.Messages) > 0 {
+			return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Status: 503, Message: "backend unavailable after retries: No available model provider that meets your routing requirements"}
+		}
+		n++
+		return replies[n-1], nil
+	}}
+	var buf bytes.Buffer
+	l := loop(m, cc)
+	l.MaxFramesPerCall = 8
+	l.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	out, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count})
+	if err != nil || out.Stop != StopLLMError || out.Rounds != 3 || out.FramesSent != 4 {
+		t.Fatal(out, err)
+	}
+	var rec struct {
+		Msg    string
+		Round  int
+		Images int
+		Model  string
+		Err    string
+	}
+	if json.Unmarshal(buf.Bytes(), &rec) != nil || rec.Msg != "cutter: model call failed" || rec.Round != 3 || rec.Images != 4 ||
+		rec.Model != "fake-steer" || !strings.Contains(rec.Err, "routing requirements") {
+		t.Fatalf("log %s", buf.String())
+	}
+}
+
+func TestImageCount(t *testing.T) {
+	msgs := []llm.Message{{Role: llm.User, Images: [][]byte{{1}}}, {Role: llm.Tool, ToolResults: []llm.ToolResult{{Images: [][]byte{{1}, {2}}}, {}}}}
+	if n := imageCount(msgs); n != 3 {
+		t.Fatal(n)
 	}
 }
