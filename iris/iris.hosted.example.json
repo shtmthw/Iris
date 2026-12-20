@@ -69,8 +69,8 @@
 
   "llm": {
     "backend": "openrouter",
-    "score_model": "meta/muse-ember-1.1:free",
-    "steer_model": "meta/muse-ember-1.1:free",
+    "score_model": "nvidia/nemotron-3.5-super-vl:free",
+    "steer_model": "nvidia/nemotron-3.5-super-vl:free",
     "score_effort": "low",
     "steer_effort": "medium",
     "topic_model": "",
@@ -80,6 +80,6 @@
     "lead_model": "",
     "lead_effort": "",
     "max_tokens": 16000,
-    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "deny" }
+    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "allow" }
   }
 }
