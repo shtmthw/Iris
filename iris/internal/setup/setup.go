@@ -5,10 +5,12 @@ package setup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/shtmthw/Iris/credits"
 	"github.com/shtmthw/Iris/iris/internal/config"
@@ -32,6 +34,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/sources/pixabay"
 	"github.com/shtmthw/Iris/iris/internal/sources/unsplash"
 	"github.com/shtmthw/Iris/iris/internal/sources/youtube"
+	"github.com/shtmthw/Iris/iris/internal/textx"
 )
 
 // Keys builds the key registry and its loader (KEY-ROUTING.md 4). file
@@ -166,41 +169,87 @@ func LeadYouTube(cfg *config.Config, c *httpx.Client) *youtube.Adapter {
 // the pipeline refuses requests while the backend has no usable key, and
 // accepts them as soon as keys load, with no restart. OpenRouter's model
 // check runs now when a key exists (a failure stops startup), otherwise
-// before the first request after a key loads.
+// before the first request after a key loads. With llm.fallback the result
+// is an *llm.Fallback over both backends; the fallback's own model check
+// never stops startup.
 func Model(ctx context.Context, cfg *config.Config, reg *keys.Registry) (llm.Model, string, error) {
+	return ModelWithLog(ctx, cfg, reg, nil)
+}
+
+// ModelWithLog is Model with a logger for fallback switches.
+func ModelWithLog(ctx context.Context, cfg *config.Config, reg *keys.Registry, log *slog.Logger) (llm.Model, string, error) {
 	l := cfg.LLM
-	svc := keys.Service(l.Backend)
-	wait := timeDur(cfg.Keys.LLMMaxWait)
 	settings := llm.Settings{ScoreModel: l.ScoreModel, SteerModel: l.SteerModel, TopicModel: l.TopicModel, MaxTokens: l.MaxTokens,
 		SteerFallbackModel: l.SteerFallbackModel}
 	if cfg.Leads.Enabled {
 		// Only checked at startup (OpenRouter) when the feature is on.
 		settings.NicheModel, settings.LeadModel = l.NicheModel, l.LeadModel
 	}
-	switch l.Backend {
+	f := l.Fallback
+	retries := 0
+	if f != nil {
+		retries = 1 // the fallback answers sooner than a long backoff
+	}
+	primary, err := backend(ctx, cfg, reg, l.Backend, l.BaseURL, settings, retries, true)
+	if err != nil || f == nil {
+		return primary, "", err
+	}
+	fs := llm.Settings{ScoreModel: f.ScoreModel, SteerModel: f.SteerModel, TopicModel: f.ScoreModel, MaxTokens: l.MaxTokens}
+	if cfg.Leads.Enabled {
+		fs.NicheModel, fs.LeadModel = f.ScoreModel, f.ScoreModel
+	}
+	secondary, err := backend(ctx, cfg, reg, f.Backend, f.BaseURL, fs, 0, false)
+	if err != nil {
+		return nil, "", fmt.Errorf("llm.fallback: %w", err)
+	}
+	psvc, ssvc := keys.Service(l.Backend), keys.Service(f.Backend)
+	fb := &llm.Fallback{Primary: primary, Secondary: secondary,
+		PrimaryReady:   func() bool { return reg.ReadyNow(psvc) },
+		SecondaryReady: func() bool { return reg.ReadyNow(ssvc) }}
+	if log != nil {
+		fb.OnSwitch = func(purpose string, err error) {
+			why := "no " + string(psvc) + " key ready"
+			if err != nil {
+				why = textx.Plain(err.Error(), 200)
+			}
+			log.Info("llm: fallback answers", "purpose", purpose, "to", string(ssvc), "why", why)
+		}
+	}
+	return fb, "", nil
+}
+
+// backend builds one LLM backend. check runs OpenRouter's model check now
+// when a key exists; its failure is returned (Model refuses to start).
+func backend(ctx context.Context, cfg *config.Config, reg *keys.Registry, name, baseURL string, settings llm.Settings, retries int, check bool) (llm.Model, error) {
+	l := cfg.LLM
+	wait := timeDur(cfg.Keys.LLMMaxWait)
+	if retries > 0 {
+		// A primary with a fallback doesn't wait for a cooling key either.
+		wait = time.Second
+	}
+	switch name {
 	case "anthropic":
 		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
 		settings.NicheEffort, settings.LeadEffort = l.NicheEffort, l.LeadEffort
-		return anthropic.New(anthropic.Options{Keys: reg, MaxWait: wait, Settings: settings, BaseURL: l.BaseURL}), "", nil
+		return anthropic.New(anthropic.Options{Keys: reg, MaxWait: wait, Settings: settings, BaseURL: baseURL}), nil
 	case "openrouter":
 		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
 		settings.NicheEffort, settings.LeadEffort = l.NicheEffort, l.LeadEffort
-		c := openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenRouter, BaseURL: l.BaseURL, Keys: reg, MaxWait: wait, Settings: settings,
-			AppTitle: l.OpenRouter.AppTitle, Referer: l.OpenRouter.Referer, DataCollection: l.OpenRouter.DataCollection,
+		c := openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenRouter, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries,
+			Settings: settings, AppTitle: l.OpenRouter.AppTitle, Referer: l.OpenRouter.Referer, DataCollection: l.OpenRouter.DataCollection,
 			ScoreWithThumbnails: cfg.ScoreWithThumbnails})
-		if reg.HasUsable(svc) {
+		if check && reg.HasUsable(keys.Service(name)) {
 			if err := c.Prepare(ctx); err != nil {
-				return nil, "", err // refuse to start
+				return nil, err // refuse to start
 			}
 		}
-		return c, "", nil
+		return c, nil
 	case "openai":
 		settings.ScoreVision, settings.SteerVision = l.ImageInput, l.ImageInput
-		return openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenAI, BaseURL: l.BaseURL, Keys: reg, MaxWait: wait, Settings: settings}), "", nil
+		return openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenAI, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
 	case "deepseek":
-		v := l.SteerModel == "deepseek-flash"
-		settings.SteerVision, settings.ScoreVision = v, l.ScoreModel == "deepseek-flash"
-		return openaicompat.New(openaicompat.Options{Variant: openaicompat.DeepSeek, BaseURL: l.BaseURL, Keys: reg, MaxWait: wait, Settings: settings}), "", nil
+		settings.SteerVision, settings.ScoreVision = settings.SteerModel == "deepseek-flash", settings.ScoreModel == "deepseek-flash"
+		return openaicompat.New(openaicompat.Options{Variant: openaicompat.DeepSeek, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
 	}
-	return nil, "", errors.New("unknown llm backend")
+	return nil, errors.New("unknown llm backend")
 }

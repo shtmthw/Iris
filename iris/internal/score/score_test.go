@@ -85,21 +85,31 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("%+v", sc)
 	}
 	bad := map[string]string{
-		"missing cid":            `{"results":[{"cid":"c01","score":1,"match":"no","reason":"","content_flags":[],"best_chapter":-1}]}`,
-		"duplicate cid":          strings.Replace(good, `"cid":"c02"`, `"cid":"c01"`, 1),
-		"score 101":              strings.Replace(good, `"score":92`, `"score":101`, 1),
-		"fractional":             strings.Replace(good, `"score":92`, `"score":92.5`, 1),
-		"chapter range":          strings.Replace(good, `"best_chapter":1`, `"best_chapter":3`, 1),
-		"chapter on non-youtube": strings.Replace(good, `"content_flags":["identifiable_people","identifiable_people","bogus"],"best_chapter":-1`, `"content_flags":[],"best_chapter":0`, 1),
-		"bad match":              strings.Replace(good, `"match":"yes"`, `"match":"maybe"`, 1),
-		"bad json":               `{"results":[`,
-		"extra field":            strings.Replace(good, `"best_chapter":-1}`, `"best_chapter":-1,"x":1}`, 1),
-		"blank":                  "   ",
-		"missing field":          `{"results":[{"cid":"c01","score":1,"match":"no","reason":"","best_chapter":-1},{"cid":"c02","score":1,"match":"no","reason":"","content_flags":[],"best_chapter":-1}]}`,
+		"missing cid":   `{"results":[{"cid":"c01","score":1,"match":"no","reason":"","content_flags":[],"best_chapter":-1}]}`,
+		"duplicate cid": strings.Replace(good, `"cid":"c02"`, `"cid":"c01"`, 1),
+		"score 101":     strings.Replace(good, `"score":92`, `"score":101`, 1),
+		"fractional":    strings.Replace(good, `"score":92`, `"score":92.5`, 1),
+		"bad match":     strings.Replace(good, `"match":"yes"`, `"match":"maybe"`, 1),
+		"bad json":      `{"results":[`,
+		"extra field":   strings.Replace(good, `"best_chapter":-1}`, `"best_chapter":-1,"x":1}`, 1),
+		"blank":         "   ",
+		"missing field": `{"results":[{"cid":"c01","score":1,"match":"no","reason":"","best_chapter":-1},{"cid":"c02","score":1,"match":"no","reason":"","content_flags":[],"best_chapter":-1}]}`,
 	}
 	for name, text := range bad {
 		if _, err := Validate(sources.Video, text, batch(), nil); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A chapter out of range (a model's 0 for "no chapters") means no
+	// chapter; it no longer fails the batch.
+	for name, text := range map[string]string{
+		"chapter range":          strings.Replace(good, `"best_chapter":1`, `"best_chapter":3`, 1),
+		"chapter on non-youtube": strings.Replace(good, `"content_flags":["identifiable_people","identifiable_people","bogus"],"best_chapter":-1`, `"content_flags":[],"best_chapter":0`, 1),
+		"fractional chapter":     strings.Replace(good, `"best_chapter":1`, `"best_chapter":0.5`, 1),
+	} {
+		sc, err := Validate(sources.Video, text, batch(), nil)
+		if err != nil || sc[0].BestChapter != -1 && sc[1].BestChapter != -1 {
+			t.Errorf("%s: %v %+v", name, err, sc)
 		}
 	}
 	long := strings.Replace(good, "Aerial rice fields.", strings.Repeat("x", 300), 1)

@@ -566,6 +566,18 @@ func (g *Registry) HasUsable(svc Service) bool {
 	return false
 }
 
+// ReadyNow reports whether svc has a key it can use this moment: usable
+// and not cooling down. llm.Fallback uses it to skip a backend whose keys
+// are all rate limited instead of waiting for one.
+func (g *Registry) ReadyNow(svc Service) bool {
+	for _, s := range g.Status(svc) {
+		if s.State == StateInUse || s.State == StateReady {
+			return true
+		}
+	}
+	return false
+}
+
 // Configured returns how many slots of svc hold a key.
 func (g *Registry) Configured(svc Service) int {
 	r := g.ring(svc)

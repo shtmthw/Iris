@@ -282,3 +282,29 @@ func TestFreeModelDataPolicyWarning(t *testing.T) {
 		t.Fatal(w, err)
 	}
 }
+
+func TestFallbackConfig(t *testing.T) {
+	c := roots(t)
+	c.LLM.Backend, c.LLM.BaseURL, c.LLM.ImageInput = "openai", "https://generativelanguage.googleapis.com/v1beta/openai", true
+	c.LLM.ScoreModel, c.LLM.SteerModel = "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"
+	c.LLM.OpenRouter.DataCollection = "allow"
+	c.LLM.Fallback = &LLMFallback{Backend: "openrouter", ScoreModel: "nvidia/nemotron-3.5-super-vl:free", SteerModel: "google/gemma-4-26b-a4b-it:free"}
+	if w, err := c.Validate(); err != nil || len(w) != 0 {
+		t.Fatal(w, err)
+	}
+	for _, bad := range []LLMFallback{
+		{Backend: "openai", ScoreModel: "m", SteerModel: "m"},    // same backend
+		{Backend: "anthropic", ScoreModel: "m", SteerModel: "m"}, // not OpenAI-format
+		{Backend: "openrouter", ScoreModel: "m"},                 // no steer model
+	} {
+		c.LLM.Fallback = &bad
+		if _, err := c.Validate(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	c.LLM.OpenRouter.DataCollection = "deny"
+	c.LLM.Fallback = &LLMFallback{Backend: "openrouter", ScoreModel: "x:free", SteerModel: "x:free"}
+	if w, err := c.Validate(); err != nil || len(w) != 1 || !strings.Contains(w[0], "fallback") {
+		t.Fatal(w, err)
+	}
+}

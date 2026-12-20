@@ -128,7 +128,7 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 			log.Info("source disabled", "source", s.Name, "reason", s.Reason)
 		}
 	}
-	model, modelErr, err := setup.Model(ctx, &cfg, reg)
+	model, modelErr, err := setup.ModelWithLog(ctx, &cfg, reg, log)
 	if err != nil {
 		return fmt.Errorf("LLM startup check: %w", err)
 	}

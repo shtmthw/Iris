@@ -254,7 +254,11 @@ func Validate(mt sources.MediaType, text string, b []sources.Candidate, log *slo
 			nch = min(len(b[i].Chapters), MaxChapters)
 		}
 		if bc != float64(int(bc)) || bc < -1 || int(bc) >= nch {
-			return nil, fmt.Errorf("%s: best_chapter %v out of range", *r.CID, bc)
+			// Lite and free models often answer 0 for a video with no
+			// chapters (live, 2026-12-20). The field only picks where to
+			// cut, so it becomes "no chapter" rather than failing the
+			// batch, which scored every candidate in it 0.
+			bc = -1
 		}
 		flags := []string{}
 		seen := map[string]bool{}

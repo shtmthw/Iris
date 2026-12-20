@@ -36,22 +36,22 @@ func TestKeysLoadedLaterNeedNoRestart(t *testing.T) {
 	}
 }
 
-// Maintenance pauses new requests with its message, even with usable keys.
-func TestMaintenancePausesRequests(t *testing.T) {
+// With llm.fallback, requests are accepted while only the fallback has a
+// key, and the cooling time is the earlier backend's.
+func TestFallbackKeysCount(t *testing.T) {
 	cfg := config.Default()
-	cfg.Maintenance = true
+	cfg.LLM.Backend = "openai"
+	cfg.LLM.Fallback = &config.LLMFallback{Backend: "openrouter", ScoreModel: "m", SteerModel: "m"}
 	reg := keys.NewRegistry(keys.Options{})
-	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"or-key"}}}, keys.Origin{Kind: keys.OriginFile})
 	p := New(Deps{Cfg: &cfg, Model: &fake.Model{}, Keys: reg})
-	if ok, why := p.Available(); ok || why != config.DefaultMaintenanceMessage {
-		t.Fatalf("available=%v %q", ok, why)
+	if ok, _ := p.Available(); ok {
+		t.Fatal("no key at all")
 	}
-	cfg.MaintenanceMessage = "  Back at 9.  "
-	if _, why := p.Available(); why != "Back at 9." {
-		t.Fatalf("%q", why)
-	}
-	cfg.Maintenance = false
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"or-key"}}}, keys.Origin{Kind: keys.OriginFile})
 	if ok, why := p.Available(); !ok {
-		t.Fatalf("still paused: %q", why)
+		t.Fatalf("the fallback's key must do: %q", why)
+	}
+	if !p.LLMCoolingUntil().IsZero() {
+		t.Fatal("the fallback is ready")
 	}
 }

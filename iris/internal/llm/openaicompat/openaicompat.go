@@ -67,9 +67,13 @@ type Options struct {
 	BaseURL string // default per variant; ".../chat/completions" is appended
 	// Keys is the key registry; the variant's ring is used. Key is a
 	// shortcut for a single fixed key (tests, tools).
-	Keys     *keys.Registry
-	Key      string
-	MaxWait  time.Duration // wait when every key is cooling [DEFAULT 60 s]
+	Keys    *keys.Registry
+	Key     string
+	MaxWait time.Duration // wait when every key is cooling [DEFAULT 60 s]
+	// Retries of a 408, 429 or 5xx on the same key: 0 means MaxRetries, a
+	// negative number none. With llm.fallback the primary retries less, as
+	// the fallback answers sooner than a backoff.
+	Retries  int
 	Settings llm.Settings
 
 	// OpenRouter only.
@@ -708,7 +712,11 @@ func (c *Client) chatModel(ctx context.Context, r llm.Request, model string) (ll
 	}
 	svc := c.o.Variant.Service()
 	var lastErr error
-	for attempt := 0; attempt <= MaxRetries; attempt++ {
+	retries := c.o.Retries
+	if retries == 0 {
+		retries = MaxRetries
+	}
+	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
 			wait := time.Second << (attempt - 1)
 			wait += time.Duration(rand.Int64N(int64(wait / 4)))

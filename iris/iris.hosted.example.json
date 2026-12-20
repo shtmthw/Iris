@@ -68,9 +68,11 @@
   },
 
   "llm": {
-    "backend": "openrouter",
-    "score_model": "nvidia/nemotron-3.5-super-vl:free",
-    "steer_model": "nvidia/nemotron-3.5-super-vl:free",
+    "backend": "openai",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "image_input": true,
+    "score_model": "gemini-3.5-flash-lite",
+    "steer_model": "gemini-3.5-flash-lite",
     "score_effort": "low",
     "steer_effort": "medium",
     "topic_model": "",
@@ -80,6 +82,11 @@
     "lead_model": "",
     "lead_effort": "",
     "max_tokens": 16000,
-    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "allow" }
+    "openrouter": { "app_title": "Iris", "referer": "", "data_collection": "allow" },
+    "fallback": {
+      "backend": "openrouter",
+      "score_model": "nvidia/nemotron-3.5-super-vl:free",
+      "steer_model": "google/gemma-4-26b-a4b-it:free"
+    }
   }
 }

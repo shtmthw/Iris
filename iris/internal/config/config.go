@@ -84,6 +84,22 @@ type LLM struct {
 	// For OpenAI (no capability endpoint is used): whether the configured
 	// models take images. Steering needs it.
 	ImageInput bool `json:"image_input,omitempty"`
+	// Fallback is a second backend that answers whenever this one fails
+	// (overloaded, rate limited, refused) or has no key ready, so a free
+	// tier's limits don't stop or slow a request. Nil means none [DEFAULT].
+	Fallback *LLMFallback `json:"fallback,omitempty"`
+}
+
+// LLMFallback is the second backend (llm.fallback). It must be an
+// OpenAI-format backend other than llm.backend, so the two use different
+// keys. Its OpenRouter settings are llm.openrouter's, and with the openai
+// backend llm.image_input covers its models too.
+type LLMFallback struct {
+	Backend string `json:"backend"` // "openrouter" | "openai" | "deepseek"
+	BaseURL string `json:"base_url,omitempty"`
+	// ScoreModel also finds topics and niches and scores leads.
+	ScoreModel string `json:"score_model"`
+	SteerModel string `json:"steer_model"`
 }
 
 // ClipcutOptions are the clipcut settings the JSON file may override.
@@ -176,10 +192,6 @@ type Keys struct {
 	ServerToken string `json:"server_token,omitempty"`
 }
 
-// DefaultMaintenanceMessage is shown while Maintenance is on and
-// MaintenanceMessage is empty.
-const DefaultMaintenanceMessage = "Clip finding is under maintenance. The AI model providers Iris relies on are having outages right now, and new requests are paused until they recover."
-
 // Caps are the whole server's daily limits (HOSTING.md 2.3), counted per
 // UTC day. 0 = no cap, which is every local install's default.
 type Caps struct {
@@ -235,12 +247,6 @@ type Config struct {
 	PageSize                 int                            `json:"page_size"`
 	CommonsFiletypeKeyword   bool                           `json:"commons_filetype_keyword"`
 	Form                     FormDefaults                   `json:"form"`
-
-	// Maintenance pauses new requests and shows MaintenanceMessage (or
-	// DefaultMaintenanceMessage) where the request form is. Running requests
-	// finish [DEFAULT false].
-	Maintenance        bool   `json:"maintenance"`
-	MaintenanceMessage string `json:"maintenance_message"`
 
 	MaxConcurrentRequests int     `json:"max_concurrent_requests"`
 	MaxSourceDuration     float64 `json:"max_source_duration"`
@@ -461,6 +467,26 @@ func (c *Config) Validate() (warnings []string, err error) {
 				warnings = append(warnings, "llm: "+m+" is a free OpenRouter model and openrouter.data_collection is deny; OpenRouter may refuse every call (HTTP 404, data policy). Set it to allow, or use a paid model")
 				break
 			}
+		}
+	}
+	if f := c.LLM.Fallback; f != nil {
+		switch f.Backend {
+		case "openrouter", "openai", "deepseek":
+		default:
+			problems = append(problems, fmt.Sprintf("llm.fallback.backend %q: use openrouter, openai or deepseek", f.Backend))
+		}
+		if f.Backend == c.LLM.Backend {
+			problems = append(problems, "llm.fallback.backend must differ from llm.backend (the fallback uses its own keys)")
+		}
+		if f.ScoreModel == "" || f.SteerModel == "" {
+			problems = append(problems, "llm.fallback needs score_model and steer_model")
+		}
+		if f.Backend == "openai" && !c.LLM.ImageInput {
+			problems = append(problems, "llm: set image_input true once you have checked the fallback's openai models take images; steering needs it")
+		}
+		if f.Backend == "openrouter" && c.LLM.OpenRouter.DataCollection == "deny" &&
+			(strings.HasSuffix(f.ScoreModel, ":free") || strings.HasSuffix(f.SteerModel, ":free")) {
+			warnings = append(warnings, "llm.fallback uses a free OpenRouter model and openrouter.data_collection is deny; OpenRouter may refuse every call (HTTP 404, data policy). Set it to allow, or use a paid model")
 		}
 	}
 	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {

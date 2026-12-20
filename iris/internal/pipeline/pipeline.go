@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -186,12 +185,6 @@ func (p *Pipeline) Keys() *keys.Registry { return p.d.Keys }
 
 // Available reports whether new requests are accepted, and why not.
 func (p *Pipeline) Available() (bool, string) {
-	if p.d.Cfg != nil && p.d.Cfg.Maintenance {
-		if msg := strings.TrimSpace(p.d.Cfg.MaintenanceMessage); msg != "" {
-			return false, msg
-		}
-		return false, config.DefaultMaintenanceMessage
-	}
 	if p.d.Model == nil {
 		msg := p.d.ModelErr
 		if msg == "" {
@@ -201,6 +194,9 @@ func (p *Pipeline) Available() (bool, string) {
 	}
 	if p.d.Keys != nil {
 		svc := keys.Service(p.d.Cfg.LLM.Backend)
+		if f := p.d.Cfg.LLM.Fallback; f != nil && p.d.Keys.HasUsable(keys.Service(f.Backend)) {
+			return true, "" // the fallback answers while the primary has no key
+		}
 		if keys.Known(svc) && !p.d.Keys.HasUsable(svc) {
 			if p.d.Keys.Configured(svc) == 0 {
 				return false, fmt.Sprintf("No %s API key yet. Fill in the keys file or set keys.server_url; new requests are accepted as soon as a key loads, with no restart.", keys.Display[svc])
@@ -216,11 +212,23 @@ func (p *Pipeline) Available() (bool, string) {
 // one (keys.llm_max_wait); otherwise the zero time. Available stays true
 // then (the keys come back by themselves), but a search-all run uses this
 // to hold its next batch rather than queue requests that would fail.
+// With llm.fallback it is the earlier of the two backends' times: the zero time while
+// either has a key.
 func (p *Pipeline) LLMCoolingUntil() time.Time {
 	if p.d.Keys == nil {
 		return time.Time{}
 	}
-	svc := keys.Service(p.d.Cfg.LLM.Backend)
+	t := p.coolingUntil(keys.Service(p.d.Cfg.LLM.Backend))
+	if f := p.d.Cfg.LLM.Fallback; f != nil && !t.IsZero() {
+		ft := p.coolingUntil(keys.Service(f.Backend))
+		if ft.IsZero() || ft.Before(t) {
+			t = ft
+		}
+	}
+	return t
+}
+
+func (p *Pipeline) coolingUntil(svc keys.Service) time.Time {
 	if !keys.Known(svc) {
 		return time.Time{}
 	}
