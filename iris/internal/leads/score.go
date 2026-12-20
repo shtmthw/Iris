@@ -137,7 +137,7 @@ func contactLike(s string) bool {
 // and reason plain and capped, and contact-like text blanked. blanked
 // counts the fields blanked.
 func ValidateScores(text string, n int, niche string) (scores []Score, blanked int, err error) {
-	text = strings.TrimSpace(text)
+	text = unfence(text)
 	if text == "" {
 		return nil, 0, errors.New("empty reply")
 	}
@@ -198,6 +198,20 @@ func ValidateScores(text string, n int, niche string) (scores []Score, blanked i
 	return scores, blanked, nil
 }
 
+// unfence trims an answer and removes a Markdown code fence around it
+// (```json ... ```), which some models add even under a JSON schema.
+func unfence(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "```") || !strings.HasSuffix(text, "```") || len(text) < 6 {
+		return text
+	}
+	body := strings.TrimSuffix(text[3:], "```")
+	if nl := strings.IndexByte(body, '\n'); nl >= 0 && !strings.ContainsAny(body[:nl], "{[") {
+		body = body[nl+1:] // the info string, such as "json"
+	}
+	return strings.TrimSpace(body)
+}
+
 func cutWords(s string, n int) string {
 	w := strings.Fields(s)
 	if len(w) > n {
@@ -213,8 +227,11 @@ type Scorer struct {
 }
 
 // ScoreBatch scores one batch against a niche, retrying an unusable answer
-// once. A fatal or rate-limit error is returned as it is; after two
-// unusable answers it returns ErrUnscored.
+// or a failed call once. A fatal or rate-limit error is returned as it is.
+// After two failures it returns an error that wraps ErrUnscored and the
+// last failure, so a provider's *llm.Error (model not found, a data
+// policy refusal, a 5xx) reaches the run's note instead of passing as an
+// unusable answer.
 func (sc *Scorer) ScoreBatch(ctx context.Context, n Niche, batch []ScoreInput) ([]Score, int, error) {
 	sys, err := LeadsSystem()
 	if err != nil {
@@ -245,10 +262,10 @@ func (sc *Scorer) ScoreBatch(ctx context.Context, n Niche, batch []ScoreInput) (
 		}
 		last = err
 	}
-	return nil, 0, fmt.Errorf("%w: %v", ErrUnscored, last)
+	return nil, 0, fmt.Errorf("%w: %w", ErrUnscored, last)
 }
 
-// ErrUnscored: a batch's answers were unusable twice.
+// ErrUnscored: a batch failed twice, with unusable answers or failed calls.
 var ErrUnscored = errors.New("lead batch not scored")
 
 // runeLen is the rune count of s.

@@ -56,6 +56,14 @@ type Lead struct {
 	FirstSeenAt       time.Time `json:"first_seen_at"`
 }
 
+// Scored reports whether the lead step has scored the lead. An unscored
+// lead's Fit is 0 and means nothing; it is scored on its next run. Leads
+// stored before 2026-12-20 marked a failed batch with the scored niche set,
+// so the reason is checked too.
+func (l Lead) Scored() bool {
+	return l.ScoredNiche != "" && !(l.Fit == 0 && l.Reason == NotScoredReason)
+}
+
 // AboutURL is the channel's About page, opened by hand for "View email
 // address". It is derived, never stored.
 func AboutURL(channelID string) string {

@@ -448,6 +448,7 @@ export interface LeadRow {
   About: string
   Groups: { Kind: string; Name: string; Links: LeadLink[] | null; More: LeadLink[] | null }[] | null
   Class: 'email' | 'links' | 'nothing' | string
+  Scored: boolean
   Shown: { Name: string; URL: string; Text: string }[] | null
   Hidden: number
 }

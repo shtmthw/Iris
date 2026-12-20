@@ -63,7 +63,7 @@
 </dialog>
 {{define "lead-card"}}<article class="lc" data-contact="{{.Class}}">
   <div class="lc-top">
-    <p class="lc-fit" title="How well the channel fits the niche, 0 to 100"><b>{{.Fit}}</b><small>fit</small></p>
+    {{if .Scored}}<p class="lc-fit" title="How well the channel fits the niche, 0 to 100"><b>{{.Fit}}</b><small>fit</small></p>{{else}}<p class="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it."><b>–</b><small>not scored</small></p>{{end}}
     <div class="lc-name">
       <h3><a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="{{.Title}}">{{.Title}}</a></h3>
       <p class="muted">{{with .CustomURL}}{{.}} · {{end}}{{subs .SubscribersHidden .Subscribers}}{{with .Country}} · {{.}}{{end}}</p>

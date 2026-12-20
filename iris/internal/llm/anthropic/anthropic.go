@@ -399,7 +399,13 @@ func mapError(err error) error {
 		if status == 408 || status == 429 || status >= 500 {
 			return &llm.Error{Code: llm.CodeUnavailable, Status: status, Message: "backend unavailable"}
 		}
-		return &llm.Error{Code: llm.CodeProvider, Status: status, Message: textx.Plain(http.StatusText(status), 100)}
+		// The API's own words (such as "model: not found"), as the
+		// OpenAI-format adapter keeps them; the status text otherwise.
+		msg := textx.Plain(apiErr.Message, 240)
+		if msg == "" {
+			msg = textx.Plain(http.StatusText(status), 100)
+		}
+		return &llm.Error{Code: llm.CodeProvider, Status: status, Message: msg}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return &llm.Error{Code: llm.CodeUnavailable, Message: "request timed out"}

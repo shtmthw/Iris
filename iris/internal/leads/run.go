@@ -148,6 +148,9 @@ type WorkChannel struct {
 	Input      *ScoreInput `json:"input,omitempty"`
 	Contacts   *Contacts   `json:"contacts,omitempty"`
 	Score      *Score      `json:"score,omitempty"`
+	// Unscored: the lead step failed for this channel. It merges with no
+	// score, so the lead shows as not scored and its next run scores it.
+	Unscored bool `json:"unscored,omitempty"`
 }
 
 // Work is work.json.
@@ -1010,7 +1013,7 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 			continue
 		}
 		c.Stage, c.Reused = stageQualified, true
-		c.NeedsScore = l.ScoredNiche == ""
+		c.NeedsScore = !l.Scored()
 		if c.NeedsScore {
 			ups := make([]ScoreUpload, 0, len(l.RecentTitles))
 			for _, t := range l.RecentTitles {
@@ -1192,7 +1195,7 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 	byNiche := map[int][]int{}
 	var order []int
 	for i, c := range w.Channels {
-		if c.Stage != stageQualified || !c.NeedsScore || c.Score != nil || c.Input == nil {
+		if c.Stage != stageQualified || !c.NeedsScore || c.Score != nil || c.Unscored || c.Input == nil {
 			continue
 		}
 		if _, ok := byNiche[c.Niche]; !ok {
@@ -1255,10 +1258,10 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 		}
 		wg.Wait()
 		var retry []scoreBatch
-		var fatal error
+		var fatal, stopAll error
+		stopN := 0
 		for k, b := range round {
 			rs := res[k]
-			label := r.Niches[b.niche].Label
 			switch {
 			case rs.err == nil:
 				for j, i := range b.idx {
@@ -1274,32 +1277,45 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 				return errStop
 			case isRateLimited(rs.err):
 				retry = append(retry, b)
-			case errors.Is(rs.err, ErrUnscored):
+			case errors.Is(rs.err, ErrUnscored) || !isLLMError(rs.err):
+				// Unusable answers or failed calls, twice. The channels stay
+				// unscored (not fit 0) and the note says why.
 				s.log.Warn("lead batch not scored", "run", r.ID, "channels", len(b.idx), "err", rs.err)
 				for _, i := range b.idx {
-					w.Channels[i].Score = &Score{Fit: 0, Reason: NotScoredReason, Niche: label}
+					w.Channels[i].Unscored = true
 				}
 				done += len(b.idx)
-				addNote(r, request.Notef(request.Warn, request.CodeLeadScoreFailed, "The AI's answer about %d %s was unusable twice; they were not scored.", len(b.idx), plural(len(b.idx), "channel", "channels")))
-			default:
-				var le *llm.Error
-				if errors.As(rs.err, &le) || llm.FromKeys(rs.err) != nil {
-					if fatal == nil {
-						fatal = rs.err
-						if fk := llm.FromKeys(rs.err); fk != nil {
-							fatal = fk
-						}
+				if configError(rs.err) {
+					// One note for every channel this stops, below.
+					stopN += len(b.idx)
+					if stopAll == nil {
+						stopAll = rs.err
 					}
 					continue
 				}
-				// Unexpected: treat as unusable.
-				s.log.Warn("lead batch failed", "run", r.ID, "err", rs.err)
-				for _, i := range b.idx {
-					w.Channels[i].Score = &Score{Fit: 0, Reason: NotScoredReason, Niche: label}
+				addNote(r, unscoredNote(len(b.idx), rs.err))
+			default:
+				if fatal == nil {
+					fatal = rs.err
+					if fk := llm.FromKeys(rs.err); fk != nil {
+						fatal = fk
+					}
 				}
-				done += len(b.idx)
-				addNote(r, request.Notef(request.Warn, request.CodeLeadScoreFailed, "%d %s could not be scored.", len(b.idx), plural(len(b.idx), "channel", "channels")))
 			}
+		}
+		if stopAll != nil {
+			// The provider refuses every call the same way (model not
+			// found, a data policy, a bad parameter): the other batches
+			// would only fail too.
+			for _, b := range append(retry, todo...) {
+				for _, i := range b.idx {
+					w.Channels[i].Unscored = true
+				}
+				stopN += len(b.idx)
+				done += len(b.idx)
+			}
+			retry, todo = nil, nil
+			addNote(r, unscoredNote(stopN, stopAll))
 		}
 		r.Progress = Progress{Done: done, Total: total}
 		s.saveWork(r.ID, w)
@@ -1327,6 +1343,47 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 		}
 	}
 	return nil
+}
+
+func isLLMError(err error) bool {
+	var le *llm.Error
+	return errors.As(err, &le) || llm.FromKeys(err) != nil
+}
+
+// configError reports a provider error that every call would get again: a
+// 4xx other than a timeout or a rate limit.
+func configError(err error) bool {
+	var le *llm.Error
+	return errors.As(err, &le) && le.Code == llm.CodeProvider && le.Status >= 400 && le.Status < 500 && le.Status != 408 && le.Status != 429
+}
+
+// unscoredNote says how many channels were not scored and why, with the
+// provider's own words when it gave any.
+func unscoredNote(n int, err error) request.Note {
+	what := fmt.Sprintf("%d %s", n, plural(n, "channel was", "channels were"))
+	var le *llm.Error
+	if errors.As(err, &le) {
+		return request.Notef(request.Warn, request.CodeLeadScoreFailed, "%s not scored: %s", what, scoreFailText(le))
+	}
+	if errors.Is(err, ErrUnscored) {
+		return request.Notef(request.Warn, request.CodeLeadScoreFailed, "%s not scored: the AI's answer was unusable twice.", what)
+	}
+	return request.Notef(request.Warn, request.CodeLeadScoreFailed, "%s not scored.", what)
+}
+
+// scoreFailText is a provider error as a lead run's note shows it.
+func scoreFailText(le *llm.Error) string {
+	switch le.Code {
+	case llm.CodeBadResponse:
+		return "the AI model's response could not be read."
+	case llm.CodeUnavailable:
+		return "the AI model was unavailable (" + textx.Plain(le.Message, 200) + ")."
+	}
+	msg := textx.Plain(le.Message, 240)
+	if le.Status != 0 {
+		return fmt.Sprintf("the AI provider refused the request (HTTP %d): %s", le.Status, msg)
+	}
+	return "the AI provider failed: " + msg
 }
 
 func isRateLimited(err error) bool {

@@ -51,10 +51,17 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
   return (
     <InView as="article" className="lc" delay={Math.min(i, 8) * 0.04}>
       <div className="lc-top">
-        <p className="lc-fit" title="How well the channel fits the niche, 0 to 100">
-          <b>{r.fit}</b>
-          <small>fit</small>
-        </p>
+        {r.Scored ? (
+          <p className="lc-fit" title="How well the channel fits the niche, 0 to 100">
+            <b>{r.fit}</b>
+            <small>fit</small>
+          </p>
+        ) : (
+          <p className="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it.">
+            <b>–</b>
+            <small>not scored</small>
+          </p>
+        )}
         <div className="lc-name">
           <h3>
             {safeHref(r.URL) ? (

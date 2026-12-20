@@ -175,6 +175,16 @@ func TestRefusalAndErrors(t *testing.T) {
 	}
 }
 
+// A 4xx keeps the API's own message, so a lead run's note can say why.
+func TestProviderErrorKeepsMessage(t *testing.T) {
+	srv, _ := server(t, "STATUS 404")
+	_, err := client(srv.URL).Chat(context.Background(), llm.Request{Purpose: llm.PurposeLeads, Messages: []llm.Message{{Role: llm.User, Text: "x"}}})
+	var le *llm.Error
+	if !asErr(err, &le) || le.Code != llm.CodeProvider || le.Status != 404 || le.Message != "no" {
+		t.Fatal(err)
+	}
+}
+
 func asErr(err error, le **llm.Error) bool {
 	e, ok := err.(*llm.Error)
 	*le = e

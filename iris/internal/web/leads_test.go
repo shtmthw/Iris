@@ -137,7 +137,7 @@ func (e *leadEnv) seed(t *testing.T) {
 			FoundBy: []leads.FoundBy{{RunID: e.runID, Niche: "history " + evil, Query: "q"}},
 			Score:   &leads.Score{Fit: 90, Style: "docs " + evil, Reason: "Reason " + evil, Niche: "history"}, Contacts: &evilContacts},
 		{ChannelID: goodCh, Meta: &leads.Meta{Title: "Good", FetchedAt: now}, FoundBy: []leads.FoundBy{{RunID: e.runID, Niche: "history", Query: "q"}},
-			Score: &leads.Score{Fit: 20}, Contacts: &goodContacts},
+			Score: &leads.Score{Fit: 20, Niche: "history"}, Contacts: &goodContacts},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -442,5 +442,17 @@ func TestLeadSearchForMore(t *testing.T) {
 	}
 	if w := send(e.h, "POST", "/api/leads/runs/"+e.runID+"/more", "application/json", nil, origin); w.Code != 409 || !strings.Contains(w.Body.String(), "no more results") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+// An unscored lead's fit is unknown, not low: the min-fit filter keeps it,
+// and its card shows a dash.
+func TestUnscoredLeadNotHiddenByFit(t *testing.T) {
+	f := ParseLeadFilter(url.Values{}, 50)
+	if !f.Match(leads.Lead{Fit: 0, Reason: leads.NotScoredReason}) || f.Match(leads.Lead{Fit: 20, ScoredNiche: "x"}) {
+		t.Fatal("filter")
+	}
+	if rowOf(leads.Lead{Reason: leads.NotScoredReason}).Scored || !rowOf(leads.Lead{Fit: 0, ScoredNiche: "x", Reason: "Unrelated."}).Scored {
+		t.Fatal("row")
 	}
 }

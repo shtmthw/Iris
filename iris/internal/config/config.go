@@ -453,6 +453,16 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if c.LLM.SteerFallbackModel != "" && c.LLM.Backend == "anthropic" {
 		problems = append(problems, "llm: steer_fallback_model works with the openrouter, openai and deepseek backends, not anthropic")
 	}
+	if c.LLM.Backend == "openrouter" && c.LLM.OpenRouter.DataCollection == "deny" {
+		// Checked live 2026-12-20: with deny, a free model answered every
+		// call HTTP 404 "No endpoints found matching your data policy".
+		for _, m := range []string{c.LLM.ScoreModel, c.LLM.SteerModel, c.LLM.TopicModel, c.LLM.NicheModel, c.LLM.LeadModel} {
+			if strings.HasSuffix(m, ":free") {
+				warnings = append(warnings, "llm: "+m+" is a free OpenRouter model and openrouter.data_collection is deny; OpenRouter may refuse every call (HTTP 404, data policy). Set it to allow, or use a paid model")
+				break
+			}
+		}
+	}
 	if c.LLM.Backend == "deepseek" && c.LLM.SteerModel != "deepseek-flash" {
 		warnings = append(warnings, "llm: deepseek steering model "+c.LLM.SteerModel+" may not accept images")
 	}

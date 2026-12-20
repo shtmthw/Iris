@@ -2268,6 +2268,14 @@ a.run:hover .open .arr {
   font-weight: 650;
   letter-spacing: -0.03em;
 }
+.lc-fit.lc-unscored {
+  background: transparent;
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.lc-unscored small {
+  font-size: 8px;
+}
 .lc-fit small {
   font-size: 10px;
   font-weight: 600;

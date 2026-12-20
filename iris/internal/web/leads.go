@@ -96,6 +96,9 @@ type leadRow struct {
 	URL, About string
 	Groups     []linkGroup
 	Class      string // email, links or nothing
+	// Scored is false when the lead step has not scored the lead: its fit
+	// shows as a dash, not 0.
+	Scored bool
 	// Shown are the links a card has room for; Hidden counts the emails
 	// and links only Show all lists.
 	Shown  []shownLink
@@ -142,7 +145,7 @@ func subsWords(hidden bool, n int64) string {
 }
 
 func rowOf(l leads.Lead) leadRow {
-	r := leadRow{Lead: l, URL: leads.ChannelURL(l.ChannelID), About: leads.AboutURL(l.ChannelID), Class: l.ContactClass()}
+	r := leadRow{Lead: l, URL: leads.ChannelURL(l.ChannelID), About: leads.AboutURL(l.ChannelID), Class: l.ContactClass(), Scored: l.Scored()}
 	for _, k := range linkOrder {
 		var g []leads.Link
 		for _, ln := range l.Links {
@@ -606,7 +609,7 @@ func (f LeadFilter) Match(l leads.Lead) bool {
 			return false
 		}
 	}
-	if l.Fit < f.MinFit {
+	if l.Scored() && l.Fit < f.MinFit { // an unscored lead's fit is unknown, not low
 		return false
 	}
 	if f.Name != "" && !strings.Contains(strings.ToLower(l.Title+" "+l.CustomURL), f.Name) {

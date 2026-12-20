@@ -269,3 +269,16 @@ func TestSteerFallbackModel(t *testing.T) {
 		t.Fatal(err, got.LLM.SteerFallbackModel)
 	}
 }
+
+func TestFreeModelDataPolicyWarning(t *testing.T) {
+	c := roots(t)
+	c.LLM.ScoreModel, c.LLM.SteerModel = "vendor/model:free", "vendor/model:free"
+	w, err := c.Validate()
+	if err != nil || len(w) != 1 || !strings.Contains(w[0], "data_collection is deny") {
+		t.Fatal(w, err)
+	}
+	c.LLM.OpenRouter.DataCollection = "allow"
+	if w, err := c.Validate(); err != nil || len(w) != 0 {
+		t.Fatal(w, err)
+	}
+}
