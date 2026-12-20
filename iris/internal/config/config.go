@@ -176,6 +176,10 @@ type Keys struct {
 	ServerToken string `json:"server_token,omitempty"`
 }
 
+// DefaultMaintenanceMessage is shown while Maintenance is on and
+// MaintenanceMessage is empty.
+const DefaultMaintenanceMessage = "Clip finding is under maintenance. The AI model providers Iris relies on are having outages right now, and new requests are paused until they recover."
+
 // Caps are the whole server's daily limits (HOSTING.md 2.3), counted per
 // UTC day. 0 = no cap, which is every local install's default.
 type Caps struct {
@@ -231,6 +235,12 @@ type Config struct {
 	PageSize                 int                            `json:"page_size"`
 	CommonsFiletypeKeyword   bool                           `json:"commons_filetype_keyword"`
 	Form                     FormDefaults                   `json:"form"`
+
+	// Maintenance pauses new requests and shows MaintenanceMessage (or
+	// DefaultMaintenanceMessage) where the request form is. Running requests
+	// finish [DEFAULT false].
+	Maintenance        bool   `json:"maintenance"`
+	MaintenanceMessage string `json:"maintenance_message"`
 
 	MaxConcurrentRequests int     `json:"max_concurrent_requests"`
 	MaxSourceDuration     float64 `json:"max_source_duration"`

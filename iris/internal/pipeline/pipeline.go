@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -185,6 +186,12 @@ func (p *Pipeline) Keys() *keys.Registry { return p.d.Keys }
 
 // Available reports whether new requests are accepted, and why not.
 func (p *Pipeline) Available() (bool, string) {
+	if p.d.Cfg != nil && p.d.Cfg.Maintenance {
+		if msg := strings.TrimSpace(p.d.Cfg.MaintenanceMessage); msg != "" {
+			return false, msg
+		}
+		return false, config.DefaultMaintenanceMessage
+	}
 	if p.d.Model == nil {
 		msg := p.d.ModelErr
 		if msg == "" {

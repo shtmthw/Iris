@@ -35,3 +35,23 @@ func TestKeysLoadedLaterNeedNoRestart(t *testing.T) {
 		t.Fatalf("Pexels not enabled after its key loaded: %+v", s)
 	}
 }
+
+// Maintenance pauses new requests with its message, even with usable keys.
+func TestMaintenancePausesRequests(t *testing.T) {
+	cfg := config.Default()
+	cfg.Maintenance = true
+	reg := keys.NewRegistry(keys.Options{})
+	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenRouter: {"or-key"}}}, keys.Origin{Kind: keys.OriginFile})
+	p := New(Deps{Cfg: &cfg, Model: &fake.Model{}, Keys: reg})
+	if ok, why := p.Available(); ok || why != config.DefaultMaintenanceMessage {
+		t.Fatalf("available=%v %q", ok, why)
+	}
+	cfg.MaintenanceMessage = "  Back at 9.  "
+	if _, why := p.Available(); why != "Back at 9." {
+		t.Fatalf("%q", why)
+	}
+	cfg.Maintenance = false
+	if ok, why := p.Available(); !ok {
+		t.Fatalf("still paused: %q", why)
+	}
+}
