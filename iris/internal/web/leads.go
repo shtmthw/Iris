@@ -244,6 +244,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
 	data["Files"] = s.leads.NicheFiles()
 	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
+	data["AnyChannels"], data["AnyChannelsMax"] = leads.DefaultAnyChannels, leads.MaxAnyChannels
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
 	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
@@ -305,7 +306,8 @@ func (s *Server) leadRunData(run leads.Run) map[string]any {
 	data := s.leadCommon()
 	data["R"], data["Batches"], data["Total"], data["Classes"], data["Terminal"] = leadRunViews1(run), batches, total, classes, run.State.Terminal()
 	data["MoreCalls"] = calls
-	data["CanMore"] = run.State == leads.Done && calls > 0 && !s.leads.Running(run.ID)
+	data["MorePending"] = min(run.Pending, run.MaxChannels) // read by the next Search for more, with no search call
+	data["CanMore"] = run.State == leads.Done && (calls > 0 || run.Pending > 0) && !s.leads.Running(run.ID)
 	data["Route"] = leadRoute(run)
 	data["Dropped"] = droppedWords(run.Counts.Dropped)
 	data["Notes"] = mergeNotes(run.Notes)
@@ -400,17 +402,19 @@ func (s *Server) nicheData(id string) (map[string]any, bool) {
 	return data, true
 }
 
-// nicheCheckTimeout keeps the niche check under Cloudflare's 100 s limit
-// for a response.
-const nicheCheckTimeout = 80 * time.Second
+// nicheCheckTimeout is how long a run's start waits for the niche check,
+// which only informs.
+const nicheCheckTimeout = 30 * time.Second
 
-// leadRunStart is POST /api/leads/runs. Typed niches must be in the
-// agency's niches, or nothing is searched.
+// leadRunStart is POST /api/leads/runs. Typed niches outside the agency's
+// are searched too; the answer names them (out_of_niche) so the page can
+// tell the person, or says that they weren't checked (niche_unchecked).
 func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Niches      []leads.Niche `json:"niches"`
 		NicheFileID string        `json:"niche_file_id"`
-		Any         bool          `json:"any"` // Search any: every niche, nothing typed
+		Any         bool          `json:"any"`          // Search any: every niche, nothing typed
+		MaxChannels *int          `json:"max_channels"` // with any: the most channels to read; absent = the default
 	}
 	if err := decodeStrict(r, &body); err != nil {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
@@ -420,6 +424,10 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"niche_file_id": "Unknown niche file."})
 		return
 	}
+	if !body.Any && body.MaxChannels != nil {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "Only Search any takes a number of channels."})
+		return
+	}
 	if body.Any && (len(body.Niches) > 0 || body.NicheFileID != "") {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "Search any takes no niches."})
 		return
@@ -427,23 +435,42 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.takeCap(w, caps.LeadRuns) {
 		return
 	}
-	var id string
-	ns, ferrs, err := leads.AnyNiches(), request.FieldErrors(nil), error(nil)
-	if !body.Any {
+	var (
+		id    string
+		ferrs request.FieldErrors
+		err   error
+	)
+	res := map[string]any{}
+	if body.Any {
+		n := leads.DefaultAnyChannels
+		if body.MaxChannels != nil {
+			n = *body.MaxChannels
+		}
+		id, ferrs, err = s.leads.StartAny(n)
+		if m := ferrs["niches"]; m != "" { // its niches aren't typed: max_niches_per_run is under 7
+			ferrs = request.FieldErrors{"form": m}
+		}
+	} else {
+		var ns []leads.Niche
+		var ck leads.NicheCheck
 		ctx, cancel := context.WithTimeout(r.Context(), nicheCheckTimeout)
-		ns, ferrs, err = s.leads.CheckNiches(ctx, body.Niches)
+		ns, ck, ferrs = s.leads.CheckNiches(ctx, body.Niches)
 		cancel()
-	}
-	if err == nil && ferrs == nil {
-		id, ferrs, err = s.leads.StartRun(ns, body.NicheFileID)
-	}
-	if body.Any && ferrs != nil { // its niches aren't typed: max_niches_per_run is under 7
-		ferrs = request.FieldErrors{"form": ferrs["niches"]}
+		if r.Context().Err() != nil { // the person left: don't start it
+			s.p.Caps().Return(caps.LeadRuns)
+			return
+		}
+		if ferrs == nil {
+			id, ferrs, err = s.leads.StartRun(ns, body.NicheFileID)
+		}
+		if len(ck.Outside) > 0 {
+			res["out_of_niche"] = ck.Outside
+		}
+		if ck.Unchecked {
+			res["niche_unchecked"] = true
+		}
 	}
 	switch {
-	case errors.Is(err, leads.ErrUnavailable):
-		s.p.Caps().Return(caps.LeadRuns)
-		s.leadErr(w, r, err)
 	case err != nil:
 		s.p.Caps().Return(caps.LeadRuns)
 		s.log.Error("leads: run start failed", "err", err)
@@ -453,7 +480,8 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, ferrs)
 	default:
 		auditID(r, id)
-		writeJSON(w, http.StatusCreated, map[string]string{"run_id": id})
+		res["run_id"] = id
+		writeJSON(w, http.StatusCreated, res)
 	}
 }
 

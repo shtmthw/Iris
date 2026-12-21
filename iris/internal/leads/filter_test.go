@@ -45,15 +45,24 @@ func TestVerdictEveryCombination(t *testing.T) {
 		} else if count(v[:5], Yes) == 5 && count(v[5:], Yes) >= 2 {
 			want = VerdictMatch
 		}
-		got, un := c.Verdict("Food", []string{"Food"})
+		got, un := c.Verdict("Food", 0, []string{"Food"})
 		if got != want || (got == VerdictUnsure) != (len(un) > 0) {
 			t.Fatalf("%v: %s %v, want %s", v, got, un, want)
 		}
-		if g, _ := c.Verdict("Food", []string{"Nature"}); g != VerdictReject {
+		if g, _ := c.Verdict("Food", 100, []string{"Nature"}); g != VerdictReject {
 			t.Fatal("another niche than the one searched")
 		}
-		if g, _ := c.Verdict("", []string{"Food", ""}); g != VerdictReject {
+		if g, _ := c.Verdict("", 100, []string{"Food", ""}); g != VerdictReject {
 			t.Fatal("no niche")
+		}
+		// A topic outside the niches: any kind, if the channel fits it.
+		for _, kind := range []string{"", "Nature"} {
+			if g, _ := c.Verdict(kind, 50, []string{KindOther}); g != want {
+				t.Fatalf("outside, %v: %s, want %s", v, g, want)
+			}
+			if g, _ := c.Verdict(kind, 49, []string{KindOther}); g != VerdictReject {
+				t.Fatal("a channel that isn't about the topic")
+			}
 		}
 		n++
 	}
@@ -229,9 +238,9 @@ func (e *env) check(labels ...string) []Niche {
 	for _, l := range labels {
 		in = append(in, Niche{Label: l, Queries: []string{l}})
 	}
-	ns, ferrs, err := e.svc.CheckNiches(context.Background(), in)
-	if err != nil || ferrs != nil {
-		e.t.Fatal(ferrs, err)
+	ns, _, ferrs := e.svc.CheckNiches(context.Background(), in)
+	if ferrs != nil {
+		e.t.Fatal(ferrs)
 	}
 	return ns
 }
@@ -384,16 +393,16 @@ func TestCheckNiches(t *testing.T) {
 		}
 		return
 	}
-	ns, ferrs, err := e.svc.CheckNiches(context.Background(), in("Plane", "corolla", "crypto"))
-	if err != nil || ns != nil || !strings.HasPrefix(ferrs["niches"], "“Plane”, “crypto” are outside your niches") {
-		t.Fatal(ns, ferrs, err)
+	ns, ck, ferrs := e.svc.CheckNiches(context.Background(), in("Plane", "corolla", "crypto"))
+	if ferrs != nil || ck.Unchecked || !slices.Equal(ck.Outside, []string{"Plane", "crypto"}) || ns[0].Kind != KindOther || ns[1].Kind != "Car and vehicle" || ns[2].Kind != KindOther {
+		t.Fatalf("%+v %+v %v", ns, ck, ferrs)
 	}
 	calls := len(e.m.Calls())
-	if _, ferrs, _ := e.svc.CheckNiches(context.Background(), nil); ferrs == nil || len(e.m.Calls()) != calls {
+	if _, _, ferrs := e.svc.CheckNiches(context.Background(), nil); ferrs == nil || len(e.m.Calls()) != calls {
 		t.Fatal("no niches: refused without asking the model")
 	}
-	// Fail closed: an unusable answer twice, or a provider error, searches
-	// nothing and says so.
+	// The check only informs: when it can't be made the topics go on,
+	// marked unchecked, and none is called out of niche.
 	for name, f := range map[string]func(context.Context, llm.Request) (llm.Response, error){
 		"unusable": func(context.Context, llm.Request) (llm.Response, error) { return fake.Text("sure!"), nil },
 		"provider": func(context.Context, llm.Request) (llm.Response, error) {
@@ -404,8 +413,155 @@ func TestCheckNiches(t *testing.T) {
 		},
 	} {
 		e.m.Func = f
-		if ns, ferrs, err := e.svc.CheckNiches(context.Background(), in("corolla")); ns != nil || ferrs != nil || !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "Search any") {
-			t.Errorf("%s: %v %v %v", name, ns, ferrs, err)
+		if ns, ck, ferrs := e.svc.CheckNiches(context.Background(), in("corolla")); ferrs != nil || !ck.Unchecked || len(ck.Outside) != 0 || ns[0].Kind != KindOther {
+			t.Errorf("%s: %+v %+v %v", name, ns, ck, ferrs)
 		}
+	}
+}
+
+// A run for a topic outside the niches keeps channels about it, whatever
+// their niche, by the same video checks.
+func TestOutsideTopicRun(t *testing.T) {
+	yt := filterWorld(t)
+	yt.Search["plane"] = [][]youtubetest.Hit{{hit("vid00000001", chVlog), hit("vid00000003", chWant), hit("vid00000004", chTech), hit("vid00000005", chBrev)}}
+	e := newEnv(t, t.TempDir(), yt, nil)
+	e.m.Func = filterModel()
+	r := e.wait(e.start(e.check("plane")...))
+	want, _ := e.svc.Store().Get(chWant)
+	tech, _ := e.svc.Store().Get(chTech)
+	if r.State != Done || r.Counts.New != 2 || r.Counts.Dropped[DropNoMatch] != 2 || want.Kind != "Car and vehicle" || want.Verdict != VerdictMatch || tech.Kind != KindOther || tech.Verdict != VerdictMatch {
+		t.Fatalf("%+v\n%+v\n%+v", r, want, tech)
+	}
+	// Judged for "plane", they are judged again for another outside topic,
+	// and Tech, in no niche, is left out of a car run without a new read.
+	yt.Edit(func() { yt.Search["boats"] = yt.Search["plane"] })
+	if r := e.wait(e.start(e.check("boats")...)); r.Counts.Scored != 4 {
+		t.Fatalf("%+v", r.Counts)
+	}
+	if r := e.wait(e.start(e.check("corolla")...)); r.Counts.Dropped[DropNoMatch] != 3 || r.Counts.Scored != 3 {
+		t.Fatalf("%+v", r.Counts)
+	}
+}
+
+func TestSpread(t *testing.T) {
+	var in []WorkChannel
+	for _, x := range []struct {
+		n  int
+		id string
+	}{{0, "a1"}, {0, "a2"}, {0, "a3"}, {2, "c1"}, {1, "b1"}, {1, "b2"}} {
+		in = append(in, WorkChannel{Niche: x.n, ID: x.id})
+	}
+	var got []string
+	for _, c := range spread(in) {
+		got = append(got, c.ID)
+	}
+	if !slices.Equal(got, []string{"a1", "b1", "c1", "a2", "b2", "a3"}) || len(spread(nil)) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// Search any reads at most its cap, shared over the niches; Search for more
+// takes the next ones with no search call, then goes on to YouTube's next
+// page. Every channel is read exactly once.
+func TestAnyChannelCap(t *testing.T) {
+	yt := youtubetest.New(t, ytKey)
+	all := map[string]bool{}
+	add := func(q string, page, from, n int) {
+		var hs []youtubetest.Hit
+		for i := from; i < from+n; i++ {
+			id := fmt.Sprintf("UC%s%02d%s", strings.ToLower(string(q[0]))+fmt.Sprint(len(q)%10), i, strings.Repeat("x", 18))
+			yt.Channels[id] = youtubetest.Channel{ID: id, Title: "T", Uploads: "UU" + id[2:]}
+			yt.Uploads["UU"+id[2:]] = nil
+			hs, all[id] = append(hs, hit(fmt.Sprintf("vid%08d", len(all)), id)), true
+		}
+		for len(yt.Search[q]) <= page {
+			yt.Search[q] = append(yt.Search[q], nil)
+		}
+		yt.Search[q][page] = hs
+	}
+	add(Kinds[0].Queries[0], 0, 0, 20) // far more cars than food
+	add(Kinds[3].Queries[0], 0, 0, 4)
+	add(Kinds[6].Queries[0], 0, 0, 2)
+	add(Kinds[6].Queries[0], 1, 50, 3)
+	if len(all) != 29 {
+		t.Fatal(len(all))
+	}
+	e := newEnv(t, t.TempDir(), yt, func(o *Options) { o.Leads.PagesPerQuery = 1 })
+	e.m.Func = func(_ context.Context, r llm.Request) (llm.Response, error) {
+		var out []string
+		kind := Kinds[slices.IndexFunc(Kinds, func(k Kind) bool { return strings.Contains(r.Messages[0].Text, "searched for: "+k.Name) })].Name
+		for _, m := range cidRe.FindAllStringSubmatch(r.Messages[0].Text, -1) {
+			out = append(out, filterAnswer(m[1], kind, "YES", 90, "x"))
+		}
+		return fake.Text(`{"channels":[` + strings.Join(out, ",") + `]}`), nil
+	}
+	id, ferrs, err := e.svc.StartAny(9)
+	if ferrs != nil || err != nil {
+		t.Fatal(ferrs, err)
+	}
+	r := e.wait(id)
+	perKind := func(batch int) map[string]int {
+		out := map[string]int{}
+		ls, _ := e.svc.Store().All()
+		for _, l := range ls {
+			if l.Batch(id) == batch {
+				out[l.Kind]++
+			}
+		}
+		return out
+	}
+	if r.State != Done || r.Counts.Channels != 9 || r.Counts.New != 9 || r.Pending != 17 || yt.Calls()["search"] != 14 || yt.Calls()["playlistItems"] != 9 {
+		t.Fatalf("%+v %v", r, yt.Calls())
+	}
+	if k := perKind(1); k["Car and vehicle"] != 4 || k["Nature"] != 3 || k["Food"] != 2 {
+		t.Fatalf("shared over the niches: %v", k)
+	}
+	for i, want := range []struct{ channels, pending, search int }{{18, 8, 14}, {26, 0, 14}, {29, 0, 15}} {
+		if _, err := e.svc.SearchMore(id); err != nil {
+			t.Fatal(i, err)
+		}
+		if r = e.wait(id); r.State != Done || r.Counts.Channels != want.channels || r.Counts.New != want.channels || r.Pending != want.pending || yt.Calls()["search"] != want.search || r.Batch != i+2 {
+			t.Fatalf("%d: %+v %v", i, r, yt.Calls())
+		}
+	}
+	if _, err := e.svc.SearchMore(id); err != ErrNoMore {
+		t.Fatal(err)
+	}
+	ls, _ := e.svc.Store().All()
+	if len(ls) != 29 || yt.Calls()["playlistItems"] != 29 {
+		t.Fatal("each channel read once", len(ls), yt.Calls())
+	}
+	for _, bad := range []int{-1, 0, MaxAnyChannels + 1} {
+		if _, ferrs, _ := e.svc.StartAny(bad); ferrs["max_channels"] == "" {
+			t.Fatal(bad)
+		}
+	}
+	// Under the cap nothing waits.
+	id, _, _ = e.svc.StartAny(DefaultAnyChannels)
+	if r := e.wait(id); r.MaxChannels != 30 || r.Pending != 0 || r.Counts.Channels != 26 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Killed after the search and before the cap was saved, a run caps again on
+// restart and loses no channel.
+func TestCapSurvivesRestart(t *testing.T) {
+	s := newEnv(t, t.TempDir(), world(t), nil).svc
+	r := &Run{ID: "run_aaaaaaaaaaaaaaaa", MaxChannels: 2}
+	w := &Work{}
+	for i := range 5 {
+		w.Channels = append(w.Channels, WorkChannel{ID: fmt.Sprint(i), Niche: i % 2})
+	}
+	full := slices.Clone(w.Channels)
+	if err := s.capChannels(r, w); err != nil || len(w.Channels) != 2 || r.Pending != 3 {
+		t.Fatal(err, r, w)
+	}
+	again := &Work{Channels: full} // work.json as it was before the cap
+	if err := s.capChannels(r, again); err != nil || len(again.Channels) != 2 || r.Pending != 3 || again.Channels[0].ID != w.Channels[0].ID {
+		t.Fatal(err, r, again)
+	}
+	r.Batch = 2
+	if ok, err := s.takePending(r); !ok || err != nil || r.Pending != 1 || len(s.loadWork(r.ID).Channels) != 2 {
+		t.Fatal(ok, err, r)
 	}
 }

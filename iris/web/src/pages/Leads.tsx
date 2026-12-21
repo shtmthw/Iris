@@ -7,6 +7,8 @@ import type { LeadRun, LeadsData } from '../types'
 import { Arrow } from '../ui/icons'
 import { Hand, InView, Item, Reveal } from '../ui/motion'
 import { Banner, Big, Eyebrow, Loading, Offline, Route, StateBadge, Ticker } from '../ui/shell'
+import { NicheNotice, needsNotice, type RunStarted } from '../ui/popup'
+import { Stepper } from '../ui/settings'
 import { FilePick, ModeToggle } from '../ui/upload'
 
 export const runName = (r: LeadRun) => {
@@ -54,7 +56,7 @@ export function Leads() {
           {!d.LLMOK && (
             <Item>
               <div style={{ marginTop: 22 }}>
-                <Banner info>{d.LLMWhy} Typed niches can't be checked until it is back. Search any still searches YouTube, and scoring waits for the AI model.</Banner>
+                <Banner info>{d.LLMWhy} Runs still search YouTube, and scoring waits for the AI model.</Banner>
               </div>
             </Item>
           )}
@@ -153,6 +155,8 @@ function StartForm({ d }: { d: LeadsData }) {
   const [focus, setFocus] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [busy, setBusy] = useState(false)
+  const [channels, setChannels] = useState(d.AnyChannels)
+  const [started, setStarted] = useState<RunStarted | null>(null)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
   const n = new Set(lines.map((s) => s.toLowerCase())).size
   const queries = mode === 'any' ? d.AnyQueries : n
@@ -167,11 +171,12 @@ function StartForm({ d }: { d: LeadsData }) {
       if (!lines.length) return setErrors({ niches: 'Type at least one niche.' })
       if (lines.length > d.MaxNiches) return setErrors({ niches: `Type at most ${d.MaxNiches} niches.` })
       setBusy(true)
-      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { niches: lines.map((l) => ({ label: l, queries: [l], about: '' })) })
+      r = await send<RunStarted>('POST', '/api/leads/runs', { niches: lines.map((l) => ({ label: l, queries: [l], about: '' })) })
+      if (r.ok && r.body.run_id && needsNotice(r.body)) return setStarted(r.body)
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else if (mode === 'any') {
       setBusy(true)
-      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true })
+      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true, max_channels: Number.isFinite(channels) ? channels : d.AnyChannels })
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else {
       if (!file) return setErrors({ file: 'Choose a file.' })
@@ -205,6 +210,17 @@ function StartForm({ d }: { d: LeadsData }) {
             <div>
               <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches and keeps the channels that make your kind of video.</p>
               <p className="hint">{d.Kinds.join(' · ')}</p>
+              <div className="field" style={{ marginTop: 18 }}>
+                <span className="label">
+                  Channels to check <span className="opt">(shared out over your niches; the rest wait for Search for more)</span>
+                </span>
+                <div>
+                  <Stepper value={channels} onChange={setChannels} label="channels" max={d.AnyChannelsMax} />
+                </div>
+                <p className="err" role="alert">
+                  {errors.max_channels}
+                </p>
+              </div>
             </div>
           ) : (
             <div className="field">
@@ -216,7 +232,7 @@ function StartForm({ d }: { d: LeadsData }) {
                 {errors.niches}
               </p>
               <p className="hint" id="kinds">
-                Only topics in your niches are searched: {d.Kinds.join(', ')}.
+                Your niches: {d.Kinds.join(', ')}. Other topics are searched too, and Iris tells you.
               </p>
             </div>
           )}
@@ -255,6 +271,7 @@ function StartForm({ d }: { d: LeadsData }) {
         </motion.button>
       </p>
       <p className="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
+      {started && <NicheNotice run={started} onClose={() => navigate(`/leads/runs/${encodeURIComponent(started.run_id!)}`)} />}
     </form>
   )
 }

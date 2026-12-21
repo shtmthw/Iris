@@ -316,8 +316,14 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
                 </motion.button>
               </p>
               <p className="muted small" style={{ marginTop: 12 }}>
-                Reads the next page of YouTube results for each query and adds the channels this run doesn't have yet below. Uses at most {d.MoreCalls} YouTube search {d.MoreCalls === 1 ? 'call' : 'calls'}
-                {d.SearchLeft >= 0 && `; ${d.SearchLeft} of 100 are left today`}.
+                {d.MorePending > 0 ? (
+                  `Checks the next ${d.MorePending} of the ${R.pending} channels this run already found and adds the ones that pass below. Uses no YouTube search calls.`
+                ) : (
+                  <>
+                    Reads the next page of YouTube results for each query and adds the channels this run doesn't have yet below. Uses at most {d.MoreCalls} YouTube search {d.MoreCalls === 1 ? 'call' : 'calls'}
+                    {d.SearchLeft >= 0 && `; ${d.SearchLeft} of 100 are left today`}.
+                  </>
+                )}
               </p>
               <p className="err" role="alert" style={{ marginTop: 8 }}>
                 {moreErr}

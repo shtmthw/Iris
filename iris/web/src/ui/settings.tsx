@@ -109,7 +109,7 @@ export function summary(st: SettingsState, terms = ''): string {
   return parts.join(' · ')
 }
 
-function Stepper({ value, onChange, label, disabled, min = 1, max = 50 }: { value: number; onChange: (n: number) => void; label: string; disabled?: boolean; min?: number; max?: number }) {
+export function Stepper({ value, onChange, label, disabled, min = 1, max = 50 }: { value: number; onChange: (n: number) => void; label: string; disabled?: boolean; min?: number; max?: number }) {
   const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)))
   return (
     <span className="stepper">

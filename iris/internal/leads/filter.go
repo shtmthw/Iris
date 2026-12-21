@@ -1,10 +1,11 @@
 package leads
 
-// The niche filter (Matt, 2026-12-22): leads come only from the agency's
-// seven niches. A typed topic is checked against them before a run starts
-// (CheckNiches), Search any searches all of them (AnyNiches), and each
-// channel is judged against the agency's kind of video. The model only
-// answers the checks; Verdict decides in Go.
+// The niche filter (Matt, 2026-12-22): the agency works in seven niches. A
+// typed topic is checked against them before a run starts (CheckNiches);
+// one outside them is searched all the same, and the person is told.
+// Search any searches all seven (AnyNiches), up to a number of channels.
+// Each channel is judged against the agency's kind of video. The model
+// only answers the checks; Verdict decides in Go.
 
 import (
 	"context"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shtmthw/Iris/iris/internal/atomicfile"
 	"github.com/shtmthw/Iris/iris/internal/llm"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/textx"
@@ -28,7 +30,16 @@ type Kind struct {
 	Queries []string // what Search any searches
 }
 
-// Kinds are the only niches leads are searched in.
+// KindOther is the kind of a typed topic outside Kinds, or one that could
+// not be checked. The model never answers it.
+const KindOther = "Outside your niches"
+
+// minOtherFit is the least fit a channel needs for a topic outside the
+// niches, where its niche can't tell that it is about the topic. The model
+// is told that 50 is "partly or sometimes".
+const minOtherFit = 50
+
+// Kinds are the agency's niches.
 var Kinds = []Kind{
 	{"Car and vehicle", "road vehicles (cars, trucks, SUVs, vans, motorcycles): reliability, comparisons, model histories, buying advice, repair costs. Not aircraft, ships or trains.",
 		[]string{"car reliability explained", "cars to avoid buying used"}},
@@ -103,6 +114,94 @@ func (r Run) kindsOf(c WorkChannel) []string {
 		}
 	}
 	return out
+}
+
+// Search any's cap on channels (Matt, 2026-12-22).
+const (
+	DefaultAnyChannels = 30
+	MaxAnyChannels     = 500
+)
+
+// PendingFile holds the channels a capped run found and hasn't read, in the
+// order Search for more takes them.
+const PendingFile = "pending.json"
+
+// StartAny queues a Search any run that reads at most maxChannels channels.
+func (s *Service) StartAny(maxChannels int) (string, request.FieldErrors, error) {
+	if maxChannels < 1 || maxChannels > MaxAnyChannels {
+		return "", request.FieldErrors{"max_channels": fmt.Sprintf("Choose 1 to %d channels.", MaxAnyChannels)}, nil
+	}
+	return s.startRun(AnyNiches(), "", maxChannels)
+}
+
+// spread orders channels so that every niche gets its turn: the first
+// channel of each niche, then the second of each, and so on.
+func spread(cs []WorkChannel) []WorkChannel {
+	by := map[int][]WorkChannel{}
+	var order []int
+	for _, c := range cs {
+		if _, ok := by[c.Niche]; !ok {
+			order = append(order, c.Niche)
+		}
+		by[c.Niche] = append(by[c.Niche], c)
+	}
+	slices.Sort(order)
+	out := make([]WorkChannel, 0, len(cs))
+	for i := 0; len(out) < len(cs); i++ {
+		for _, n := range order {
+			if i < len(by[n]) {
+				out = append(out, by[n][i])
+			}
+		}
+	}
+	return out
+}
+
+// capChannels keeps the first MaxChannels channels of a search and puts the
+// rest in pending.json. The rest is written first: after a crash in between,
+// work.json still holds every channel and the cap is applied again.
+func (s *Service) capChannels(r *Run, w *Work) error {
+	if r.MaxChannels <= 0 || len(w.Channels) <= r.MaxChannels {
+		return nil
+	}
+	cs := spread(w.Channels)
+	if err := s.savePending(r, cs[r.MaxChannels:]); err != nil {
+		return err
+	}
+	w.Channels = cs[:r.MaxChannels]
+	s.saveRun(r)
+	s.saveWork(r.ID, w)
+	return nil
+}
+
+func (s *Service) savePending(r *Run, cs []WorkChannel) error {
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	r.Pending = len(cs)
+	return writePrivate(s.runPath(r.ID, PendingFile), Work{Channels: cs})
+}
+
+// takePending moves a capped run's next channels from pending.json to
+// work.json as search number r.Batch. False when there are none.
+func (s *Service) takePending(r *Run) (bool, error) {
+	if r.Pending == 0 {
+		return false, nil
+	}
+	var p Work
+	if err := atomicfile.ReadJSON(s.runPath(r.ID, PendingFile), &p); err != nil || len(p.Channels) == 0 {
+		s.log.Error("leads: pending read failed", "run", r.ID, "err", err)
+		r.Pending = 0
+		return false, nil
+	}
+	n := min(max(1, r.MaxChannels), len(p.Channels))
+	next, rest := p.Channels[:n], p.Channels[n:]
+	for i := range next {
+		for j := range next[i].FoundBy {
+			next[i].FoundBy[j].Batch = r.Batch
+		}
+	}
+	s.saveWork(r.ID, &Work{Channels: next})
+	return true, s.savePending(r, rest)
 }
 
 // ---- checking typed topics ----
@@ -208,64 +307,68 @@ func ValidateNicheCheck(text string, n int) ([]string, error) {
 	return kinds, nil
 }
 
-// CheckNiches cleans niches and names the kind of each. One outside the
-// agency's niches is a field error that says which, and then no niche is
-// searched. An error wraps ErrUnavailable: the check needs the AI model.
-func (s *Service) CheckNiches(ctx context.Context, in []Niche) ([]Niche, request.FieldErrors, error) {
+// NicheCheck is what CheckNiches found out about typed niches.
+type NicheCheck struct {
+	Outside   []string // the labels of those outside the agency's niches
+	Unchecked bool     // the AI model couldn't answer, so none was checked
+}
+
+// CheckNiches cleans niches and names the kind of each: one of the agency's,
+// or KindOther. It never refuses a topic for its niche, and when the AI
+// model can't answer every topic is KindOther and the check says so.
+func (s *Service) CheckNiches(ctx context.Context, in []Niche) ([]Niche, NicheCheck, request.FieldErrors) {
 	ns, ferrs := s.CleanNiches(in)
 	if ferrs != nil {
-		return nil, ferrs, nil
+		return nil, NicheCheck{}, ferrs
 	}
-	unavailable := func(why string) error {
-		return fmt.Errorf("%w: the AI model that checks niches can't answer. %s Try again shortly, or use Search any, which needs no check.", ErrUnavailable, why)
+	kinds, err := s.nicheKinds(ctx, ns)
+	var ck NicheCheck
+	if err != nil {
+		code := "unusable_answer"
+		var le *llm.Error
+		if fk := llm.FromKeys(err); fk != nil {
+			code = fk.Code
+		} else if errors.As(err, &le) {
+			code = le.Code
+		}
+		s.log.Warn("lead niches not checked", "niches", len(ns), "code", code)
+		ck.Unchecked, kinds = true, make([]string, len(ns))
 	}
-	if ok, why := s.llmAvailable(); !ok {
-		return nil, nil, unavailable(why)
+	for i := range ns {
+		if ns[i].Kind = kinds[i]; ns[i].Kind == "" {
+			ns[i].Kind = KindOther
+			if !ck.Unchecked {
+				ck.Outside = append(ck.Outside, ns[i].Label)
+			}
+		}
+	}
+	return ns, ck, nil
+}
+
+// nicheKinds asks the AI model for each niche's kind, "" for none.
+func (s *Service) nicheKinds(ctx context.Context, ns []Niche) (kinds []string, err error) {
+	if ok, _ := s.llmAvailable(); !ok {
+		return nil, &llm.Error{Code: llm.CodeUnavailable, Message: "no AI model"}
 	}
 	if pr, ok := s.o.Model.(llm.Preparer); ok {
 		if err := pr.Prepare(ctx); err != nil {
-			return nil, nil, unavailable("The model check failed.")
+			return nil, err
 		}
 	}
 	sys, err := NicheCheckSystem()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	user, err := NicheCheckUser(ns)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	sc := &Scorer{Model: s.o.Model, MaxTokens: s.o.MaxTokens}
-	var kinds []string
 	err = sc.ask(ctx, sys, user, NicheCheckSchema, NicheCheckSchemaName, func(text string) (err error) {
 		kinds, err = ValidateNicheCheck(text, len(ns))
 		return err
 	})
-	if err != nil {
-		var le *llm.Error
-		if fk := llm.FromKeys(err); fk != nil {
-			le = fk
-		} else {
-			errors.As(err, &le)
-		}
-		if le != nil {
-			s.log.Warn("lead niches not checked", "niches", len(ns), "code", le.Code)
-			return nil, nil, unavailable(llmMessage(le))
-		}
-		s.log.Warn("lead niches not checked", "niches", len(ns), "code", "unusable_answer")
-		return nil, nil, unavailable("Its answers were unusable.")
-	}
-	var bad []string
-	for i := range ns {
-		if ns[i].Kind = kinds[i]; ns[i].Kind == "" {
-			bad = append(bad, "“"+ns[i].Label+"”")
-		}
-	}
-	if len(bad) > 0 {
-		return nil, request.FieldErrors{"niches": fmt.Sprintf("%s %s outside your niches, so nothing was searched. Iris only searches: %s.",
-			strings.Join(bad, ", "), plural(len(bad), "is", "are"), strings.Join(KindNames(), ", "))}, nil
-	}
-	return ns, nil, nil
+	return kinds, err
 }
 
 // ---- judging channels ----
@@ -299,12 +402,14 @@ const (
 	VerdictReject = "reject"
 )
 
-// Verdict decides on a channel in kind, searched for in the kinds want:
-// reject when it is in none of them, a required check is NO or two style
-// checks are; match when every required check and two style checks are YES;
-// else unsure, with what is unconfirmed.
-func (c Checks) Verdict(kind string, want []string) (verdict string, unconfirmed []string) {
-	if kind == "" || !slices.Contains(want, kind) {
+// Verdict decides on a channel in kind with fit, searched for in the kinds
+// want: reject when it is in none of them, a required check is NO or two
+// style checks are; match when every required check and two style checks are
+// YES; else unsure, with what is unconfirmed. A topic outside the niches
+// (KindOther) takes a channel of any kind that fits the topic.
+func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, unconfirmed []string) {
+	inNiche := kind != "" && slices.Contains(want, kind)
+	if !inNiche && !(slices.Contains(want, KindOther) && fit >= minOtherFit) {
 		return VerdictReject, nil
 	}
 	for _, r := range []struct {

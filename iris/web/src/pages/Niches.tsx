@@ -6,6 +6,7 @@ import { navigate } from '../router'
 import type { NicheData } from '../types'
 import { Arrow } from '../ui/icons'
 import { InView, Item, Reveal } from '../ui/motion'
+import { NicheNotice, needsNotice, type RunStarted } from '../ui/popup'
 import { Big, Eyebrow, Loading, Missing, Notes, Offline, Route, Ticker } from '../ui/shell'
 
 export function Niches({ id }: { id: string }) {
@@ -32,6 +33,7 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
   const [queries, setQueries] = useState<Record<string, string[]>>(() => Object.fromEntries(niches.map((n) => [n.id, [...(n.queries ?? []), ...((n.queries ?? []).length < 3 ? [''] : [])]])))
   const [errors, setErrors] = useState<FieldErrors>({})
   const [busy, setBusy] = useState(false)
+  const [started, setStarted] = useState<RunStarted | null>(null)
   const on = niches.filter((n) => picked.has(n.id))
   const q = on.reduce((s, n) => s + (queries[n.id] ?? []).filter((x) => x.trim()).length, 0)
   const calls = q * d.PagesPerQuery
@@ -42,7 +44,8 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
     setBusy(true)
     setErrors({})
     const body = { niches: on.map((n) => ({ label: n.label, about: n.about, queries: (queries[n.id] ?? []).map((x) => x.trim()).filter(Boolean) })), niche_file_id: St.id }
-    const r = await send<{ run_id?: string }>('POST', '/api/leads/runs', body)
+    const r = await send<RunStarted>('POST', '/api/leads/runs', body)
+    if (r.ok && r.body.run_id && needsNotice(r.body)) return setStarted(r.body)
     if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     setBusy(false)
     const es = errorsOf(r, 'Iris could not start the run. Try again.')
@@ -51,6 +54,7 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
 
   return (
     <>
+      {started && <NicheNotice run={started} onClose={() => navigate(`/leads/runs/${encodeURIComponent(started.run_id!)}`)} />}
       <Ticker label="Niche file" what={`${St.file_name ? St.file_name + ' · ' : ''}${St.format}${St.focus ? ` · Note for the AI: “${St.focus}”` : ''}`} live={!d.Terminal} />
       <Offline show={failed} />
       <div className="wrap">

@@ -41,7 +41,7 @@
 <p class="empty" id="none" hidden>No channel matches this filter.</p>
 {{if .CanMore}}<div class="more" id="more-box">
   <button type="button" class="btn" id="more"><span>Search for more</span> {{template "icon" "arrow"}}</button>
-  <p class="muted">Reads the next page of YouTube results for each query and adds the channels this run doesn't have yet below. Uses at most {{.MoreCalls}} YouTube search call{{if ne .MoreCalls 1}}s{{end}}{{if ge .SearchLeft 0}}; {{.SearchLeft}} of 100 are left today{{end}}.</p>
+  <p class="muted">{{if .MorePending}}Checks the next {{.MorePending}} of the {{.R.Pending}} channels this run already found and adds the ones that pass below. Uses no YouTube search calls.{{else}}Reads the next page of YouTube results for each query and adds the channels this run doesn't have yet below. Uses at most {{.MoreCalls}} YouTube search call{{if ne .MoreCalls 1}}s{{end}}{{if ge .SearchLeft 0}}; {{.SearchLeft}} of 100 are left today{{end}}.{{end}}</p>
   <p class="err" id="more-err" role="alert"></p>
 </div>{{else if eq .R.State "done"}}<p class="muted spaced">YouTube has no more results for these searches.</p>{{end}}
 </section>

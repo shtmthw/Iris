@@ -21,7 +21,7 @@
   <li class="todo">Review</li>
 </ol></div></nav>
 <main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}">
-{{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Typed niches can't be checked until it is back. Search any still searches YouTube, and scoring waits for the AI model.</span></p>{{end}}
+{{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Runs still search YouTube, and scoring waits for the AI model.</span></p>{{end}}
 <div class="cols">
   <form class="card upload" id="start" novalidate>
     <h2>New run</h2>
@@ -33,12 +33,14 @@
     <div id="m-any" hidden>
       <p>Nothing to type: Iris searches all {{len .Kinds}} of your niches and keeps the channels that make your kind of video.</p>
       <p class="hint">{{join .Kinds " · "}}</p>
+      <div class="field"><label for="max-channels">Channels to check <span class="muted">(shared out over your niches; the rest wait for Search for more)</span></label>
+        <input type="number" id="max-channels" min="1" max="{{.AnyChannelsMax}}" inputmode="numeric" value="{{.AnyChannels}}"><div class="err" data-for="max_channels" role="alert"></div></div>
     </div>
     <div id="m-type">
       <div class="field" id="f-niches"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written)</span></label>
         <textarea id="niches" rows="7" placeholder="car youtubers corolla bmw&#10;fall of empires explained" aria-describedby="err-niches kinds quota"></textarea>
         <div class="err" id="err-niches" data-for="niches" role="alert"></div>
-        <p class="hint" id="kinds">Only topics in your niches are searched: {{join .Kinds ", "}}.</p></div>
+        <p class="hint" id="kinds">Your niches: {{join .Kinds ", "}}. Other topics are searched too, and Iris tells you.</p></div>
       <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls (<span id="q-n">0</span> {{if gt .PagesPerQuery 1}}queries × {{.PagesPerQuery}} pages{{else}}queries × 1 page{{end}}).{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
       <p class="hint" id="q-warn" hidden>That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>
     </div>
@@ -113,6 +115,11 @@
   ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
   ['dragleave','drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
   drop.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer.files.length) { file.files = ev.dataTransfer.files; showFile(); } });
+  function nicheNotice(j){
+    const out = j.out_of_niche || [];
+    if (out.length) alert(out.map(t => '“' + t + '”').join(', ') + (out.length === 1 ? ' is out of your niches. Iris is searching it anyway.' : ' are out of your niches. Iris is searching them anyway.'));
+    else if (j.niche_unchecked) alert("The AI model didn't answer, so Iris couldn't check whether this is in your niches. It is searching anyway.");
+  }
   function showErrs(errs){
     for (const k in errs) {
       const el = f.querySelector('.err[data-for="' + k + '"]') || f.querySelector('.err[data-for=form]');
@@ -132,7 +139,7 @@
       opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''}))})};
     } else if (mode() === 'any') {
       url = '/api/leads/runs';
-      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true})};
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true, max_channels: +$('max-channels').value})};
     } else {
       const fd = new FormData(), x = file.files[0];
       if (!x) { showErrs({file: 'Choose a file.'}); return; }
@@ -142,7 +149,7 @@
     }
     go.disabled = true; label.textContent = mode() === 'type' ? 'Checking niches…' : 'Starting…';
     try { r = await fetch(url, opts); j = await r.json().catch(() => ({})); } catch (err) {}
-    if (r && r.ok && j.run_id) { location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
+    if (r && r.ok && j.run_id) { nicheNotice(j); location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
     if (r && r.ok && j.file_id) { location.href = '/leads/niches/' + encodeURIComponent(j.file_id); return; }
     go.disabled = false; setMode(mode());
     showErrs(j.errors || {form: r ? 'Iris could not start this. Try again.' : 'Iris is not answering. Check that it is running, then try again.'});

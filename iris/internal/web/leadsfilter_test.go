@@ -8,8 +8,7 @@ import (
 
 	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/leads"
-	"github.com/shtmthw/Iris/iris/internal/llm"
-	"github.com/shtmthw/Iris/iris/internal/pipeline"
+	"github.com/shtmthw/Iris/iris/internal/sources/youtube/youtubetest"
 )
 
 var topicRe = regexp.MustCompile(`"id":"(t[0-9]+)","topic":"([^"]*)"`)
@@ -35,33 +34,93 @@ func start(e *leadEnv, body string) *httpResp {
 	return &httpResp{w.Code, w.Body.String()}
 }
 
-func TestLeadTopicOutsideNiches(t *testing.T) {
-	e := newLeadEnv(t, func(c *config.Config) { c.Caps.LeadRunsPerDay = 1 })
-	// A topic outside the niches is refused by name; nothing is searched,
-	// not even the topic that was fine, and the day's run is given back.
-	for _, body := range []string{`{"niches":[{"label":"Plane","queries":["Plane"],"about":""}]}`,
-		`{"niches":[{"label":"corolla bmw","queries":["corolla bmw"],"about":""},{"label":"Plane","queries":["Plane"],"about":""}]}`,
-		// A request can't name its own kind to skip the check.
-		`{"niches":[{"label":"Plane","queries":["Plane"],"about":"","kind":"Nature"}]}`} {
-		r := start(e, body)
-		var res struct{ Errors map[string]string }
-		json.Unmarshal([]byte(r.body), &res)
-		if m := res.Errors["niches"]; r.code != 400 || !strings.Contains(m, "“Plane” is outside your niches") || !strings.Contains(m, "Car and vehicle, Storytelling") || strings.Contains(m, "corolla") {
-			t.Fatal(r.code, r.body)
-		}
-	}
-	if len(e.svc.Runs()) != 0 || e.yt.Calls()["search"] != 0 {
-		t.Fatal("nothing may be searched")
-	}
-	r := start(e, `{"niches":[{"label":"car youtbers corolla bmw","queries":["car youtbers corolla bmw"],"about":""}]}`)
-	if r.code != 201 {
+type started struct {
+	RunID   string   `json:"run_id"`
+	Outside []string `json:"out_of_niche"`
+	Uncheck bool     `json:"niche_unchecked"`
+}
+
+func startOK(t *testing.T, e *leadEnv, body string) started {
+	t.Helper()
+	r := start(e, body)
+	var s started
+	if json.Unmarshal([]byte(r.body), &s); r.code != 201 || s.RunID == "" {
 		t.Fatal(r.code, r.body)
 	}
-	if run := e.svc.Runs()[0]; run.Niches[0].Kind != "Car and vehicle" || run.Niches[0].Queries[0] != "car youtbers corolla bmw" {
-		t.Fatalf("%+v", run.Niches)
+	return s
+}
+
+// A topic outside the niches is searched all the same; the answer names it
+// so the page can say so.
+func TestLeadTopicOutsideNiches(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	s := startOK(t, e, `{"niches":[{"label":"car youtbers corolla bmw","queries":["car youtbers corolla bmw"],"about":""},{"label":"Plane","queries":["Plane"],"about":""}]}`)
+	if len(s.Outside) != 1 || s.Outside[0] != "Plane" || s.Uncheck {
+		t.Fatalf("%+v", s)
+	}
+	run := e.waitRun(t, s.RunID)
+	if run.Niches[0].Kind != "Car and vehicle" || run.Niches[1].Kind != leads.KindOther || len(e.yt.Queries("search")) != 2 || e.yt.Queries("search")[1].Get("q") != "plane" {
+		t.Fatalf("%+v %v", run.Niches, e.yt.Queries("search"))
+	}
+	if s := startOK(t, e, `{"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`); len(s.Outside) != 0 || s.Uncheck {
+		t.Fatalf("no popup for a topic in the niches: %+v", s)
+	}
+	// A request can't name its own kind to look in-niche.
+	s = startOK(t, e, `{"niches":[{"label":"Plane","queries":["Plane"],"about":"","kind":"Nature"}]}`)
+	if r, _ := e.svc.LoadRun(s.RunID); len(s.Outside) != 1 || r.Niches[0].Kind != leads.KindOther {
+		t.Fatalf("%+v", r.Niches)
+	}
+}
+
+func TestLeadAnyChannelCap(t *testing.T) {
+	e := newLeadEnv(t, func(c *config.Config) { c.Caps.LeadRunsPerDay = 3 })
+	for _, bad := range []string{`{"any":true,"max_channels":501}`, `{"any":true,"max_channels":-1}`, `{"any":true,"max_channels":0}`} {
+		if r := start(e, bad); r.code != 400 || !strings.Contains(r.body, `"max_channels":"Choose 1 to 500 channels."`) {
+			t.Fatal(bad, r)
+		}
+	}
+	if r := start(e, `{"max_channels":5,"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`); r.code != 400 {
+		t.Fatal("typed niches take no cap", r)
+	}
+	for body, want := range map[string]int{`{"any":true}`: 30, `{"any":true,"max_channels":1}`: 1, `{"any":true,"max_channels":500}`: 500} {
+		s := startOK(t, e, body)
+		if r := e.waitRun(t, s.RunID); r.MaxChannels != want {
+			t.Fatalf("%s: %d", body, r.MaxChannels)
+		}
 	}
 	if r := start(e, `{"any":true}`); r.code != 429 {
-		t.Fatal("Search any counts as a run", r)
+		t.Fatal("the refused ones gave their count back, the three runs didn't", r)
+	}
+}
+
+// A capped run's page offers the channels that wait, with no search call.
+func TestLeadCapSearchForMore(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	e.yt.Edit(func() {
+		e.yt.Search[leads.Kinds[0].Queries[0]] = [][]youtubetest.Hit{{{VideoID: "vid00000001", ChannelID: goodCh}, {VideoID: "vid00000009", ChannelID: moreCh}}}
+	})
+	s := startOK(t, e, `{"any":true,"max_channels":1}`)
+	run := e.waitRun(t, s.RunID)
+	if run.Counts.Channels != 1 || run.Pending != 1 {
+		t.Fatalf("%+v", run)
+	}
+	page := do(e.h, "GET", "/leads/runs/"+s.RunID, nil).Body.String()
+	if !strings.Contains(page, `id="more"`) || !strings.Contains(page, "Checks the next 1 of the 1 channels this run already found") || strings.Contains(page, "Uses at most") {
+		t.Fatal("the button says what it reads")
+	}
+	calls := e.yt.Calls()["search"]
+	if w := send(e.h, "POST", "/api/leads/runs/"+s.RunID+"/more", "application/json", nil, origin); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	run = e.waitRun(t, s.RunID)
+	if e.yt.Calls()["search"] != calls || run.Counts.Channels != 2 || run.Pending != 0 || run.Batch != 2 {
+		t.Fatalf("%+v", run)
+	}
+	if page := do(e.h, "GET", "/leads/runs/"+s.RunID, nil).Body.String(); strings.Contains(page, `id="more"`) {
+		t.Fatal("nothing is left")
+	}
+	if w := send(e.h, "POST", "/api/leads/runs/"+s.RunID+"/more", "application/json", nil, origin); w.Code != 409 {
+		t.Fatal(w.Code)
 	}
 }
 
@@ -88,32 +147,24 @@ func TestLeadSearchAny(t *testing.T) {
 	}
 }
 
-// Without the AI model typed niches can't be checked, so none is searched;
-// Search any still starts.
-func TestLeadNicheCheckNeedsModel(t *testing.T) {
-	root := t.TempDir()
-	cfg := config.Default()
-	cfg.OutputRoot, cfg.DataRoot = root+"/out", root+"/data"
-	svc := leads.NewService(leads.Options{DataRoot: cfg.DataRoot, Leads: cfg.Leads, Topics: cfg.Topics,
-		Model: nil, LLMAvailable: func() (bool, string) { return false, "" }})
-	h := New(pipelineFor(&cfg), cfg.OutputRoot, "127.0.0.1:8787", nil).WithLeads(svc).Handler()
-	w := send(h, "POST", "/api/leads/runs", "application/json", []byte(`{"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`), origin)
-	if w.Code != 503 || !strings.Contains(w.Body.String(), "use Search any") {
-		t.Fatal(w.Code, w.Body.String())
+// Without the AI model typed niches are searched unchecked, and the answer
+// says so.
+func TestLeadNicheCheckWithoutModel(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	cfg := *e.cfg
+	svc := leads.NewService(leads.Options{DataRoot: t.TempDir(), Leads: cfg.Leads, Topics: cfg.Topics})
+	e2 := &leadEnv{h: New(e.srv.p, cfg.OutputRoot, "127.0.0.1:8787", nil).WithLeads(svc).Handler(), svc: svc}
+	s := startOK(t, e2, `{"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`)
+	if r, _ := svc.LoadRun(s.RunID); !s.Uncheck || len(s.Outside) != 0 || r.Niches[0].Kind != leads.KindOther {
+		t.Fatalf("%+v %+v", s, r)
 	}
-	if w := send(h, "POST", "/api/leads/runs", "application/json", []byte(`{"any":true}`), origin); w.Code != 201 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-}
-
-func pipelineFor(cfg *config.Config) *pipeline.Pipeline {
-	return pipeline.New(pipeline.Deps{Cfg: cfg, Model: llm.Model(nil)})
 }
 
 func TestLeadFilterPages(t *testing.T) {
 	e := newLeadEnv(t, nil)
 	body := do(e.h, "GET", "/leads", nil).Body.String()
-	for _, want := range []string{`value="any"`, "Search any", "Only topics in your niches are searched: Car and vehicle, Storytelling, Geopolitics, Nature, Movie and web series, Business breakdown, Food.", `data-any="14"`} {
+	for _, want := range []string{`value="any"`, "Search any", "Your niches: Car and vehicle, Storytelling, Geopolitics, Nature, Movie and web series, Business breakdown, Food. Other topics are searched too, and Iris tells you.",
+		`id="max-channels" min="1" max="500" inputmode="numeric" value="30"`, `data-any="14"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("classic page lacks %q", want)
 		}
@@ -126,11 +177,11 @@ func TestLeadFilterPages(t *testing.T) {
 	e.srv.WithUI(true)
 	h := e.srv.Handler()
 	var d struct {
-		Kinds      []string
-		AnyQueries int
+		Kinds                                   []string
+		AnyQueries, AnyChannels, AnyChannelsMax int
 	}
 	json.Unmarshal(do(h, "GET", "/api/ui/leads", nil).Body.Bytes(), &d)
-	if len(d.Kinds) != 7 || d.AnyQueries != 14 {
+	if len(d.Kinds) != 7 || d.AnyQueries != 14 || d.AnyChannels != 30 || d.AnyChannelsMax != 500 {
 		t.Fatalf("%+v", d)
 	}
 	if b := do(h, "GET", "/api/ui/leads/runs/"+id, nil).Body.String(); !strings.Contains(b, `"verdict":"unsure"`) || !strings.Contains(b, `"unconfirmed":["8+ minute videos"]`) {

@@ -89,8 +89,9 @@ type Niche struct {
 	Label   string   `json:"label"`
 	Queries []string `json:"queries"`
 	About   string   `json:"about"`
-	// Kind is which of the agency's niches (Kinds) it belongs to, set by
-	// Iris, never by a request; "" in runs from before the niche filter.
+	// Kind is which of the agency's niches (Kinds) it belongs to, or
+	// KindOther, set by Iris, never by a request; "" in runs from before
+	// the niche filter.
 	Kind string `json:"kind,omitempty"`
 }
 

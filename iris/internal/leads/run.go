@@ -114,8 +114,12 @@ type Run struct {
 	Notes          []request.Note `json:"notes"`
 	// Batch numbers the run's searches: 1 for the first, one more for
 	// each Search for more (0 in runs from before it, read as 1).
-	Batch   int          `json:"batch,omitempty"`
-	Queries []QueryState `json:"query_state,omitempty"`
+	Batch int `json:"batch,omitempty"`
+	// MaxChannels caps the channels each search reads (Search any), 0 for
+	// no cap; Pending is how many found ones wait in pending.json.
+	MaxChannels int          `json:"max_channels,omitempty"`
+	Pending     int          `json:"pending,omitempty"`
+	Queries     []QueryState `json:"query_state,omitempty"`
 	// Channels and new leads when the current search began, so a Search
 	// for more adds to them.
 	ChannelsBefore int `json:"channels_before,omitempty"`
@@ -457,7 +461,9 @@ func (s *Service) CleanNiches(in []Niche) ([]Niche, request.FieldErrors) {
 			c.Label = c.Queries[0]
 		}
 		c.About = textx.Plain(n.About, MaxAboutRunes)
-		c.Kind, _ = kindByName(n.Kind)
+		if c.Kind, _ = kindByName(n.Kind); n.Kind == KindOther {
+			c.Kind = KindOther
+		}
 		out = append(out, c)
 	}
 	return out, nil
@@ -465,6 +471,12 @@ func (s *Service) CleanNiches(in []Niche) ([]Niche, request.FieldErrors) {
 
 // StartRun validates and queues a run (LEADS.md 7.1).
 func (s *Service) StartRun(niches []Niche, fileID string) (string, request.FieldErrors, error) {
+	return s.startRun(niches, fileID, 0)
+}
+
+// startRun is StartRun with a cap on the channels each search reads, 0 for
+// none.
+func (s *Service) startRun(niches []Niche, fileID string, maxChannels int) (string, request.FieldErrors, error) {
 	ns, ferrs := s.CleanNiches(niches)
 	if ferrs != nil {
 		return "", ferrs, nil
@@ -480,7 +492,7 @@ func (s *Service) StartRun(niches []Niche, fileID string) (string, request.Field
 	now := s.now().UTC()
 	r := &Run{ID: newID("run_"), CreatedAt: now, NicheFileID: fileID, Niches: ns, State: Queued, PagesPerQuery: pages,
 		PublishedAfter: now.AddDate(0, 0, -max(1, s.o.Leads.RecentDays)), MaxSearchCalls: q * pages,
-		Counts: Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, Queries: make([]QueryState, q)}
+		Counts: Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, Queries: make([]QueryState, q), MaxChannels: maxChannels}
 	for i := range r.Queries {
 		r.Queries[i].Until = pages
 	}
@@ -537,7 +549,8 @@ func MoreCalls(r Run) int {
 
 // SearchMore queues another search of a finished run: the next pages of
 // each query, keeping only channels the run hasn't found yet. Its leads
-// are added to the run's. It returns the search's number.
+// are added to the run's. A capped run first reads the channels it already
+// found, with no search call. It returns the search's number.
 func (s *Service) SearchMore(id string) (int, error) {
 	s.moreMu.Lock()
 	defer s.moreMu.Unlock()
@@ -552,15 +565,24 @@ func (s *Service) SearchMore(id string) (int, error) {
 		return 0, ErrNotDone
 	}
 	calls := MoreCalls(r)
-	if calls == 0 {
+	if calls == 0 && r.Pending == 0 {
 		return 0, ErrNoMore
 	}
 	pages := max(1, r.PagesPerQuery)
 	r.Queries = moreState(r)
+	r.Batch = r.batch() + 1
+	pending, err := s.takePending(&r)
+	if err != nil {
+		return 0, err
+	}
+	if pending {
+		calls, pages = 0, 0 // read those; the queries go no further
+	} else if calls == 0 {
+		return 0, ErrNoMore
+	}
 	for i := range r.Queries {
 		r.Queries[i].Until = r.Queries[i].Pages + pages
 	}
-	r.Batch = r.batch() + 1
 	r.ChannelsBefore, r.NewBefore = r.Counts.Channels, r.Counts.New
 	r.MaxSearchCalls += calls
 	r.State, r.Message, r.Progress = Queued, "", Progress{}
@@ -971,6 +993,10 @@ func (s *Service) search(rc *runCtx, r *Run, w *Work) error {
 		s.saveWork(r.ID, w)
 		s.saveRun(r)
 	}
+	if err := s.capChannels(r, w); err != nil {
+		return err
+	}
+	r.Counts.Channels = r.ChannelsBefore + len(w.Channels)
 	if len(w.Channels) == 0 {
 		if r.batch() > 1 {
 			addNote(r, request.Notef(request.Info, request.CodeNoLeads, "Search %d found no channels this run didn't have already.", r.batch()))
@@ -1022,7 +1048,10 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 			if l.Verdict == "" {
 				continue // never judged by the filter: read again, with its lengths
 			}
-			if !slices.Contains(r.kindsOf(*c), l.Kind) {
+			if want := r.kindsOf(*c); l.Kind == KindOther || !slices.Contains(want, l.Kind) {
+				if slices.Contains(want, KindOther) {
+					continue // judged for another topic: judge it for this one
+				}
 				s.dropChannel(r, c, DropNoMatch)
 				continue
 			}
@@ -1313,10 +1342,13 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 					sc, c := rs.scores[j], &w.Channels[i]
 					if sc.Checks != nil {
 						sc.Checks.LongForm = c.LongForm
-						sc.Verdict, sc.Unconfirmed = sc.Checks.Verdict(sc.Kind, r.kindsOf(*c))
+						sc.Verdict, sc.Unconfirmed = sc.Checks.Verdict(sc.Kind, sc.Fit, r.kindsOf(*c))
 						if sc.Verdict == VerdictReject {
 							s.dropChannel(r, c, DropNoMatch)
 							continue
+						}
+						if sc.Kind == "" {
+							sc.Kind = KindOther
 						}
 					}
 					c.Score = &sc

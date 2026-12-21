@@ -388,6 +388,8 @@ export interface LeadRun {
   published_after: string
   pages_per_query: number
   max_search_calls: number
+  max_channels?: number
+  pending?: number
   state: string
   message?: string
   progress: { done: number; total: number }
@@ -426,6 +428,8 @@ export interface LeadsData extends LeadCommon {
   Files: NicheFileStatus[] | null
   Kinds: string[]
   AnyQueries: number
+  AnyChannels: number
+  AnyChannelsMax: number
   Accept: string
   Exts: string
   MaxMB: number
@@ -465,6 +469,7 @@ export interface LeadRunData extends LeadCommon {
   Classes: Record<string, number> | null
   Terminal: boolean
   MoreCalls: number
+  MorePending: number
   CanMore: boolean
   Route: Step[]
   Dropped: string[] | null

@@ -87,7 +87,11 @@
       run.disabled = true;
       let r = null, j = {};
       try { r = await fetch('/api/leads/runs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches, niche_file_id: page.dataset.id})}); j = await r.json().catch(() => ({})); } catch (err) {}
-      if (r && r.ok && j.run_id) { location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
+      if (r && r.ok && j.run_id) {
+        const out = j.out_of_niche || [];
+        if (out.length) alert(out.map(t => '“' + t + '”').join(', ') + (out.length === 1 ? ' is out of your niches. Iris is searching it anyway.' : ' are out of your niches. Iris is searching them anyway.'));
+        else if (j.niche_unchecked) alert("The AI model didn't answer, so Iris couldn't check whether these are in your niches. It is searching anyway.");
+        location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
       const es = j.errors || {form: 'Iris could not start the run. Try again.'};
       pick.querySelector('.err[data-for=form]').textContent = Object.values(es).join(' ');
       upd();
