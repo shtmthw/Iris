@@ -55,6 +55,7 @@ const (
 	DropUnavailable = "channel_unavailable"
 	DropInactive    = "inactive"
 	DropFetchFailed = "fetch_failed"
+	DropNoMatch     = "no_match" // the niche filter rejected it
 )
 
 // Progress is a step's progress.
@@ -151,6 +152,9 @@ type WorkChannel struct {
 	// Unscored: the lead step failed for this channel. It merges with no
 	// score, so the lead shows as not scored and its next run scores it.
 	Unscored bool `json:"unscored,omitempty"`
+	// LongForm is the niche filter's 8-minute check, from the recent
+	// uploads' lengths.
+	LongForm Answer `json:"long_form,omitempty"`
 }
 
 // Work is work.json.
@@ -163,6 +167,7 @@ type YouTube interface {
 	SearchVideos(ctx context.Context, q string, after time.Time, pageToken string) (youtube.SearchPage, error)
 	Channels(ctx context.Context, ids []string) ([]youtube.Channel, error)
 	RecentUploads(ctx context.Context, playlist string, n int) ([]youtube.Upload, error)
+	Durations(ctx context.Context, ids []string) (map[string]float64, error)
 }
 
 // Options configure a Service.
@@ -452,6 +457,7 @@ func (s *Service) CleanNiches(in []Niche) ([]Niche, request.FieldErrors) {
 			c.Label = c.Queries[0]
 		}
 		c.About = textx.Plain(n.About, MaxAboutRunes)
+		c.Kind, _ = kindByName(n.Kind)
 		out = append(out, c)
 	}
 	return out, nil
@@ -1012,6 +1018,15 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 		if !ok {
 			continue
 		}
+		if r.filtered() {
+			if l.Verdict == "" {
+				continue // never judged by the filter: read again, with its lengths
+			}
+			if !slices.Contains(r.kindsOf(*c), l.Kind) {
+				s.dropChannel(r, c, DropNoMatch)
+				continue
+			}
+		}
 		c.Stage, c.Reused = stageQualified, true
 		c.NeedsScore = !l.Scored()
 		if c.NeedsScore {
@@ -1046,7 +1061,27 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 				s.log.Warn("lead uploads failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
 				ups = nil // read as no recent uploads
 			}
-			s.applyUploads(r, c, ups)
+			var secs map[string]float64
+			if r.filtered() && len(ups) > 0 {
+				ids := make([]string, len(ups))
+				for i, u := range ups {
+					ids[i] = u.VideoID
+				}
+				if secs, err = s.o.YouTube.Durations(rc.ctx, ids); err != nil {
+					if rc.ctx.Err() != nil {
+						return errStop
+					}
+					if waited, werr := s.ytWait(rc, r, w, err); waited {
+						if werr != nil {
+							return errStop
+						}
+						continue
+					}
+					s.log.Warn("lead video lengths failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
+					secs = nil // the 8-minute check is unknown
+				}
+			}
+			s.applyUploads(r, c, ups, secs)
 			if sinceSave++; sinceSave >= 10 {
 				sinceSave = 0
 				s.qualifyProgress(r, w)
@@ -1131,16 +1166,19 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 
 // applyUploads adds a channel's recent uploads: the titles for the page
 // and the lead step, contacts from their descriptions, and the upload rate.
-func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload) {
+// secs are the videos' lengths, for the niche filter.
+func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, secs map[string]float64) {
 	if c.Contacts == nil {
 		c.Contacts = &Contacts{}
 	}
 	var texts []Text
 	var su []ScoreUpload
+	var lens []float64
 	for _, u := range ups {
+		lens = append(lens, secs[u.VideoID])
 		title := textx.Plain(u.Title, UploadTitleRunes)
 		c.Meta.RecentTitles = append(c.Meta.RecentTitles, title)
-		su = append(su, ScoreUpload{Title: u.Title, Description: u.Description})
+		su = append(su, ScoreUpload{Title: u.Title, Description: u.Description, Seconds: secs[u.VideoID]})
 		from := FromChannel
 		if u.VideoID != "" {
 			from = FromVideo(u.VideoID)
@@ -1154,6 +1192,9 @@ func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload) {
 	*c.Contacts = dedupe(merged)
 	if c.Input != nil {
 		c.Input.Uploads = NewScoreInput("", "", su).Uploads
+	}
+	if r.filtered() {
+		c.LongForm = longForm(lens)
 	}
 	c.Meta.UploadsPerMonth, c.Meta.LastUploadAt = youtube.Activity(ups, s.now())
 	c.Meta.UploadsPerMonth = float64(int(c.Meta.UploadsPerMonth*10+0.5)) / 10
@@ -1253,7 +1294,11 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 				for j, i := range b.idx {
 					in[j] = *w.Channels[i].Input
 				}
-				res[k].scores, res[k].blanked, res[k].err = sc.ScoreBatch(rc.ctx, r.Niches[b.niche], in)
+				judge := sc.ScoreBatch
+				if r.filtered() {
+					judge = sc.FilterBatch
+				}
+				res[k].scores, res[k].blanked, res[k].err = judge(rc.ctx, r.Niches[b.niche], in)
 			}()
 		}
 		wg.Wait()
@@ -1265,8 +1310,16 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 			switch {
 			case rs.err == nil:
 				for j, i := range b.idx {
-					sc := rs.scores[j]
-					w.Channels[i].Score = &sc
+					sc, c := rs.scores[j], &w.Channels[i]
+					if sc.Checks != nil {
+						sc.Checks.LongForm = c.LongForm
+						sc.Verdict, sc.Unconfirmed = sc.Checks.Verdict(sc.Kind, r.kindsOf(*c))
+						if sc.Verdict == VerdictReject {
+							s.dropChannel(r, c, DropNoMatch)
+							continue
+						}
+					}
+					c.Score = &sc
 				}
 				r.Counts.Scored += len(b.idx)
 				done += len(b.idx)

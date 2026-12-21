@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id":    { "type": "string" },
+          "niche": { "type": "string", "enum": ["Car and vehicle", "Storytelling", "Geopolitics", "Nature", "Movie and web series", "Business breakdown", "Food", "none"] }
+        },
+        "required": ["id", "niche"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": false
+}

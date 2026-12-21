@@ -54,7 +54,7 @@ export function Leads() {
           {!d.LLMOK && (
             <Item>
               <div style={{ marginTop: 22 }}>
-                <Banner info>{d.LLMWhy} Runs still search YouTube, and scoring waits for the AI model.</Banner>
+                <Banner info>{d.LLMWhy} Typed niches can't be checked until it is back. Search any still searches YouTube, and scoring waits for the AI model.</Banner>
               </div>
             </Item>
           )}
@@ -146,7 +146,7 @@ function RunRows({ d }: { d: LeadsData }) {
 }
 
 function StartForm({ d }: { d: LeadsData }) {
-  const [mode, setMode] = useState<'type' | 'file'>('type')
+  const [mode, setMode] = useState<'type' | 'any' | 'file'>('type')
   const [niches, setNiches] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [title, setTitleField] = useState('')
@@ -155,7 +155,8 @@ function StartForm({ d }: { d: LeadsData }) {
   const [busy, setBusy] = useState(false)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
   const n = new Set(lines.map((s) => s.toLowerCase())).size
-  const calls = n * d.PagesPerQuery
+  const queries = mode === 'any' ? d.AnyQueries : n
+  const calls = queries * d.PagesPerQuery
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -167,6 +168,10 @@ function StartForm({ d }: { d: LeadsData }) {
       if (lines.length > d.MaxNiches) return setErrors({ niches: `Type at most ${d.MaxNiches} niches.` })
       setBusy(true)
       r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { niches: lines.map((l) => ({ label: l, queries: [l], about: '' })) })
+      if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
+    } else if (mode === 'any') {
+      setBusy(true)
+      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true })
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else {
       if (!file) return setErrors({ file: 'Choose a file.' })
@@ -190,20 +195,33 @@ function StartForm({ d }: { d: LeadsData }) {
         label="How to give niches"
         options={[
           ['type', 'Type niches'],
+          ['any', 'Search any'],
           ['file', 'Upload a file'],
         ]}
       />
-      {mode === 'type' ? (
+      {mode !== 'file' ? (
         <>
-          <div className="field">
-            <label htmlFor="niches">
-              Niches <span className="opt">(one per line, up to {d.MaxNiches}; each line is searched as written)</span>
-            </label>
-            <textarea id="niches" className="input" rows={7} placeholder={'faceless history documentaries\ncar review channels'} value={niches} onChange={(e) => setNiches(e.target.value)} aria-describedby="quota" aria-invalid={!!errors.niches || undefined} />
-            <p className="err">{errors.niches}</p>
-          </div>
+          {mode === 'any' ? (
+            <div>
+              <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches and keeps the channels that make your kind of video.</p>
+              <p className="hint">{d.Kinds.join(' · ')}</p>
+            </div>
+          ) : (
+            <div className="field">
+              <label htmlFor="niches">
+                Niches <span className="opt">(one per line, up to {d.MaxNiches}; each line is searched as written)</span>
+              </label>
+              <textarea id="niches" className="input" rows={7} placeholder={'car youtubers corolla bmw\nfall of empires explained'} value={niches} onChange={(e) => setNiches(e.target.value)} aria-describedby="kinds quota" aria-invalid={!!errors.niches || undefined} />
+              <p className="err" role="alert">
+                {errors.niches}
+              </p>
+              <p className="hint" id="kinds">
+                Only topics in your niches are searched: {d.Kinds.join(', ')}.
+              </p>
+            </div>
+          )}
           <p className="hint" id="quota" aria-live="polite">
-            This run uses at most <b>{calls}</b> YouTube search calls ({n} {d.PagesPerQuery > 1 ? `queries × ${d.PagesPerQuery} pages` : 'queries × 1 page'}).
+            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `queries × ${d.PagesPerQuery} pages` : 'queries × 1 page'}).
             {d.SearchLeft >= 0 && ` This install has ${d.SearchLeft} of 100 left today; the count resets at midnight Pacific.`} Footage searches share the same YouTube quota.
           </p>
           {d.SearchLeft >= 0 && calls > d.SearchLeft && <p className="hint">That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>}
@@ -233,10 +251,10 @@ function StartForm({ d }: { d: LeadsData }) {
       </p>
       <p>
         <motion.button type="submit" className="btn primary" disabled={busy} whileTap={{ scale: 0.96 }}>
-          {busy ? 'Starting…' : mode === 'type' ? 'Find leads' : 'Find niches'} <Arrow />
+          {busy ? (mode === 'type' ? 'Checking niches…' : 'Starting…') : mode === 'file' ? 'Find niches' : 'Find leads'} <Arrow />
         </motion.button>
       </p>
-      <p className="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 600 of the 10,000 daily units.</p>
+      <p className="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
     </form>
   )
 }

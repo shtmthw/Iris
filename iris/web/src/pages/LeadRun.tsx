@@ -82,6 +82,12 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
       <p className="lc-style" title={r.style || undefined}>
         {r.style || <span className="muted">No style given</span>}
       </p>
+      {r.verdict && (
+        <p className={'lc-verdict ' + r.verdict}>
+          <b>{r.verdict === 'match' ? 'Match' : 'Unsure'}</b> {r.kind}
+          {(r.unconfirmed?.length ?? 0) > 0 && ` · check: ${r.unconfirmed!.join(', ')}`}
+        </p>
+      )}
       {mail ? (
         <p className="lc-mail">
           <code title={mail.address}>{mail.address}</code>

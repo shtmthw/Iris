@@ -4,6 +4,7 @@ package web
 // leads.enabled false none of it is registered.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/caps"
 	"github.com/shtmthw/Iris/iris/internal/leads"
@@ -241,6 +243,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data := s.leadCommon()
 	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
 	data["Files"] = s.leads.NicheFiles()
+	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
 	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
@@ -294,6 +297,10 @@ func (s *Server) leadRunData(run leads.Run) map[string]any {
 		total++
 	}
 	slices.SortStableFunc(batches, func(a, b leadBatch) int { return a.N - b.N })
+	// Channels that match the filter come before those it is unsure of.
+	for _, b := range batches {
+		slices.SortStableFunc(b.Rows, func(x, y leadRow) int { return verdictRank(x) - verdictRank(y) })
+	}
 	calls := leads.MoreCalls(run)
 	data := s.leadCommon()
 	data["R"], data["Batches"], data["Total"], data["Classes"], data["Terminal"] = leadRunViews1(run), batches, total, classes, run.State.Terminal()
@@ -305,12 +312,22 @@ func (s *Server) leadRunData(run leads.Run) map[string]any {
 	return data
 }
 
+func verdictRank(r leadRow) int {
+	switch {
+	case !r.Scored:
+		return 2
+	case r.Verdict == leads.VerdictUnsure:
+		return 1
+	}
+	return 0
+}
+
 func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0] }
 
 func droppedWords(m map[string]int) []string {
-	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable"}
+	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching"}
 	var out []string
-	for _, k := range []string{leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+	for _, k := range []string{leads.DropNoMatch, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
 		if n := m[k]; n > 0 {
 			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
 		}
@@ -383,11 +400,17 @@ func (s *Server) nicheData(id string) (map[string]any, bool) {
 	return data, true
 }
 
-// leadRunStart is POST /api/leads/runs.
+// nicheCheckTimeout keeps the niche check under Cloudflare's 100 s limit
+// for a response.
+const nicheCheckTimeout = 80 * time.Second
+
+// leadRunStart is POST /api/leads/runs. Typed niches must be in the
+// agency's niches, or nothing is searched.
 func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Niches      []leads.Niche `json:"niches"`
 		NicheFileID string        `json:"niche_file_id"`
+		Any         bool          `json:"any"` // Search any: every niche, nothing typed
 	}
 	if err := decodeStrict(r, &body); err != nil {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
@@ -397,11 +420,30 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"niche_file_id": "Unknown niche file."})
 		return
 	}
+	if body.Any && (len(body.Niches) > 0 || body.NicheFileID != "") {
+		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "Search any takes no niches."})
+		return
+	}
 	if !s.takeCap(w, caps.LeadRuns) {
 		return
 	}
-	id, ferrs, err := s.leads.StartRun(body.Niches, body.NicheFileID)
+	var id string
+	ns, ferrs, err := leads.AnyNiches(), request.FieldErrors(nil), error(nil)
+	if !body.Any {
+		ctx, cancel := context.WithTimeout(r.Context(), nicheCheckTimeout)
+		ns, ferrs, err = s.leads.CheckNiches(ctx, body.Niches)
+		cancel()
+	}
+	if err == nil && ferrs == nil {
+		id, ferrs, err = s.leads.StartRun(ns, body.NicheFileID)
+	}
+	if body.Any && ferrs != nil { // its niches aren't typed: max_niches_per_run is under 7
+		ferrs = request.FieldErrors{"form": ferrs["niches"]}
+	}
 	switch {
+	case errors.Is(err, leads.ErrUnavailable):
+		s.p.Caps().Return(caps.LeadRuns)
+		s.leadErr(w, r, err)
 	case err != nil:
 		s.p.Caps().Return(caps.LeadRuns)
 		s.log.Error("leads: run start failed", "err", err)

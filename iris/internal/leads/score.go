@@ -61,6 +61,9 @@ const (
 type ScoreUpload struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
+	// Seconds is the video's length, 0 when unknown; only the niche filter
+	// reads and shows it.
+	Seconds float64 `json:"seconds,omitempty"`
 }
 
 // ScoreInput is one channel as the lead step sees it: the title, the
@@ -76,7 +79,7 @@ type ScoreInput struct {
 func NewScoreInput(title, desc string, ups []ScoreUpload) *ScoreInput {
 	in := &ScoreInput{Title: textx.Plain(title, ChannelTitleRunes), Description: textx.Plain(desc, ChannelDescRunes), Uploads: []ScoreUpload{}}
 	for _, u := range ups {
-		in.Uploads = append(in.Uploads, ScoreUpload{Title: textx.Plain(u.Title, UploadTitleRunes), Description: textx.Plain(u.Description, UploadDescRunes)})
+		in.Uploads = append(in.Uploads, ScoreUpload{Title: textx.Plain(u.Title, UploadTitleRunes), Description: textx.Plain(u.Description, UploadDescRunes), Seconds: u.Seconds})
 	}
 	return in
 }
@@ -86,6 +89,9 @@ type Niche struct {
 	Label   string   `json:"label"`
 	Queries []string `json:"queries"`
 	About   string   `json:"about"`
+	// Kind is which of the agency's niches (Kinds) it belongs to, set by
+	// Iris, never by a request; "" in runs from before the niche filter.
+	Kind string `json:"kind,omitempty"`
 }
 
 // LeadsSystem renders the lead step's system prompt.
@@ -241,13 +247,28 @@ func (sc *Scorer) ScoreBatch(ctx context.Context, n Niche, batch []ScoreInput) (
 	if err != nil {
 		return nil, 0, err
 	}
+	var scores []Score
+	blanked := 0
+	err = sc.ask(ctx, sys, user, LeadsSchema, LeadsSchemaName, func(text string) (err error) {
+		scores, blanked, err = ValidateScores(text, len(batch), n.Label)
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return scores, blanked, nil
+}
+
+// ask makes one structured call and hands its answer to use, once more when
+// the call fails or use refuses the answer. Its errors are ScoreBatch's.
+func (sc *Scorer) ask(ctx context.Context, sys, user string, schema json.RawMessage, name string, use func(text string) error) error {
 	var last error
 	for range maxScoreBatchCalls {
 		resp, err := sc.Model.Chat(ctx, llm.Request{Purpose: llm.PurposeLeads, System: sys, Messages: []llm.Message{{Role: llm.User, Text: user}},
-			JSONSchema: LeadsSchema, SchemaName: LeadsSchemaName, MaxTokens: sc.MaxTokens})
+			JSONSchema: schema, SchemaName: name, MaxTokens: sc.MaxTokens})
 		if err != nil {
 			if ctx.Err() != nil || llm.IsFatal(err) || llm.FromKeys(err) != nil {
-				return nil, 0, err
+				return err
 			}
 			last = err
 			continue
@@ -256,13 +277,11 @@ func (sc *Scorer) ScoreBatch(ctx context.Context, n Niche, batch []ScoreInput) (
 			last = fmt.Errorf("stop reason %s", resp.StopReason)
 			continue
 		}
-		scores, blanked, err := ValidateScores(resp.Message.Text, len(batch), n.Label)
-		if err == nil {
-			return scores, blanked, nil
+		if last = use(resp.Message.Text); last == nil {
+			return nil
 		}
-		last = err
 	}
-	return nil, 0, fmt.Errorf("%w: %w", ErrUnscored, last)
+	return fmt.Errorf("%w: %w", ErrUnscored, last)
 }
 
 // ErrUnscored: a batch failed twice, with unusable answers or failed calls.

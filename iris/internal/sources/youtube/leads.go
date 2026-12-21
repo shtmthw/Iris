@@ -1,9 +1,9 @@
 package youtube
 
 // Lead calls (LEADS.md 4): search.list without the licence filter,
-// channels.list and playlistItems.list. They share the adapter's key and
-// quota counter with discovery, and are not a sources.Adapter. Only these
-// three Data API endpoints are ever called; nothing here fetches a
+// channels.list, playlistItems.list and, for video lengths, videos.list.
+// They share the adapter's key and quota counter with discovery, and are
+// not a sources.Adapter. Only these four Data API endpoints are ever called; nothing here fetches a
 // youtube.com page, a linked site or a write endpoint.
 
 import (
@@ -237,6 +237,44 @@ func (a *Adapter) RecentUploads(ctx context.Context, playlist string, n int) ([]
 		if len(out) == n {
 			break
 		}
+	}
+	return out, nil
+}
+
+// Durations runs videos.list for up to 50 video ids, one unit, and returns
+// their lengths in seconds. A video YouTube doesn't return is left out.
+func (a *Adapter) Durations(ctx context.Context, ids []string) (map[string]float64, error) {
+	var valid []string
+	for _, id := range ids {
+		if validID(id) {
+			valid = append(valid, id)
+		}
+	}
+	if len(valid) == 0 {
+		return nil, nil
+	}
+	if len(valid) > MaxRecentUploads {
+		return nil, fmt.Errorf("youtube: at most %d videos per call", MaxRecentUploads)
+	}
+	v := url.Values{"part": {"contentDetails"}, "id": {strings.Join(valid, ",")}, "maxResults": {strconv.Itoa(MaxRecentUploads)}}
+	body, err := a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/videos?" + v.Encode(), BeforeNetwork: a.take(BucketUnits), Key: keySpec})
+	if err != nil {
+		return nil, err
+	}
+	var vr struct {
+		Items []struct {
+			ID             string `json:"id"`
+			ContentDetails struct {
+				Duration string `json:"duration"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &vr); err != nil {
+		return nil, fmt.Errorf("youtube: bad videos response: %w", err)
+	}
+	out := map[string]float64{}
+	for _, it := range vr.Items {
+		out[it.ID] = ParseISODuration(it.ContentDetails.Duration)
 	}
 	return out, nil
 }

@@ -20,19 +20,25 @@
   <li class="todo">Contacts</li>
   <li class="todo">Review</li>
 </ol></div></nav>
-<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}">
-{{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Runs still search YouTube, and scoring waits for the AI model.</span></p>{{end}}
+<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}">
+{{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Typed niches can't be checked until it is back. Search any still searches YouTube, and scoring waits for the AI model.</span></p>{{end}}
 <div class="cols">
   <form class="card upload" id="start" novalidate>
     <h2>New run</h2>
     <div class="modes toggles" role="radiogroup" aria-label="How to give niches">
       <label class="tog"><input type="radio" name="mode" value="type" checked><span>{{template "icon" "done"}}Type niches</span></label>
+      <label class="tog"><input type="radio" name="mode" value="any"><span>{{template "icon" "done"}}Search any</span></label>
       <label class="tog"><input type="radio" name="mode" value="file"><span>{{template "icon" "done"}}Upload a file</span></label>
     </div>
+    <div id="m-any" hidden>
+      <p>Nothing to type: Iris searches all {{len .Kinds}} of your niches and keeps the channels that make your kind of video.</p>
+      <p class="hint">{{join .Kinds " · "}}</p>
+    </div>
     <div id="m-type">
-      <div class="field"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written)</span></label>
-        <textarea id="niches" rows="7" placeholder="faceless history documentaries&#10;car review channels" aria-describedby="err-niches quota"></textarea>
-        <div class="err" id="err-niches" data-for="niches"></div></div>
+      <div class="field" id="f-niches"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written)</span></label>
+        <textarea id="niches" rows="7" placeholder="car youtubers corolla bmw&#10;fall of empires explained" aria-describedby="err-niches kinds quota"></textarea>
+        <div class="err" id="err-niches" data-for="niches" role="alert"></div>
+        <p class="hint" id="kinds">Only topics in your niches are searched: {{join .Kinds ", "}}.</p></div>
       <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls (<span id="q-n">0</span> {{if gt .PagesPerQuery 1}}queries × {{.PagesPerQuery}} pages{{else}}queries × 1 page{{end}}).{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
       <p class="hint" id="q-warn" hidden>That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>
     </div>
@@ -51,7 +57,7 @@
     </div>
     <div class="err" data-for="form" role="alert"></div>
     <p class="spaced"><button type="submit" class="btn" id="go"><span>Find leads</span> {{template "icon" "arrow"}}</button></p>
-    <p class="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 600 of the 10,000 daily units.</p>
+    <p class="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
   </form>
   <aside>
     <h2>Runs</h2>
@@ -90,14 +96,14 @@
   const pages = +page.dataset.pages, left = +page.dataset.left, maxN = +page.dataset.max;
   function lines(){ return $('niches').value.split('\n').map(s => s.trim()).filter(Boolean); }
   function quota(){
-    const n = new Set(lines().map(s => s.toLowerCase())).size;
+    const n = mode() === 'any' ? +page.dataset.any : new Set(lines().map(s => s.toLowerCase())).size;
     $('q-n').textContent = n; $('q-max').textContent = n * pages;
     $('q-warn').hidden = !(left >= 0 && n * pages > left);
   }
   function setMode(m){
     f.querySelector('input[name=mode][value="' + m + '"]').checked = true;
-    $('m-type').hidden = m !== 'type'; $('m-file').hidden = m !== 'file';
-    label.textContent = m === 'type' ? 'Find leads' : 'Find niches';
+    $('m-type').hidden = m === 'file'; $('f-niches').hidden = m === 'any'; $('m-any').hidden = m !== 'any'; $('m-file').hidden = m !== 'file';
+    label.textContent = m === 'file' ? 'Find niches' : 'Find leads'; quota();
   }
   f.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => setMode(r.value)));
   $('niches').addEventListener('input', quota); quota();
@@ -124,6 +130,9 @@
       if (ls.length > maxN) { showErrs({niches: 'Type at most ' + maxN + ' niches.'}); return; }
       url = '/api/leads/runs';
       opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''}))})};
+    } else if (mode() === 'any') {
+      url = '/api/leads/runs';
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true})};
     } else {
       const fd = new FormData(), x = file.files[0];
       if (!x) { showErrs({file: 'Choose a file.'}); return; }
@@ -131,7 +140,7 @@
       fd.append('title', $('title').value); fd.append('focus', $('focus').value);
       url = '/api/leads/niches'; opts = {method: 'POST', body: fd};
     }
-    go.disabled = true; label.textContent = 'Starting…';
+    go.disabled = true; label.textContent = mode() === 'type' ? 'Checking niches…' : 'Starting…';
     try { r = await fetch(url, opts); j = await r.json().catch(() => ({})); } catch (err) {}
     if (r && r.ok && j.run_id) { location.href = '/leads/runs/' + encodeURIComponent(j.run_id); return; }
     if (r && r.ok && j.file_id) { location.href = '/leads/niches/' + encodeURIComponent(j.file_id); return; }

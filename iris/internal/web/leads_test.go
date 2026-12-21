@@ -62,6 +62,13 @@ func newLeadEnv(t *testing.T, edit func(*config.Config)) *leadEnv {
 		if r.Purpose == llm.PurposeNiches {
 			return fake.Text(`{"niches":[{"label":"Faceless history","queries":["faceless history"],"about":"Narrated ` + evil + `"}]}`), nil
 		}
+		switch r.SchemaName {
+		case leads.NicheCheckSchemaName:
+			return fake.Text(fakeNicheCheck(r.Messages[0].Text)), nil
+		case leads.FilterSchemaName:
+			return fake.Text(`{"channels":[{"cid":"c1","niche":"Geopolitics","faceless":"YES","voiceover":"YES","scripted":"YES","edited_visuals":"YES",` +
+				`"hook":"YES","segments":"YES","on_screen_text":"UNKNOWN","fit":90,"style":"docs","reason":"History."}]}`), nil
+		}
 		return fake.Text(`{"channels":[{"cid":"c1","fit":90,"style":"docs","reason":"History."}]}`), nil
 	}}
 	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Model: m, Sources: []request.SourceInfo{

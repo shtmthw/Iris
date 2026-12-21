@@ -2,7 +2,7 @@
 // found in an agency document, lead runs on their own queue (search,
 // qualify, score, extract, merge), the lead store, and the 30-day refresh
 // janitor. It lists channels with the emails and links they publish; it
-// never sends email and never fetches anything but three YouTube Data API
+// never sends email and never fetches anything but four YouTube Data API
 // endpoints.
 package leads
 
@@ -50,10 +50,16 @@ type Lead struct {
 	Style             string    `json:"style"`
 	Reason            string    `json:"reason"`
 	ScoredNiche       string    `json:"scored_niche"`
-	Emails            []Email   `json:"emails"`
-	Links             []Link    `json:"links"`
-	FetchedAt         time.Time `json:"fetched_at"`
-	FirstSeenAt       time.Time `json:"first_seen_at"`
+	// The niche filter's result: the channel's niche, VerdictMatch or
+	// VerdictUnsure, and for unsure what it could not confirm. Empty in
+	// leads scored before the filter.
+	Kind        string    `json:"kind,omitempty"`
+	Verdict     string    `json:"verdict,omitempty"`
+	Unconfirmed []string  `json:"unconfirmed,omitempty"`
+	Emails      []Email   `json:"emails"`
+	Links       []Link    `json:"links"`
+	FetchedAt   time.Time `json:"fetched_at"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
 }
 
 // Scored reports whether the lead step has scored the lead. An unscored
@@ -119,6 +125,11 @@ type Score struct {
 	Style  string `json:"style"`
 	Reason string `json:"reason"`
 	Niche  string `json:"niche"`
+	// Set by the niche filter only.
+	Kind        string   `json:"kind,omitempty"`
+	Checks      *Checks  `json:"checks,omitempty"`
+	Verdict     string   `json:"verdict,omitempty"`
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
 }
 
 // Upsert is one channel a run merges into leads.json. A nil Meta, Score
@@ -293,6 +304,7 @@ func (s *Store) Merge(ups []Upsert) (int, error) {
 		}
 		if u.Score != nil {
 			l.Fit, l.Style, l.Reason, l.ScoredNiche = u.Score.Fit, u.Score.Style, u.Score.Reason, u.Score.Niche
+			l.Kind, l.Verdict, l.Unconfirmed = u.Score.Kind, u.Score.Verdict, u.Score.Unconfirmed
 		}
 		if u.Contacts != nil {
 			l.Emails, l.Links = Finish(*u.Contacts, s.maxEmails, s.maxLinks)

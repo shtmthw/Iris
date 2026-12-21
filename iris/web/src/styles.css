@@ -2311,6 +2311,13 @@ a.run:hover .open .arr {
   overflow: hidden;
   min-height: 2.9em;
 }
+.lc-verdict {
+  font-size: 13px;
+  color: var(--muted);
+}
+.lc-verdict.match b {
+  color: var(--ok);
+}
 .lc-mail {
   display: flex;
   gap: 8px;

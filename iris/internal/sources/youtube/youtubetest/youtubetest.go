@@ -1,5 +1,5 @@
 // Package youtubetest is a fake YouTube Data API for lead tests. It
-// answers only GET search, channels and playlistItems under /youtube/v3,
+// answers only GET search, channels, playlistItems and videos under /youtube/v3,
 // and records anything else as a forbidden call (LEADS.md 4.6, 13.3 #3).
 package youtubetest
 
@@ -29,6 +29,7 @@ type Channel struct {
 // Upload is one fake upload.
 type Upload struct {
 	VideoID, Title, Description, PublishedAt string
+	Duration                                 string // ISO 8601, such as PT12M3S; "" = videos.list leaves it out
 }
 
 // Hit is one search result.
@@ -122,7 +123,7 @@ func apiErr(w http.ResponseWriter, status int, reason string) {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ep := strings.TrimPrefix(r.URL.Path, Prefix+"/")
-	allowed := r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, Prefix+"/") && (ep == "search" || ep == "channels" || ep == "playlistItems")
+	allowed := r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, Prefix+"/") && (ep == "search" || ep == "channels" || ep == "playlistItems" || ep == "videos")
 	if !allowed {
 		s.Forbidden = append(s.Forbidden, r.Method+" "+r.URL.Path)
 		s.mu.Unlock()
@@ -224,6 +225,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if items == nil {
 			items = []map[string]any{}
 		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	case "videos":
+		items := []map[string]any{}
+		s.mu.Lock()
+		for id := range strings.SplitSeq(q.Get("id"), ",") {
+			for _, ups := range s.Uploads {
+				for _, u := range ups {
+					if u.VideoID == id && u.Duration != "" {
+						items = append(items, map[string]any{"id": id, "contentDetails": map[string]any{"duration": u.Duration}})
+					}
+				}
+			}
+		}
+		s.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"items": items})
 	}
 }

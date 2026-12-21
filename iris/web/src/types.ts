@@ -424,6 +424,8 @@ export interface LeadsData extends LeadCommon {
   Runs: LeadRun[] | null
   Active: boolean
   Files: NicheFileStatus[] | null
+  Kinds: string[]
+  AnyQueries: number
   Accept: string
   Exts: string
   MaxMB: number
@@ -443,6 +445,9 @@ export interface LeadRow {
   subscribers_hidden: boolean
   fit: number
   style: string
+  kind?: string
+  verdict?: string
+  unconfirmed?: string[]
   emails: { address: string; type: string }[] | null
   URL: string
   About: string
