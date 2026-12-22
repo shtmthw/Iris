@@ -18,7 +18,7 @@
   <li class="current" aria-current="step">Niches{{if eq .St.State "done"}} <span class="d">{{len .F.Niches}} found</span>{{end}}</li>
   <li class="todo">Search YouTube</li><li class="todo">Qualify</li><li class="todo">Score</li><li class="todo">Contacts</li><li class="todo">Review</li>
 </ol></div></nav>
-<main class="wrap" id="page" data-id="{{.St.ID}}" data-terminal="{{.Terminal}}" data-max="{{.MaxNiches}}" data-searches="{{range .Searches}}{{.}} {{end}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}">
+<main class="wrap" id="page" data-id="{{.St.ID}}" data-terminal="{{.Terminal}}" data-max="{{.MaxNiches}}" data-calls="{{range .RunCalls}}{{.}} {{end}}" data-left="{{.SearchLeft}}">
 <div class="meta">
   <p class="muted">{{with .St.FileName}}{{.}} · {{end}}{{.St.Format}}{{with .St.Focus}} · Note for the AI: “{{.}}”{{end}} · State: <strong>{{fileword .St.State}}</strong></p>
   {{if .Busy}}<p class="meta-acts"><button class="btn secondary small" id="cancel">Cancel</button></p>{{end}}
@@ -41,7 +41,7 @@
 <div class="bar">
   <span class="sel" id="sel">None ticked</span>
   <button type="submit" class="btn" id="run" disabled><span>Run selected</span> {{template "icon" "arrow"}}</button>
-  <span class="msg muted" id="quota">Tick up to {{.MaxNiches}} niches. One niche uses up to {{index .Searches 1}} of YouTube's 100 daily search calls, and many niches at least 2 each{{if ge .SearchLeft 0}}; {{.SearchLeft}} are left today{{end}}.</span>
+  <span class="msg muted" id="quota">Tick up to {{.MaxNiches}} niches. One niche uses up to {{index .RunCalls 1}} of YouTube's 100 daily search calls{{if ge .SearchLeft 0}}; {{.SearchLeft}} are left today{{end}}.</span>
   <div class="err" data-for="form" role="alert"></div>
 </div>
 </form>
@@ -61,19 +61,19 @@
 <script nonce="{{.Nonce}}">
 (function(){
   const $ = id => document.getElementById(id), page = $('page'), base = '/api/leads/niches/' + encodeURIComponent(page.dataset.id);
-  const maxN = +page.dataset.max, pages = +page.dataset.pages, left = +page.dataset.left, searches = page.dataset.searches.trim().split(' ');
+  const maxN = +page.dataset.max, left = +page.dataset.left, calls = page.dataset.calls.trim().split(' ');
   const pick = $('pick');
   if (pick) {
     const run = $('run'), boxes = [...pick.querySelectorAll('.pick')];
     function upd(){
       const on = boxes.filter(b => b.checked);
       boxes.forEach(b => b.closest('li').classList.toggle('picked', b.checked));
-      const q = +searches[Math.min(maxN, on.length)];
+      const q = +calls[Math.min(maxN, on.length)];
       $('sel').textContent = on.length ? on.length + ' ticked' : 'None ticked';
       $('sel').classList.toggle('on', on.length > 0);
       run.disabled = !on.length || on.length > maxN;
       run.querySelector('span').textContent = on.length ? 'Run ' + on.length + ' niche' + (on.length === 1 ? '' : 's') : 'Run selected';
-      if (on.length) $('quota').textContent = 'At most ' + (q * pages) + ' search calls' + (left >= 0 ? ' of the ' + left + ' left today' : '') + (left >= 0 && q * pages > left ? '; the run waits for the reset at midnight Pacific and goes on by itself.' : '.') + (on.length > maxN ? ' Tick at most ' + maxN + '.' : '');
+      if (on.length) $('quota').textContent = 'At most ' + q + ' search calls' + (left >= 0 ? ' of the ' + left + ' left today' : '') + (left >= 0 && q > left ? '; the run waits for the reset at midnight Pacific and goes on by itself.' : '.') + (on.length > maxN ? ' Tick at most ' + maxN + '.' : '');
     }
     pick.addEventListener('change', upd); pick.addEventListener('input', upd); upd();
     pick.addEventListener('submit', async e => {

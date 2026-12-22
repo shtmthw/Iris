@@ -503,7 +503,7 @@ func TestAnyChannelCap(t *testing.T) {
 		}
 		return fake.Text(`{"channels":[` + strings.Join(out, ",") + `]}`), nil
 	}
-	id, ferrs, err := e.svc.StartAny(9)
+	id, ferrs, err := e.svc.StartAny(9, 0)
 	if ferrs != nil || err != nil {
 		t.Fatal(ferrs, err)
 	}
@@ -540,12 +540,12 @@ func TestAnyChannelCap(t *testing.T) {
 		t.Fatal("each channel read once", len(ls), yt.Calls())
 	}
 	for _, bad := range []int{-1, 0, MaxAnyChannels + 1} {
-		if _, ferrs, _ := e.svc.StartAny(bad); ferrs["max_channels"] == "" {
+		if _, ferrs, _ := e.svc.StartAny(bad, 0); ferrs["max_channels"] == "" {
 			t.Fatal(bad)
 		}
 	}
 	// Under the cap nothing waits.
-	id, _, _ = e.svc.StartAny(DefaultAnyChannels)
+	id, _, _ = e.svc.StartAny(DefaultAnyChannels, 0)
 	if r := e.wait(id); r.MaxChannels != 150 || r.Pending != 0 || r.Counts.Channels != 26 {
 		t.Fatalf("%+v", r)
 	}
@@ -558,7 +558,7 @@ func TestCapSurvivesRestart(t *testing.T) {
 	r := &Run{ID: "run_aaaaaaaaaaaaaaaa", MaxChannels: 2}
 	w := &Work{}
 	for i := range 5 {
-		w.Channels = append(w.Channels, WorkChannel{ID: fmt.Sprint(i), Niche: i % 2})
+		w.Channels = append(w.Channels, WorkChannel{ID: fmt.Sprint(i), Niche: i % 2, Stage: stageFound})
 	}
 	full := slices.Clone(w.Channels)
 	if err := s.capChannels(r, w); err != nil || len(w.Channels) != 2 || r.Pending != 3 {

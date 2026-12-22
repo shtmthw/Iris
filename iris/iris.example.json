@@ -43,6 +43,7 @@
     "recent_days": 90,
     "pages_per_query": 1,
     "recent_uploads": 10,
+    "want_emails": 30,
     "watch_videos": 1,
     "read_websites": true,
     "min_uploads_per_month": 0,

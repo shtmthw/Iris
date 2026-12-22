@@ -184,7 +184,7 @@ func TestCapRefills(t *testing.T) {
 	yt.Search[Kinds[0].Queries[0]] = [][]youtubetest.Hit{hs}
 	e := newEnv(t, t.TempDir(), yt, func(o *Options) { o.Leads.PagesPerQuery = 1 })
 	e.m.Func = filterModel()
-	id, _, err := e.svc.StartAny(5)
+	id, _, err := e.svc.StartAny(5, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

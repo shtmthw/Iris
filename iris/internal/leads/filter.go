@@ -132,12 +132,13 @@ const (
 // order Search for more takes them.
 const PendingFile = "pending.json"
 
-// StartAny queues a Search any run that reads at most maxChannels channels.
-func (s *Service) StartAny(maxChannels int) (string, request.FieldErrors, error) {
+// StartAny queues a Search any run that has the AI check at most maxChannels
+// channels and looks for wantEmails emails, 0 for none in particular.
+func (s *Service) StartAny(maxChannels, wantEmails int) (string, request.FieldErrors, error) {
 	if maxChannels < 1 || maxChannels > MaxAnyChannels {
 		return "", request.FieldErrors{"max_channels": fmt.Sprintf("Choose 1 to %d channels.", MaxAnyChannels)}, nil
 	}
-	return s.startRun(AnyNiches(), "", maxChannels)
+	return s.startRun(AnyNiches(), "", maxChannels, wantEmails)
 }
 
 // spread orders channels so that every niche gets its turn: the first
@@ -167,14 +168,27 @@ func spread(cs []WorkChannel) []WorkChannel {
 // rest in pending.json. The rest is written first: after a crash in between,
 // work.json still holds every channel and the cap is applied again.
 func (s *Service) capChannels(r *Run, w *Work) error {
-	if r.MaxChannels <= 0 || len(w.Channels) <= r.MaxChannels {
+	if r.MaxChannels <= 0 {
 		return nil
 	}
-	cs := spread(w.Channels)
-	if err := s.savePending(r, cs[r.MaxChannels:]); err != nil {
+	// A run that searched on for more emails has channels it is done with.
+	var past, found []WorkChannel
+	for _, c := range w.Channels {
+		if c.Stage == stageFound {
+			found = append(found, c)
+		} else {
+			past = append(past, c)
+		}
+	}
+	room := max(0, r.MaxChannels-r.judged(&Work{Channels: past}))
+	if len(found) <= room {
+		return nil
+	}
+	cs := spread(found)
+	if err := s.savePending(r, cs[room:]); err != nil {
 		return err
 	}
-	w.Channels = cs[:r.MaxChannels]
+	w.Channels = append(past, cs[:room]...)
 	s.saveRun(r)
 	s.saveWork(r.ID, w)
 	return nil
@@ -225,14 +239,13 @@ func (s *Service) refill(r *Run, w *Work) (bool, error) {
 		return false, nil
 	}
 	have := map[string]bool{}
-	judged := 0
 	for _, c := range w.Channels {
 		have[c.ID] = true
-		if c.Stage != stageDropped {
-			judged++
-		}
 	}
-	n := min(r.MaxChannels-judged, maxRefill*r.MaxChannels-len(w.Channels))
+	n := r.MaxChannels - r.judged(w)
+	if r.WantEmails == 0 { // most channels publish no email: read all it found
+		n = min(n, maxRefill*r.MaxChannels-len(w.Channels))
+	}
 	if n <= 0 {
 		return false, nil
 	}

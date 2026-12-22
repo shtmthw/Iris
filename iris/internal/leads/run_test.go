@@ -178,7 +178,7 @@ func (e *env) wait(id string) Run {
 
 func (e *env) start(ns ...Niche) string {
 	e.t.Helper()
-	id, ferrs, err := e.svc.StartRun(ns, "")
+	id, ferrs, err := e.svc.StartRun(ns, "", 0)
 	if err != nil || ferrs != nil {
 		e.t.Fatal(ferrs, err)
 	}
@@ -484,14 +484,14 @@ func TestStartRunChecks(t *testing.T) {
 		many = append(many, Niche{Label: fmt.Sprint("n", i), Queries: []string{fmt.Sprint("q", i)}})
 	}
 	for _, bad := range [][]Niche{nil, many, {{Label: "x", Queries: []string{"!!!"}}}, {{Label: "x", Queries: []string{"a", "b", "c", "d"}}}} {
-		if _, ferrs, _ := e2.svc.StartRun(bad, ""); ferrs == nil {
+		if _, ferrs, _ := e2.svc.StartRun(bad, "", 0); ferrs == nil {
 			t.Errorf("accepted %v", bad)
 		}
 	}
-	if _, ferrs, _ := e2.svc.StartRun(niches(), "nf_missing"); ferrs["niche_file_id"] == "" {
+	if _, ferrs, _ := e2.svc.StartRun(niches(), "nf_missing", 0); ferrs["niche_file_id"] == "" {
 		t.Fatal(ferrs)
 	}
-	id, _, _ := e2.svc.StartRun([]Niche{{Queries: []string{"  Faceless   HISTORY!! docs "}}}, "")
+	id, _, _ := e2.svc.StartRun([]Niche{{Queries: []string{"  Faceless   HISTORY!! docs "}}}, "", 0)
 	r, _ := e2.svc.LoadRun(id)
 	if r.Niches[0].Label != "faceless history docs" || r.MaxSearchCalls != 2 {
 		t.Fatalf("%+v", r)

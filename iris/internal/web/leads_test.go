@@ -54,6 +54,7 @@ func newLeadEnv(t *testing.T, edit func(*config.Config)) *leadEnv {
 		os.MkdirAll(d, 0o755)
 	}
 	cfg.Leads.Enabled = true
+	cfg.Leads.WantEmails = 0 // emails_test.go turns it on
 	cfg.Topics.MaxUploadBytes = 64 << 10
 	if edit != nil {
 		edit(&cfg)

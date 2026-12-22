@@ -238,3 +238,33 @@ func TestLeadEmailFoundOnSite(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+// A run looks for the configured number of emails unless the form asks for
+// another, and its page says how far it is.
+func TestLeadWantEmails(t *testing.T) {
+	e := newLeadEnv(t, func(c *config.Config) { c.Leads.Enabled = true })
+	const niche = `"niches":[{"label":"corolla","queries":["corolla"],"about":""}]`
+	for body, want := range map[string]int{`{` + niche + `}`: 0, `{` + niche + `,"want_emails":7}`: 7, `{"any":true,"want_emails":100}`: 100} {
+		s := startOK(t, e, body)
+		if r := e.waitRun(t, s.RunID); r.WantEmails != want {
+			t.Errorf("%s: %d", body, r.WantEmails)
+		}
+	}
+	for _, n := range []string{"-1", "101"} {
+		if r := start(e, `{`+niche+`,"want_emails":`+n+`}`); r.code != 400 || !strings.Contains(r.body, `"want_emails":"Choose 0 to 100 emails."`) {
+			t.Errorf("%s: %d %s", n, r.code, r.body)
+		}
+	}
+	if c := runCalls(10, 1, 30); c[0] != 0 || c[1] != 42 || c[6] != 36 {
+		t.Error(c)
+	}
+	if c := runCalls(2, 1, 0); c[1] != 6 {
+		t.Error(c)
+	}
+	if w := droppedWords(map[string]int{leads.DropNoEmail: 3}); len(w) != 1 || w[0] != "3 with no public email" {
+		t.Error(w)
+	}
+	if b := do(e.h, "GET", "/leads", nil).Body.String(); !strings.Contains(b, `id="want" min="0" max="100"`) {
+		t.Error("the classic form lacks the number of emails")
+	}
+}

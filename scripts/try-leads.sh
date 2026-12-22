@@ -66,7 +66,7 @@ for line in open(sys.argv[1]).readlines()[int(sys.argv[2]):]:
         tokens[k] += e.get("in_tokens", 0) + e.get("out_tokens", 0)
     elif m == "leads: watching goes to the next model":
         limits[(e.get("limited"), e.get("why"))] += 1
-    elif m.startswith(("leads: videos are watched", "lead websites", "lead run", "lead videos not")):
+    elif m.startswith(("leads: videos are watched", "lead websites", "lead run", "lead videos not", "lead batch")):
         other.append(line.strip())
 print("\nAI calls:")
 for k in sorted(calls, key=str):

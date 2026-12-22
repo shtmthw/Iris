@@ -154,6 +154,7 @@ type Leads struct {
 	Language           string   `json:"language"`              // two letters; the niche filter leaves channels in other languages out; "" keeps every language [DEFAULT "en"]
 	RecentUploads      int      `json:"recent_uploads"`        // 1 to 50 [DEFAULT 10]
 	ReadWebsites       bool     `json:"read_websites"`         // look for an email on a creator's own website when the descriptions have none [DEFAULT true]
+	WantEmails         int      `json:"want_emails"`           // emails a run looks for: channels that publish none are left out before the AI is asked, and it searches on until it has this many; 0 = list every channel, one search [DEFAULT 30]
 	WatchVideos        int      `json:"watch_videos"`          // 0 to 3 videos of each channel a Gemini model watches for someone on camera; 0 = judge by text only [DEFAULT 1]
 	MinUploadsPerMonth float64  `json:"min_uploads_per_month"` // [DEFAULT 0: nothing dropped]
 	ReuseWithin        Duration `json:"reuse_within"`          // [DEFAULT 24h]
@@ -364,7 +365,7 @@ func Default() Config {
 		Topics: Topics{Enabled: true, MaxConcurrent: 1, MaxUploadBytes: 10 << 20, MaxTextRunes: 400_000, MaxSegments: 4000,
 			ChunkRunes: 60_000, MaxPerChunk: 40, MaxTopics: 50, MinImportance: 1, MaxBatchSearch: 10, MergeSimilar: true,
 			Formats: append([]string(nil), TopicFormats...)},
-		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, Language: "en", RecentUploads: 10, WatchVideos: 1, ReadWebsites: true, ReuseWithin: Duration(24 * time.Hour),
+		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, Language: "en", RecentUploads: 10, WantEmails: 30, WatchVideos: 1, ReadWebsites: true, ReuseWithin: Duration(24 * time.Hour),
 			RefreshAfter: Duration(600 * time.Hour), MaxNichesPerRun: 30, MaxNichesPerChunk: 30, MaxNiches: 60,
 			ScoreBatchSize: 10, ScoreConcurrency: 2, MinFitShown: 50, MaxEmails: 5, MaxLinks: 10},
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", NicheEffort: "medium", MaxTokens: 16000,
@@ -697,6 +698,9 @@ func (l Leads) problems() []string {
 	}
 	if l.RecentUploads < 1 || l.RecentUploads > 50 {
 		out = append(out, "leads.recent_uploads must be 1 to 50")
+	}
+	if l.WantEmails < 0 || l.WantEmails > 100 {
+		out = append(out, "leads.want_emails must be 0 to 100 (0 lists every channel, with or without an email)")
 	}
 	if l.WatchVideos < 0 || l.WatchVideos > 3 {
 		out = append(out, "leads.watch_videos must be 0 to 3 (0 judges channels by their text only)")

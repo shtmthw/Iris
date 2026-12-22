@@ -291,7 +291,7 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 	if !r.filtered() || !s.mustWatch() {
 		return nil
 	}
-	want := s.o.Leads.WatchVideos
+	want, before := s.o.Leads.WatchVideos, unwatched(w)
 	known := s.watched.get(s.now())
 	var todo []int
 	for i := range w.Channels {
@@ -432,17 +432,20 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 			s.saveRun(r)
 		}
 	}
-	n := 0
+	if n := unwatched(w) - before; n > 0 {
+		addNote(r, request.Notef(request.Info, request.CodeLeadsNotWatched, "%d %s no video that could be watched. %s listed under Not confirmed.", n, plural(n, "channel had", "channels had"), plural(n, "It is", "They are")))
+		s.saveRun(r)
+	}
+	return nil
+}
+
+func unwatched(w *Work) (n int) {
 	for _, c := range w.Channels {
 		if c.Stage == stageQualified && c.Unwatched {
 			n++
 		}
 	}
-	if n > 0 {
-		addNote(r, request.Notef(request.Info, request.CodeLeadsNotWatched, "%d %s no video that could be watched. %s listed under Not confirmed.", n, plural(n, "channel had", "channels had"), plural(n, "It is", "They are")))
-		s.saveRun(r)
-	}
-	return nil
+	return n
 }
 
 // publish puts the channels that are settled on the page while the run goes

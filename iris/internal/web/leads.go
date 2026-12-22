@@ -226,6 +226,7 @@ func (s *Server) leadCommon() map[string]any {
 		"Keys":          s.keyReport(),
 		"PagesPerQuery": cfg.PagesPerQuery, "SearchLeft": s.leads.SearchCallsLeft(), "MaxNiches": cfg.MaxNichesPerRun,
 		"MinFit": cfg.MinFitShown, "Searches": typedSearches(cfg.MaxNichesPerRun), "LLMOK": avail, "LLMWhy": why,
+		"RunCalls": runCalls(cfg.MaxNichesPerRun, cfg.PagesPerQuery, cfg.WantEmails),
 	}
 }
 
@@ -235,6 +236,18 @@ func typedSearches(most int) []int {
 	out := make([]int, most+1)
 	for n := range out {
 		out[n] = leads.TypedSearches(n)
+	}
+	return out
+}
+
+// runCalls lists the most search calls a run with 0, 1, 2, ... niches makes,
+// with the pages it reads to find its emails.
+func runCalls(most, pages, want int) []int {
+	out := typedSearches(most)
+	for n := range out {
+		if out[n] *= max(1, pages); want > 0 && n > 0 {
+			out[n] *= max(1, leads.EmailSearchCalls/out[n])
+		}
 	}
 	return out
 }
@@ -266,6 +279,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data["Files"] = s.leads.NicheFiles()
 	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
 	data["AnyChannels"], data["AnyChannelsMax"] = leads.DefaultAnyChannels, leads.MaxAnyChannels
+	data["WantEmails"], data["WantEmailsMax"], data["EmailSearchCalls"] = s.leads.Config().WantEmails, leads.MaxWantEmails, leads.EmailSearchCalls
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
 	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
@@ -349,9 +363,10 @@ func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0]
 
 func droppedWords(m map[string]int) []string {
 	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching",
-		leads.DropShort: "short videos only", leads.DropLanguage: "in another language", leads.DropGames: "video games", leads.DropOnCamera: "with someone on camera"}
+		leads.DropShort: "short videos only", leads.DropLanguage: "in another language", leads.DropGames: "video games", leads.DropOnCamera: "with someone on camera",
+		leads.DropNoEmail: "with no public email"}
 	var out []string
-	for _, k := range []string{leads.DropOnCamera, leads.DropGames, leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+	for _, k := range []string{leads.DropNoEmail, leads.DropOnCamera, leads.DropGames, leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
 		if n := m[k]; n > 0 {
 			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
 		}
@@ -437,6 +452,7 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		Niches      []leads.Niche `json:"niches"`
 		NicheFileID string        `json:"niche_file_id"`
 		Any         bool          `json:"any"`          // Search any: every niche, nothing typed
+		WantEmails  *int          `json:"want_emails"`  // emails to look for, 0 = list every channel; absent = leads.want_emails
 		MaxChannels *int          `json:"max_channels"` // with any: the most channels to read; absent = the default
 	}
 	if err := decodeStrict(r, &body); err != nil {
@@ -464,12 +480,16 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		err   error
 	)
 	res := map[string]any{}
+	want := s.leads.Config().WantEmails
+	if body.WantEmails != nil {
+		want = *body.WantEmails
+	}
 	if body.Any {
 		n := leads.DefaultAnyChannels
 		if body.MaxChannels != nil {
 			n = *body.MaxChannels
 		}
-		id, ferrs, err = s.leads.StartAny(n)
+		id, ferrs, err = s.leads.StartAny(n, want)
 		if m := ferrs["niches"]; m != "" { // its niches aren't typed: max_niches_per_run is under 7
 			ferrs = request.FieldErrors{"form": m}
 		}
@@ -484,7 +504,7 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if ferrs == nil {
-			id, ferrs, err = s.leads.StartRun(ns, body.NicheFileID)
+			id, ferrs, err = s.leads.StartRun(ns, body.NicheFileID, want)
 		}
 		if len(ck.Outside) > 0 {
 			res["out_of_niche"] = ck.Outside

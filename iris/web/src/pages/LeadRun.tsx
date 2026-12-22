@@ -223,6 +223,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
   const detail =
     word(d, 'run', R.state) +
     (R.state === 'searching' && p.total ? `: query ${p.done + 1} of ${p.total}` : R.state === 'qualifying' && p.total ? `: ${p.done} of ${p.total} channels read` : R.state === 'scoring' && p.total ? `: ${p.done} of ${p.total} channels scored` : R.state === 'watching' && p.total ? `: ${p.done} of ${p.total} channels watched` : '') +
+    (R.want_emails && !d.Terminal ? ` · ${R.counts.with_email} of ${R.want_emails} emails found` : '') +
     (R.message ? ` · ${R.message}` : '')
   const batches = (d.Batches ?? []).map((b) => ({ ...b, rows: (b.Rows ?? []).filter((r) => !filter || r.Class === filter) })).filter((b) => b.rows.length)
   const cls = d.Classes ?? {}
@@ -267,7 +268,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
                     See the emails and links <Arrow down />
                   </a>
                 ) : !d.Terminal ? (
-                  <span className="muted">Then: {(R.batch ?? 1) > 1 ? 'New leads are added below' : 'Leads appear when the run is done'}</span>
+                  <span className="muted">Then: {(R.batch ?? 1) > 1 ? 'New leads are added below' : 'Leads appear below as they are found'}</span>
                 ) : null}
               </p>
             </Item>
@@ -331,7 +332,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
               <Cards rows={b.rows.filter((r) => !confirmed(r))} onAll={setAll} />
             </div>
           ))}
-          {!(d.Batches ?? []).length && <p className="empty">{d.Terminal ? 'This run added no channels.' : 'Channels appear here when the run is done.'}</p>}
+          {!(d.Batches ?? []).length && <p className="empty">{d.Terminal ? 'This run added no channels.' : 'Channels appear here as they are found.'}</p>}
           {(d.Batches ?? []).length > 0 && !batches.length && <p className="empty">No channel matches this filter.</p>}
           {d.CanMore ? (
             <InView as="div" className="panel" style={{ marginTop: 32 }}>

@@ -118,7 +118,7 @@ func TestNicheFiles(t *testing.T) {
 		t.Fatal(fi.Mode())
 	}
 	// Ticked niches run, recording the file.
-	rid, ferrs, err := e.svc.StartRun([]Niche{nf.Niches[0].Niche}, id)
+	rid, ferrs, err := e.svc.StartRun([]Niche{nf.Niches[0].Niche}, id, 0)
 	if err != nil || ferrs != nil {
 		t.Fatal(ferrs, err)
 	}

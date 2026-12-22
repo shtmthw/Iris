@@ -11,9 +11,9 @@
 <section class="sign{{if $closed}} closed{{end}}" aria-label="Run status"><div class="wrap">
   <div class="pict">{{template "icon" (or (and (eq .R.State "done") "done") (and (eq .R.State "failed") "failed") (and (eq .R.State "cancelled") "cancelled") "search")}}</div>
   <div><h1>{{range $i, $n := .R.Niches}}{{if lt $i 3}}{{if $i}}, {{end}}{{$n.Label}}{{end}}{{end}}{{if gt (len .R.Niches) 3}} and {{sub (len .R.Niches) 3}} more{{end}}</h1>
-    <p class="detail">{{runword .R.State}}{{if and (eq .R.State "searching") .R.Progress.Total}}: query {{inc .R.Progress.Done}} of {{.R.Progress.Total}}{{else if and (eq .R.State "qualifying") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels read{{else if and (eq .R.State "scoring") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels scored{{else if and (eq .R.State "watching") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels watched{{end}}{{with .R.Message}} · {{.}}{{end}}</p></div>
+    <p class="detail">{{runword .R.State}}{{if and (eq .R.State "searching") .R.Progress.Total}}: query {{inc .R.Progress.Done}} of {{.R.Progress.Total}}{{else if and (eq .R.State "qualifying") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels read{{else if and (eq .R.State "scoring") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels scored{{else if and (eq .R.State "watching") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels watched{{end}}{{if and .R.WantEmails (not .Terminal)}} · {{.R.Counts.WithEmail}} of {{.R.WantEmails}} emails found{{end}}{{with .R.Message}} · {{.}}{{end}}</p></div>
   <p class="big">{{if eq .R.State "done"}}{{.R.Counts.New}}<small>new lead{{if ne .R.Counts.New 1}}s{{end}}</small>{{else}}{{.R.Counts.Channels}}<small>channel{{if ne .R.Counts.Channels 1}}s{{end}}</small>{{end}}</p>
-  {{if eq .R.State "done"}}<a class="next" href="#h-leads"><span class="arr">{{template "icon" "arrow-down"}}</span><span>Then<b>See the emails and links</b></span></a>{{else if not .Terminal}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{if gt .R.Batch 1}}New leads are added below{{else}}Leads appear when the run is done{{end}}</b></span></p>{{end}}
+  {{if eq .R.State "done"}}<a class="next" href="#h-leads"><span class="arr">{{template "icon" "arrow-down"}}</span><span>Then<b>See the emails and links</b></span></a>{{else if not .Terminal}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{if gt .R.Batch 1}}New leads are added below{{else}}Leads appear below as they are found{{end}}</b></span></p>{{end}}
 </div></section>
 <nav class="route" aria-label="From niches to leads"><div class="wrap"><ol>
 {{range .Route}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{if eq .State "done"}}{{template "icon" "done"}}{{end}}{{.Name}}{{with .Detail}} <span class="d">{{.}}</span>{{end}}</li>{{end}}
@@ -39,7 +39,7 @@
   {{with .Confirmed}}<div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
   {{with .Open}}<h3 class="lbatch">Not confirmed <span class="muted">· {{len .}} to check by hand</span></h3>
   <div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
-</div>{{else}}<p class="empty">{{if .Terminal}}This run added no channels.{{else}}Channels appear here when the run is done.{{end}}</p>{{end}}
+</div>{{else}}<p class="empty">{{if .Terminal}}This run added no channels.{{else}}Channels appear here as they are found.{{end}}</p>{{end}}
 <p class="empty" id="none" hidden>No channel matches this filter.</p>
 {{if .CanMore}}<div class="more" id="more-box">
   <button type="button" class="btn" id="more"><span>Search for more</span> {{template "icon" "arrow"}}</button>

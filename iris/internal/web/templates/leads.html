@@ -20,7 +20,7 @@
   <li class="todo">Contacts</li>
   <li class="todo">Review</li>
 </ol></div></nav>
-<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}" data-searches="{{range .Searches}}{{.}} {{end}}">
+<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}" data-email-calls="{{.EmailSearchCalls}}" data-searches="{{range .Searches}}{{.}} {{end}}">
 {{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Runs still search YouTube, and scoring waits for the AI model.</span></p>{{end}}
 <div class="cols">
   <form class="card upload" id="start" novalidate>
@@ -41,7 +41,9 @@
         <textarea id="niches" rows="7" placeholder="car youtubers corolla bmw&#10;fall of empires explained" aria-describedby="err-niches kinds quota"></textarea>
         <div class="err" id="err-niches" data-for="niches" role="alert"></div>
         <p class="hint" id="kinds">Your niches: {{join .Kinds ", "}}. Other topics are searched too, and Iris tells you.</p></div>
-      <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls (<span id="q-n">0</span> {{if gt .PagesPerQuery 1}}searches × {{.PagesPerQuery}} pages{{else}}searches × 1 page{{end}}).{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
+      <div class="field"><label for="want">Emails to find <span class="muted">(channels with no public email are skipped before the AI is used; 0 lists every channel)</span></label>
+        <input type="number" id="want" min="0" max="{{.WantEmailsMax}}" inputmode="numeric" value="{{.WantEmails}}"><div class="err" data-for="want_emails" role="alert"></div></div>
+      <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls: <span id="q-n">0</span> searches<span id="q-pages"></span>.{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
       <p class="hint" id="q-warn" hidden>That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>
     </div>
     <div id="m-file" hidden>
@@ -59,7 +61,7 @@
     </div>
     <div class="err" data-for="form" role="alert"></div>
     <p class="spaced"><button type="submit" class="btn" id="go"><span>Find leads</span> {{template "icon" "arrow"}}</button></p>
-    <p class="privacy">A rough budget: 20 niches at 1 page use 40 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
+    <p class="privacy">A rough budget: a page of results takes {{index .Searches 1}} search calls for 1 niche; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
   </form>
   <aside>
     <h2>Runs</h2>
@@ -99,8 +101,11 @@
   function lines(){ return $('niches').value.split('\n').map(s => s.trim()).filter(Boolean); }
   function quota(){
     const n = mode() === 'any' ? +page.dataset.any : +searches[Math.min(maxN, new Set(lines().map(s => s.toLowerCase())).size)];
-    $('q-n').textContent = n; $('q-max').textContent = n * pages;
-    $('q-warn').hidden = !(left >= 0 && n * pages > left);
+    const want = +$('want').value, one = n * pages;
+    const calls = want > 0 && one > 0 ? one * Math.max(1, Math.floor(+page.dataset.emailCalls / one)) : one;
+    $('q-n').textContent = n; $('q-max').textContent = calls;
+    $('q-pages').textContent = (calls > n ? ', and up to ' + calls / n + ' pages of each' : '') + (calls > one ? ' until it has ' + want + (want === 1 ? ' email' : ' emails') : '');
+    $('q-warn').hidden = !(left >= 0 && calls > left);
   }
   function setMode(m){
     f.querySelector('input[name=mode][value="' + m + '"]').checked = true;
@@ -108,7 +113,7 @@
     label.textContent = m === 'file' ? 'Find niches' : 'Find leads'; quota();
   }
   f.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => setMode(r.value)));
-  $('niches').addEventListener('input', quota); quota();
+  $('niches').addEventListener('input', quota); $('want').addEventListener('input', quota); quota();
   function showFile(){ const x = file.files[0]; drop.hidden = !!x; $('picked').hidden = !x; if (x) $('pk-name').textContent = x.name; }
   file.addEventListener('change', showFile);
   $('pk-clear').addEventListener('click', () => { file.value = ''; showFile(); file.focus(); });
@@ -136,10 +141,10 @@
       if (!ls.length) { showErrs({niches: 'Type at least one niche.'}); return; }
       if (ls.length > maxN) { showErrs({niches: 'Type at most ' + maxN + ' niches.'}); return; }
       url = '/api/leads/runs';
-      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''}))})};
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''})), want_emails: +$('want').value})};
     } else if (mode() === 'any') {
       url = '/api/leads/runs';
-      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true, max_channels: +$('max-channels').value})};
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true, max_channels: +$('max-channels').value, want_emails: +$('want').value})};
     } else {
       const fd = new FormData(), x = file.files[0];
       if (!x) { showErrs({file: 'Choose a file.'}); return; }

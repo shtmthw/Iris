@@ -156,11 +156,15 @@ function StartForm({ d }: { d: LeadsData }) {
   const [errors, setErrors] = useState<FieldErrors>({})
   const [busy, setBusy] = useState(false)
   const [channels, setChannels] = useState(d.AnyChannels)
+  const [want, setWant] = useState(d.WantEmails)
   const [started, setStarted] = useState<RunStarted | null>(null)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
   const n = new Set(lines.map((s) => s.toLowerCase())).size
   const queries = mode === 'any' ? d.AnyQueries : (d.Searches[Math.min(n, d.MaxNiches)] ?? 0)
-  const calls = queries * d.PagesPerQuery
+  const page = queries * d.PagesPerQuery
+  const emails = Number.isFinite(want) ? want : d.WantEmails
+  // A run that looks for emails goes on to the next pages until it has enough.
+  const calls = emails > 0 && page > 0 ? page * Math.max(1, Math.floor(d.EmailSearchCalls / page)) : page
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -171,12 +175,12 @@ function StartForm({ d }: { d: LeadsData }) {
       if (!lines.length) return setErrors({ niches: 'Type at least one niche.' })
       if (lines.length > d.MaxNiches) return setErrors({ niches: `Type at most ${d.MaxNiches} niches.` })
       setBusy(true)
-      r = await send<RunStarted>('POST', '/api/leads/runs', { niches: lines.map((l) => ({ label: l, queries: [l], about: '' })) })
+      r = await send<RunStarted>('POST', '/api/leads/runs', { niches: lines.map((l) => ({ label: l, queries: [l], about: '' })), want_emails: emails })
       if (r.ok && r.body.run_id && needsNotice(r.body)) return setStarted(r.body)
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else if (mode === 'any') {
       setBusy(true)
-      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true, max_channels: Number.isFinite(channels) ? channels : d.AnyChannels })
+      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true, max_channels: Number.isFinite(channels) ? channels : d.AnyChannels, want_emails: emails })
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else {
       if (!file) return setErrors({ file: 'Choose a file.' })
@@ -236,8 +240,19 @@ function StartForm({ d }: { d: LeadsData }) {
               </p>
             </div>
           )}
+          <div className="field">
+            <span className="label">
+              Emails to find <span className="opt">(channels with no public email are skipped before the AI is used; 0 lists every channel)</span>
+            </span>
+            <div>
+              <Stepper value={want} onChange={setWant} label="emails" min={0} max={d.WantEmailsMax} />
+            </div>
+            <p className="err" role="alert">
+              {errors.want_emails}
+            </p>
+          </div>
           <p className="hint" id="quota" aria-live="polite">
-            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `searches × ${d.PagesPerQuery} pages` : 'searches × 1 page'}{mode === 'any' ? '' : ': fewer niches get more searches each'}).
+            This run uses at most <b>{calls}</b> YouTube search calls: {queries} searches{calls > queries ? `, and up to ${calls / queries} pages of each` : ''}{emails > 0 && calls > page ? ` until it has ${emails} ${emails === 1 ? 'email' : 'emails'}` : ''}.
             {d.SearchLeft >= 0 && ` This install has ${d.SearchLeft} of 100 left today; the count resets at midnight Pacific.`} Footage searches share the same YouTube quota.
           </p>
           {d.SearchLeft >= 0 && calls > d.SearchLeft && <p className="hint">That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>}
@@ -270,7 +285,7 @@ function StartForm({ d }: { d: LeadsData }) {
           {busy ? (mode === 'type' ? 'Checking niches…' : 'Starting…') : mode === 'file' ? 'Find niches' : 'Find leads'} <Arrow />
         </motion.button>
       </p>
-      <p className="privacy">A rough budget: 1 niche uses {d.Searches[1]} of the 100 daily search calls, 6 use {d.Searches[Math.min(6, d.MaxNiches)]}; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
+      <p className="privacy">A rough budget: a page of results takes {d.Searches[1]} search calls for 1 niche and {d.Searches[Math.min(6, d.MaxNiches)]} for 6; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
       {started && <NicheNotice run={started} onClose={() => navigate(`/leads/runs/${encodeURIComponent(started.run_id!)}`)} />}
     </form>
   )

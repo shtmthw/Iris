@@ -457,6 +457,9 @@ func (s *Service) readSites(rc *runCtx, r *Run, w *Work) error {
 	}
 	read := total - len(todo)
 	s.log.Info("lead websites read", "run", r.ID, "channels", read, "with_email", found, "left", len(todo))
+	if r.WantEmails > 0 {
+		return nil // the others are left out, and counted there
+	}
 	addNote(r, request.Notef(request.Info, request.CodeLeadsWebsites, "Iris looked for an email on the websites of %d %s that had none and found one for %d.", read, plural(read, "channel", "channels"), found))
 	return nil
 }

@@ -62,6 +62,7 @@ const (
 	DropLanguage    = "other_language" // not in leads.language (niche filter)
 	DropGames       = "video_games"    // made from video games (niche filter)
 	DropOnCamera    = "on_camera"      // someone presents on camera in a video that was watched
+	DropNoEmail     = "no_email"       // publishes no email, in a run that looks for them (emails.go)
 )
 
 // Progress is a step's progress.
@@ -125,6 +126,18 @@ type Run struct {
 	// MaxChannels caps the channels each search reads (Search any), 0 for
 	// no cap; Pending is how many found ones wait in pending.json.
 	MaxChannels int `json:"max_channels,omitempty"`
+	// WantEmails is how many emails the run looks for, 0 for none in
+	// particular, and SearchCalls the search calls it has planned for that
+	// since it started or Search for more was pressed (emails.go).
+	WantEmails  int `json:"want_emails,omitempty"`
+	SearchCalls int `json:"search_calls,omitempty"`
+	// SearchingOn: it is past its first pages, looking for more emails;
+	// SearchEnded: YouTube allowed no more searches that day.
+	SearchingOn bool `json:"searching_on,omitempty"`
+	SearchEnded bool `json:"search_ended,omitempty"`
+	// NotesBefore is how many notes the run had when the current search
+	// began.
+	NotesBefore int `json:"notes_before,omitempty"`
 	// ByLength: each query searches for videos of 4 to 20 minutes or over
 	// 20 (queryLengths). Runs from before it search every length, and
 	// their page tokens belong to those searches.
@@ -501,16 +514,20 @@ func (s *Service) CleanNiches(in []Niche) ([]Niche, request.FieldErrors) {
 	return out, nil
 }
 
-// StartRun validates and queues a run (LEADS.md 7.1).
-func (s *Service) StartRun(niches []Niche, fileID string) (string, request.FieldErrors, error) {
-	return s.startRun(niches, fileID, 0)
+// StartRun validates and queues a run (LEADS.md 7.1) that looks for
+// wantEmails emails, 0 for none in particular.
+func (s *Service) StartRun(niches []Niche, fileID string, wantEmails int) (string, request.FieldErrors, error) {
+	return s.startRun(niches, fileID, 0, wantEmails)
 }
 
 // startRun is StartRun with a cap on the channels each search reads, 0 for
 // none.
-func (s *Service) startRun(niches []Niche, fileID string, maxChannels int) (string, request.FieldErrors, error) {
+func (s *Service) startRun(niches []Niche, fileID string, maxChannels, wantEmails int) (string, request.FieldErrors, error) {
 	ns, ferrs := s.CleanNiches(niches)
 	if ferrs != nil {
+		return "", ferrs, nil
+	}
+	if ferrs := checkWantEmails(wantEmails); ferrs != nil {
 		return "", ferrs, nil
 	}
 	if fileID != "" && !s.NicheFileExists(fileID) {
@@ -522,7 +539,7 @@ func (s *Service) startRun(niches []Niche, fileID string, maxChannels int) (stri
 		PublishedAfter: now.AddDate(0, 0, -max(1, s.o.Leads.RecentDays)),
 		Counts:         Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, MaxChannels: maxChannels}
 	if r.filtered() { // the others don't judge length
-		r.ByLength, r.PerNiche = true, perNiche(len(ns))
+		r.ByLength, r.PerNiche, r.WantEmails = true, perNiche(len(ns)), wantEmails
 		if r.any() {
 			r.PerNiche = anySearches
 		}
@@ -531,7 +548,7 @@ func (s *Service) startRun(niches []Niche, fileID string, maxChannels int) (stri
 		}
 	}
 	q := len(r.searches())
-	r.MaxSearchCalls, r.Queries = q*pages, make([]QueryState, q)
+	r.MaxSearchCalls, r.SearchCalls, r.Queries = q*pages, q*pages, make([]QueryState, q)
 	for i := range r.Queries {
 		r.Queries[i].Until = pages
 	}
@@ -624,6 +641,7 @@ func (s *Service) SearchMore(id string) (int, error) {
 	}
 	r.ChannelsBefore, r.NewBefore = r.Counts.Channels, r.Counts.New
 	r.MaxSearchCalls += calls
+	r.SearchCalls, r.NotesBefore, r.SearchingOn, r.SearchEnded = calls, len(r.Notes), false, false
 	r.State, r.Message, r.Progress = Queued, "", Progress{}
 	enterQuery(&r, 0)
 	s.saveRun(&r)
@@ -739,6 +757,9 @@ func (s *Service) execute(rc *runCtx, r *Run) {
 			if r.State == Done { // nothing found
 				break
 			}
+			if r.State == Searching && steps[i].state != Searching {
+				i = -1 // it needs more emails: once more from the next pages
+			}
 			continue
 		}
 		if rc.ctx.Err() != nil {
@@ -780,6 +801,7 @@ func (s *Service) failRun(r *Run, n request.Note) {
 // cancelRun ends a run as cancelled, keeping the channels it had read:
 // they are merged, unscored ones with "Not scored".
 func (s *Service) cancelRun(r *Run, w *Work) {
+	s.dropNoEmail(r, w)
 	ups := upserts(w, true)
 	if len(ups) > 0 {
 		n, err := s.store.Merge(ups)
@@ -844,6 +866,13 @@ func tooFast(err error) bool {
 // noYouTubeKey reports an error that means no YouTube key is usable now.
 func noYouTubeKey(err error) bool {
 	return errors.Is(err, keys.ErrNoKeys) || errors.Is(err, httpx.ErrNoRegistry)
+}
+
+// quotaGone reports whether err means that the key's YouTube quota is used
+// up for the day. Other installs that share the key use it too.
+func (s *Service) quotaGone(err error) bool {
+	var al *keys.AllLimitedError
+	return errors.Is(err, youtube.ErrQuota) || errors.As(err, &al) && al.Service == keys.YouTube && al.Until.After(keys.NextPacificMidnight(s.now()).Add(-time.Minute))
 }
 
 // ytWait waits out a used-up quota, a rate-limited key or a missing key
@@ -1086,6 +1115,11 @@ func (s *Service) search(rc *runCtx, r *Run, w *Work) error {
 			if rc.ctx.Err() != nil {
 				return errStop
 			}
+			if r.SearchingOn && s.quotaGone(err) {
+				// It has leads to show: don't hold them back until midnight.
+				r.SearchEnded = true
+				break
+			}
 			if waited, werr := s.ytWait(rc, r, w, err); waited {
 				if werr != nil {
 					return errStop
@@ -1189,6 +1223,10 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 		if !ok {
 			continue
 		}
+		if r.WantEmails > 0 && len(l.Emails) == 0 {
+			s.dropChannel(r, c, DropNoEmail)
+			continue
+		}
 		if r.filtered() {
 			if l.Verdict == "" || s.canWatch() && l.Watched == 0 {
 				continue // never judged by the filter, or never watched: read again
@@ -1236,6 +1274,16 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 				ups = nil // read as no recent uploads
 			}
 			ups, older := splitUploads(ups, s.o.Leads.RecentUploads)
+			if r.WantEmails > 0 && !s.mayHaveEmail(c, ups, older) {
+				s.noEmail(r, c)
+				if sinceSave++; sinceSave >= 10 {
+					sinceSave = 0
+					s.qualifyProgress(r, w)
+					s.saveWork(r.ID, w)
+					s.saveRun(r)
+				}
+				continue
+			}
 			var vids map[string]youtube.Video
 			if r.filtered() && len(ups) > 0 {
 				ids := make([]string, len(ups))
@@ -1276,6 +1324,9 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 			}
 		}
 		if len(batch) == 0 {
+			if err := s.onlyWithEmail(rc, r, w); err != nil {
+				return err
+			}
 			more, err := s.refill(r, w)
 			if err != nil {
 				return err
@@ -1734,7 +1785,10 @@ func (s *Service) extract(rc *runCtx, r *Run, w *Work) error {
 	}
 	r.Counts.New += n // watching added the others as it went
 	s.countContacts(r)
-	r.State, r.Progress, r.Message = Done, Progress{}, ""
+	if !s.searchOn(r, w) {
+		r.State, r.Progress, r.Message = Done, Progress{}, ""
+	}
+	s.saveWork(r.ID, w)
 	s.saveRun(r)
 	return nil
 }

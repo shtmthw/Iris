@@ -228,7 +228,7 @@ func (c *Client) watch(ctx context.Context, r llm.WatchRequest, one bool) (llm.R
 			} else if errors.Is(err, context.DeadlineExceeded) {
 				msg = "no answer within " + c.o.Timeout.String()
 			}
-			if failures++; failures > maxRetries {
+			if failures++; failures > maxRetries+len(c.o.Models)-1 {
 				return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Status: status, Message: msg}
 			}
 			if status >= 500 && c.others(rt) {

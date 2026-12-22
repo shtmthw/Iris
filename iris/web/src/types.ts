@@ -390,6 +390,7 @@ export interface LeadRun {
   pages_per_query: number
   max_search_calls: number
   max_channels?: number
+  want_emails?: number
   pending?: number
   state: string
   message?: string
@@ -416,6 +417,7 @@ export interface LeadCommon extends Common {
   Keys: KeyReport | null
   PagesPerQuery: number
   SearchLeft: number
+  RunCalls: number[]
   MaxNiches: number
   MinFit: number
   /** Searches[n] is how many searches a page of a run with n niches takes. */
@@ -433,6 +435,9 @@ export interface LeadsData extends LeadCommon {
   AnyQueries: number
   AnyChannels: number
   AnyChannelsMax: number
+  WantEmails: number
+  WantEmailsMax: number
+  EmailSearchCalls: number
   Accept: string
   Exts: string
   MaxMB: number
