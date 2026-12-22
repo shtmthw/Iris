@@ -423,7 +423,7 @@ func TestLeadSearchForMore(t *testing.T) {
 	e := newLeadEnv(t, nil)
 	e.seed(t)
 	page := do(e.h, "GET", "/leads/runs/"+e.runID, nil).Body.String()
-	if !strings.Contains(page, `id="more"`) || !strings.Contains(page, "Uses at most 1 YouTube search call;") {
+	if !strings.Contains(page, `id="more"`) || !strings.Contains(page, "Uses at most 2 YouTube search calls;") {
 		t.Fatal("the Search for more button and its cost")
 	}
 	if !strings.Contains(page, "root.classList.add('noscroll')") {

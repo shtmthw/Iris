@@ -1,6 +1,9 @@
-Topic searched for: {{.Label}}
+{{if .Label}}Topic searched for: {{.Label}}
 Search queries: {{.Queries}}
-Channels (JSON; "minutes" is a video's length, and Shorts are left out):
+{{if .About}}Videos of this topic: {{.About}}
+{{end}}{{else}}Topic searched for: none. Give fit for the niche you name for the channel; 0 for "none".
+{{end}}Channels (JSON). "minutes" is a video's length, Shorts are left out, "chapters" is how many chapters its
+description lists, "production_notes" are lines from the descriptions about how the videos are made:
 <channels>
 {{.ChannelsJSON}}
 </channels>

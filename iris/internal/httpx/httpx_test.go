@@ -355,3 +355,30 @@ func TestUserAgentNoContact(t *testing.T) {
 		t.Fatal(UserAgent("", ""))
 	}
 }
+
+// An error inside a 200 answer isn't cached, and one cached before is
+// fetched again.
+func TestCacheIf(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) <= 2 {
+			fmt.Fprint(w, "busy")
+			return
+		}
+		fmt.Fprint(w, "good")
+	}))
+	defer srv.Close()
+	c := New(Options{CacheDir: t.TempDir()})
+	get := func(ci func([]byte) bool) string {
+		b, err := c.Get(context.Background(), Call{Source: "x", URL: srv.URL + "/a", Cache: true, CacheIf: ci})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ok := func(b []byte) bool { return string(b) == "good" }
+	got := []string{get(nil), get(nil), get(ok), get(ok), get(ok)} // the first is cached as it was before CacheIf
+	if strings.Join(got, " ") != "busy busy busy good good" || hits.Load() != 3 {
+		t.Fatal(got, hits.Load())
+	}
+}

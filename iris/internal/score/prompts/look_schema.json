@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cid":   { "type": "string" },
+          "shows": { "type": "string" },
+          "match": { "type": "string", "enum": ["yes", "partial", "no"] }
+        },
+        "required": ["cid", "shows", "match"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["results"],
+  "additionalProperties": false
+}

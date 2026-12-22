@@ -41,7 +41,7 @@
 <div class="bar">
   <span class="sel" id="sel">None ticked</span>
   <button type="submit" class="btn" id="run" disabled><span>Run selected</span> {{template "icon" "arrow"}}</button>
-  <span class="msg muted" id="quota">Tick up to {{.MaxNiches}} niches. Each query uses {{.PagesPerQuery}} of YouTube's 100 daily search calls{{if ge .SearchLeft 0}}; {{.SearchLeft}} are left today{{end}}.</span>
+  <span class="msg muted" id="quota">Tick up to {{.MaxNiches}} niches. Each niche uses at least {{.PagesPerQuery}} × 2 of YouTube's 100 daily search calls{{if ge .SearchLeft 0}}; {{.SearchLeft}} are left today{{end}}.</span>
   <div class="err" data-for="form" role="alert"></div>
 </div>
 </form>

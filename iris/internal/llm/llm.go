@@ -48,6 +48,7 @@ type ToolCall struct {
 type ToolResult struct {
 	CallID, Name, JSON string
 	Images             [][]byte // JPEG frames
+	Sheet              bool     // Images is one contact sheet of every frame
 	IsError            bool
 }
 

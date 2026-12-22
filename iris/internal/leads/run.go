@@ -55,7 +55,9 @@ const (
 	DropUnavailable = "channel_unavailable"
 	DropInactive    = "inactive"
 	DropFetchFailed = "fetch_failed"
-	DropNoMatch     = "no_match" // the niche filter rejected it
+	DropNoMatch     = "no_match"       // the niche filter rejected it
+	DropShort       = "short_videos"   // no 8-minute videos to speak of (niche filter)
+	DropLanguage    = "other_language" // not in leads.language (niche filter)
 )
 
 // Progress is a step's progress.
@@ -117,9 +119,13 @@ type Run struct {
 	Batch int `json:"batch,omitempty"`
 	// MaxChannels caps the channels each search reads (Search any), 0 for
 	// no cap; Pending is how many found ones wait in pending.json.
-	MaxChannels int          `json:"max_channels,omitempty"`
-	Pending     int          `json:"pending,omitempty"`
-	Queries     []QueryState `json:"query_state,omitempty"`
+	MaxChannels int `json:"max_channels,omitempty"`
+	// ByLength: each query searches for videos of 4 to 20 minutes or over
+	// 20 (queryLengths). Runs from before it search every length, and
+	// their page tokens belong to those searches.
+	ByLength bool         `json:"by_length,omitempty"`
+	Pending  int          `json:"pending,omitempty"`
+	Queries  []QueryState `json:"query_state,omitempty"`
 	// Channels and new leads when the current search began, so a Search
 	// for more adds to them.
 	ChannelsBefore int `json:"channels_before,omitempty"`
@@ -168,10 +174,10 @@ type Work struct {
 
 // YouTube is the part of the YouTube adapter lead runs use.
 type YouTube interface {
-	SearchVideos(ctx context.Context, q string, after time.Time, pageToken string) (youtube.SearchPage, error)
+	SearchVideos(ctx context.Context, ls youtube.LeadSearch) (youtube.SearchPage, error)
 	Channels(ctx context.Context, ids []string) ([]youtube.Channel, error)
 	RecentUploads(ctx context.Context, playlist string, n int) ([]youtube.Upload, error)
-	Durations(ctx context.Context, ids []string) (map[string]float64, error)
+	Videos(ctx context.Context, ids []string) (map[string]youtube.Video, error)
 }
 
 // Options configure a Service.
@@ -485,14 +491,13 @@ func (s *Service) startRun(niches []Niche, fileID string, maxChannels int) (stri
 		return "", request.FieldErrors{"niche_file_id": "That niche file no longer exists."}, nil
 	}
 	pages := max(1, s.o.Leads.PagesPerQuery)
-	q := 0
-	for _, n := range ns {
-		q += len(n.Queries)
-	}
 	now := s.now().UTC()
 	r := &Run{ID: newID("run_"), CreatedAt: now, NicheFileID: fileID, Niches: ns, State: Queued, PagesPerQuery: pages,
-		PublishedAfter: now.AddDate(0, 0, -max(1, s.o.Leads.RecentDays)), MaxSearchCalls: q * pages,
-		Counts: Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, Queries: make([]QueryState, q), MaxChannels: maxChannels}
+		PublishedAfter: now.AddDate(0, 0, -max(1, s.o.Leads.RecentDays)),
+		Counts:         Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, MaxChannels: maxChannels}
+	r.ByLength = r.filtered() // the others don't judge length
+	q := len(r.searches())
+	r.MaxSearchCalls, r.Queries = q*pages, make([]QueryState, q)
 	for i := range r.Queries {
 		r.Queries[i].Until = pages
 	}
@@ -517,7 +522,7 @@ var (
 // from before per-query state was kept read PagesPerQuery pages of each
 // query and kept no token: those queries are read again from page 1.
 func moreState(r Run) []QueryState {
-	n := len(flatten(r.Niches))
+	n := len(r.searches())
 	if len(r.Queries) == n {
 		return slices.Clone(r.Queries)
 	}
@@ -791,6 +796,14 @@ func ytErr(err error) string {
 	return "request failed"
 }
 
+// tooFast reports a 429 that outlasted the client's own retries. YouTube
+// limits searches per minute as well as per day, and a run's searches come
+// in a burst: skipping the query then lost it for good (live, 2026-12-22).
+func tooFast(err error) bool {
+	var se *httpx.StatusError
+	return errors.As(err, &se) && se.Status == 429
+}
+
 // noYouTubeKey reports an error that means no YouTube key is usable now.
 func noYouTubeKey(err error) bool {
 	return errors.Is(err, keys.ErrNoKeys) || errors.Is(err, httpx.ErrNoRegistry)
@@ -814,6 +827,8 @@ func (s *Service) ytWait(rc *runCtx, r *Run, w *Work, err error) (bool, error) {
 		if until.IsZero() || !until.After(now) {
 			until = now.Add(s.pollGap)
 		}
+	case tooFast(err):
+		until = now.Add(s.pollGap)
 	case noYouTubeKey(err):
 		until = now.Add(s.pollGap)
 		msg = "Waiting: needs a YouTube API key. The run starts as soon as one loads."
@@ -883,18 +898,47 @@ func stopped(rc *runCtx) error {
 // ---- steps ----
 
 type flatQuery struct {
-	niche int
-	query string
+	niche  int
+	query  string
+	length string // youtube.LengthMedium or LengthLong, "" for any
 }
 
 func flatten(ns []Niche) []flatQuery {
 	var out []flatQuery
 	for i, n := range ns {
 		for _, q := range n.Queries {
-			out = append(out, flatQuery{i, q})
+			out = append(out, flatQuery{niche: i, query: q})
 		}
 	}
 	return out
+}
+
+// flattenByLength is flatten with a video length for each search: the
+// agency wants channels with 8-minute videos, and YouTube's search takes
+// one length at a time (4 to 20 minutes, or over 20). A niche's queries take
+// turns, and a single query is searched once with each. Without it 40% of
+// the channels found made only Shorts (live, 2026-12-22); with it 10%.
+func flattenByLength(ns []Niche) []flatQuery {
+	lengths := []string{youtube.LengthMedium, youtube.LengthLong}
+	var out []flatQuery
+	for i, n := range ns {
+		if len(n.Queries) == 0 {
+			continue
+		}
+		for k := range max(len(lengths), len(n.Queries)) {
+			out = append(out, flatQuery{niche: i, query: n.Queries[k%len(n.Queries)], length: lengths[k%len(lengths)]})
+		}
+	}
+	return out
+}
+
+// searches are the run's searches in order. The cursor and query states
+// index them, so they must not change for a stored run.
+func (r Run) searches() []flatQuery {
+	if r.ByLength {
+		return flattenByLength(r.Niches)
+	}
+	return flatten(r.Niches)
 }
 
 // enterQuery points the cursor at query i: at its next page when its
@@ -910,7 +954,7 @@ func enterQuery(r *Run, i int) {
 // saving after each page. Each query reads up to its Until; a Search for
 // more skips the channels the run already found.
 func (s *Service) search(rc *runCtx, r *Run, w *Work) error {
-	qs := flatten(r.Niches)
+	qs := r.searches()
 	if len(r.Queries) != len(qs) { // queued before per-query state was kept
 		r.Queries = make([]QueryState, len(qs))
 		for i := range r.Queries {
@@ -936,7 +980,8 @@ func (s *Service) search(rc *runCtx, r *Run, w *Work) error {
 		}
 		q := qs[r.Cursor.Query]
 		r.Progress = Progress{Done: r.Cursor.Query, Total: len(qs)}
-		page, err := s.o.YouTube.SearchVideos(rc.ctx, q.query, r.PublishedAfter, r.Cursor.PageToken)
+		page, err := s.o.YouTube.SearchVideos(rc.ctx, youtube.LeadSearch{Query: q.query, After: r.PublishedAfter, Length: q.length,
+			Lang: s.o.Leads.Language, PageToken: r.Cursor.PageToken})
 		if err != nil {
 			if rc.ctx.Err() != nil {
 				return errStop
@@ -1090,13 +1135,13 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 				s.log.Warn("lead uploads failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
 				ups = nil // read as no recent uploads
 			}
-			var secs map[string]float64
+			var vids map[string]youtube.Video
 			if r.filtered() && len(ups) > 0 {
 				ids := make([]string, len(ups))
 				for i, u := range ups {
 					ids[i] = u.VideoID
 				}
-				if secs, err = s.o.YouTube.Durations(rc.ctx, ids); err != nil {
+				if vids, err = s.o.YouTube.Videos(rc.ctx, ids); err != nil {
 					if rc.ctx.Err() != nil {
 						return errStop
 					}
@@ -1106,11 +1151,11 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 						}
 						continue
 					}
-					s.log.Warn("lead video lengths failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
-					secs = nil // the 8-minute check is unknown
+					s.log.Warn("lead video details failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
+					vids = nil // the 8-minute check is unknown
 				}
 			}
-			s.applyUploads(r, c, ups, secs)
+			s.applyUploads(r, c, ups, vids)
 			if sinceSave++; sinceSave >= 10 {
 				sinceSave = 0
 				s.qualifyProgress(r, w)
@@ -1129,6 +1174,13 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 			}
 		}
 		if len(batch) == 0 {
+			more, err := s.refill(r, w)
+			if err != nil {
+				return err
+			}
+			if more {
+				continue
+			}
 			break
 		}
 		ids := make([]string, len(batch))
@@ -1195,8 +1247,10 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 
 // applyUploads adds a channel's recent uploads: the titles for the page
 // and the lead step, contacts from their descriptions, and the upload rate.
-// secs are the videos' lengths, for the niche filter.
-func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, secs map[string]float64) {
+// vids are the videos' lengths, languages and tags, for the niche filter,
+// which drops a channel here when they already rule it out: the AI is not
+// asked about it.
+func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, vids map[string]youtube.Video) {
 	if c.Contacts == nil {
 		c.Contacts = &Contacts{}
 	}
@@ -1204,10 +1258,11 @@ func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, sec
 	var su []ScoreUpload
 	var lens []float64
 	for _, u := range ups {
-		lens = append(lens, secs[u.VideoID])
+		v := vids[u.VideoID]
+		lens = append(lens, v.Seconds)
 		title := textx.Plain(u.Title, UploadTitleRunes)
 		c.Meta.RecentTitles = append(c.Meta.RecentTitles, title)
-		su = append(su, ScoreUpload{Title: u.Title, Description: u.Description, Seconds: secs[u.VideoID]})
+		su = append(su, ScoreUpload{Title: u.Title, Description: u.Description, Seconds: v.Seconds, Tags: v.Tags})
 		from := FromChannel
 		if u.VideoID != "" {
 			from = FromVideo(u.VideoID)
@@ -1220,7 +1275,8 @@ func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, sec
 	merged.Links = append(slices.Clone(c.Contacts.Links), more.Links...)
 	*c.Contacts = dedupe(merged)
 	if c.Input != nil {
-		c.Input.Uploads = NewScoreInput("", "", su).Uploads
+		in := NewScoreInput("", "", su)
+		c.Input.Uploads, c.Input.Production, c.Input.Tags = in.Uploads, in.Production, in.Tags
 	}
 	if r.filtered() {
 		c.LongForm = longForm(lens)
@@ -1230,6 +1286,16 @@ func (s *Service) applyUploads(r *Run, c *WorkChannel, ups []youtube.Upload, sec
 	if min := s.o.Leads.MinUploadsPerMonth; min > 0 && c.Meta.UploadsPerMonth < min {
 		s.dropChannel(r, c, DropInactive)
 		return
+	}
+	if r.filtered() {
+		switch {
+		case otherLanguage(s.o.Leads.Language, ups, vids):
+			s.dropChannel(r, c, DropLanguage)
+			return
+		case c.LongForm == No:
+			s.dropChannel(r, c, DropShort)
+			return
+		}
 	}
 	c.Stage = stageQualified
 }
@@ -1252,6 +1318,9 @@ func dedupe(c Contacts) Contacts {
 	return out
 }
 
+// anyNiche stands for a Search any run's niches in a scoreBatch.
+const anyNiche = -1
+
 type scoreBatch struct {
 	niche int
 	idx   []int
@@ -1268,10 +1337,14 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 		if c.Stage != stageQualified || !c.NeedsScore || c.Score != nil || c.Unscored || c.Input == nil {
 			continue
 		}
-		if _, ok := byNiche[c.Niche]; !ok {
-			order = append(order, c.Niche)
+		k := c.Niche
+		if r.any() {
+			k = anyNiche // judged for every niche at once
 		}
-		byNiche[c.Niche] = append(byNiche[c.Niche], i)
+		if _, ok := byNiche[k]; !ok {
+			order = append(order, k)
+		}
+		byNiche[k] = append(byNiche[k], i)
 	}
 	size := max(1, s.o.Leads.ScoreBatchSize)
 	total := 0
@@ -1327,7 +1400,11 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 				if r.filtered() {
 					judge = sc.FilterBatch
 				}
-				res[k].scores, res[k].blanked, res[k].err = judge(rc.ctx, r.Niches[b.niche], in)
+				var n Niche
+				if b.niche != anyNiche {
+					n = r.Niches[b.niche]
+				}
+				res[k].scores, res[k].blanked, res[k].err = judge(rc.ctx, n, in)
 			}()
 		}
 		wg.Wait()
@@ -1342,6 +1419,9 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 					sc, c := rs.scores[j], &w.Channels[i]
 					if sc.Checks != nil {
 						sc.Checks.LongForm = c.LongForm
+						if c.Input.chaptered() {
+							sc.Checks.Segments = Yes
+						}
 						sc.Verdict, sc.Unconfirmed = sc.Checks.Verdict(sc.Kind, sc.Fit, r.kindsOf(*c))
 						if sc.Verdict == VerdictReject {
 							s.dropChannel(r, c, DropNoMatch)
@@ -1349,6 +1429,9 @@ func (s *Service) score(rc *runCtx, r *Run, w *Work) error {
 						}
 						if sc.Kind == "" {
 							sc.Kind = KindOther
+						}
+						if sc.Niche == "" { // Search any: scored for its own niche
+							sc.Niche = sc.Kind
 						}
 					}
 					c.Score = &sc

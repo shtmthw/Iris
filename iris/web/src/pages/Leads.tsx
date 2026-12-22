@@ -159,7 +159,7 @@ function StartForm({ d }: { d: LeadsData }) {
   const [started, setStarted] = useState<RunStarted | null>(null)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
   const n = new Set(lines.map((s) => s.toLowerCase())).size
-  const queries = mode === 'any' ? d.AnyQueries : n
+  const queries = mode === 'any' ? d.AnyQueries : n * d.TypedQueries
   const calls = queries * d.PagesPerQuery
 
   async function submit(e: FormEvent) {
@@ -237,7 +237,7 @@ function StartForm({ d }: { d: LeadsData }) {
             </div>
           )}
           <p className="hint" id="quota" aria-live="polite">
-            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `queries × ${d.PagesPerQuery} pages` : 'queries × 1 page'}).
+            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `searches × ${d.PagesPerQuery} pages` : 'searches × 1 page'}{mode === 'any' ? '' : ': each niche is searched for 4 to 20 minute videos and for longer ones'}).
             {d.SearchLeft >= 0 && ` This install has ${d.SearchLeft} of 100 left today; the count resets at midnight Pacific.`} Footage searches share the same YouTube quota.
           </p>
           {d.SearchLeft >= 0 && calls > d.SearchLeft && <p className="hint">That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>}
@@ -270,7 +270,7 @@ function StartForm({ d }: { d: LeadsData }) {
           {busy ? (mode === 'type' ? 'Checking niches…' : 'Starting…') : mode === 'file' ? 'Find niches' : 'Find leads'} <Arrow />
         </motion.button>
       </p>
-      <p className="privacy">A rough budget: 20 queries at 1 page use 20 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
+      <p className="privacy">A rough budget: 20 niches at 1 page use 40 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
       {started && <NicheNotice run={started} onClose={() => navigate(`/leads/runs/${encodeURIComponent(started.run_id!)}`)} />}
     </form>
   )

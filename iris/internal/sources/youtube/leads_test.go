@@ -99,7 +99,7 @@ func TestLeadSearchTwoPages(t *testing.T) {
 	srv := newFixtureServer(t)
 	a, qc := leadAdapter(t, srv.URL)
 	after := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
-	p1, err := a.SearchVideos(context.Background(), "faceless history documentaries", after, "")
+	p1, err := a.SearchVideos(context.Background(), LeadSearch{Query: "faceless history documentaries", After: after})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestLeadSearchTwoPages(t *testing.T) {
 	if len(p1.Hits) != 2 || p1.Hits[0] != (SearchHit{"vid00000001", "UCaaaaaaaaaaaaaaaaaaaaaa"}) || p1.NextPageToken != "CDIQAA" {
 		t.Fatalf("%+v", p1)
 	}
-	p2, err := a.SearchVideos(context.Background(), "faceless history documentaries", after, p1.NextPageToken)
+	p2, err := a.SearchVideos(context.Background(), LeadSearch{Query: "faceless history documentaries", After: after, PageToken: p1.NextPageToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestLeadQuotaExceeded(t *testing.T) {
 	srv := newFixtureServer(t)
 	srv.quota = true
 	a, qc := leadAdapter(t, srv.URL)
-	_, err := a.SearchVideos(context.Background(), "x", time.Now(), "")
+	_, err := a.SearchVideos(context.Background(), LeadSearch{Query: "x", After: time.Now()})
 	var al *keys.AllLimitedError
 	if !errors.As(err, &al) || al.Service != keys.YouTube {
 		t.Fatalf("quotaExceeded must leave the key used up: %v", err)
@@ -213,7 +213,7 @@ func TestLeadQuotaExceeded(t *testing.T) {
 	for range 100 {
 		qc2.qc.(interface{ Take(string, int) error }).Take(BucketSearch, 1)
 	}
-	if _, err := b.SearchVideos(context.Background(), "x", time.Now(), ""); !errors.Is(err, ErrQuota) || srv2.count() != 0 {
+	if _, err := b.SearchVideos(context.Background(), LeadSearch{Query: "x", After: time.Now()}); !errors.Is(err, ErrQuota) || srv2.count() != 0 {
 		t.Fatal(err, srv2.count())
 	}
 }

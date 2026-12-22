@@ -29,17 +29,21 @@ func (f *Fallback) Name(purpose string) string { return f.Primary.Name(purpose) 
 // call Secondary answers when Secondary's model does not take them.
 func (f *Fallback) Vision(purpose string) bool { return f.Primary.Vision(purpose) }
 
-// Prepare runs Primary's check, whose failure is returned, and Secondary's,
-// whose failure is not: a missing fallback model must not stop Iris, and
-// its calls would only fail over to nothing.
+// Prepare runs both checks and fails only when both do: one working backend
+// is enough, since a call the other refuses moves over. It returns Primary's
+// error.
 func (f *Fallback) Prepare(ctx context.Context) error {
+	var serr, perr error
 	if p, ok := f.Secondary.(Preparer); ok {
-		_ = p.Prepare(ctx)
+		serr = p.Prepare(ctx)
 	}
 	if p, ok := f.Primary.(Preparer); ok {
-		return p.Prepare(ctx)
+		perr = p.Prepare(ctx)
 	}
-	return nil
+	if serr == nil {
+		return nil
+	}
+	return perr
 }
 
 func ready(fn func() bool) bool { return fn == nil || fn() }

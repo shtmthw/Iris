@@ -53,6 +53,7 @@
     "max_concurrent": 1,
     "recent_days": 90,
     "pages_per_query": 1,
+    "language": "en",
     "recent_uploads": 10,
     "min_uploads_per_month": 0,
     "reuse_within": "24h",

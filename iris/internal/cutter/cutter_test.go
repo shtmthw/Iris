@@ -127,7 +127,7 @@ func TestPrechecks(t *testing.T) {
 	if err != nil || out.Stop != StopNoToolCalls || out.Rounds != 2 {
 		t.Fatal(out, err)
 	}
-	if len(cc.calls) != 1 || !strings.Contains(cc.calls[0], `"mode":"fast"`) {
+	if len(cc.calls) != 2 || !strings.Contains(cc.calls[1], `"mode":"fast"`) {
 		t.Fatalf("dispatch calls %v", cc.calls)
 	}
 	rs := lastResults(m)
@@ -310,7 +310,7 @@ func TestRoundCap(t *testing.T) {
 	l := loop(m, cc)
 	l.MaxRounds = 3
 	out, _ := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{})
-	if out.Stop != StopRoundCap || out.Rounds != 3 || len(cc.calls) != 3 {
+	if out.Stop != StopRoundCap || out.Rounds != 3 || len(cc.calls) != 4 {
 		t.Fatal(out)
 	}
 }

@@ -84,6 +84,9 @@ type Options struct {
 	// the scoring model.
 	ScoreWithThumbnails bool
 
+	// OnUsage, when set, is told the tokens of each answered call.
+	OnUsage func(purpose, model string, in, out int)
+
 	HTTPClient   *http.Client
 	ScoreTimeout time.Duration
 	SteerTimeout time.Duration
@@ -412,6 +415,9 @@ func frameCaption(tr llm.ToolResult, n int) string {
 	if id == "" {
 		id = "asset"
 	}
+	if tr.Sheet {
+		return id + ": one picture of all its frames, each labelled with its time"
+	}
 	return id + " at " + strings.Join(ts, ", ")
 }
 
@@ -716,6 +722,7 @@ func (c *Client) chatModel(ctx context.Context, r llm.Request, model string) (ll
 	if retries == 0 {
 		retries = MaxRetries
 	}
+	timeouts := 0
 	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
 			wait := time.Second << (attempt - 1)
@@ -735,6 +742,13 @@ func (c *Client) chatModel(ctx context.Context, r llm.Request, model string) (ll
 			status, h, data, err := c.post(ctx, "/chat/completions", body, timeout, l.Key())
 			if err != nil {
 				retry = ctx.Err() == nil
+				if retry && errors.Is(err, context.DeadlineExceeded) {
+					// A model that hangs once tends to hang again: at most
+					// one more try, and none when the caller asked for few.
+					timeouts++
+					retry = timeouts < 2 && retries > 1
+					err = &llm.Error{Code: llm.CodeUnavailable, Message: fmt.Sprintf("%s did not answer within %v", model, timeout)}
+				}
 				return keys.Verdict{Kind: keys.NotKey}, err
 			}
 			v := c.classify(status, h, data)
@@ -746,6 +760,9 @@ func (c *Client) chatModel(ctx context.Context, r llm.Request, model string) (ll
 			switch {
 			case v.Kind == keys.OK:
 				resp, err = c.ParseResponse(data)
+				if err == nil && c.o.OnUsage != nil {
+					c.o.OnUsage(r.Purpose, model, resp.InputTokens, resp.OutputTokens)
+				}
 				return v, err
 			case v.Kind.AboutKey():
 				return v, &llm.Error{Code: keyCode(v.Kind), Status: status, Message: errMessage(data)}
@@ -845,11 +862,17 @@ func (c *Client) post(ctx context.Context, path string, body []byte, timeout tim
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return 0, nil, nil, context.DeadlineExceeded // the URL is left out
+		}
 		return 0, nil, nil, &retryErr{}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return 0, nil, nil, context.DeadlineExceeded
+		}
 		return 0, nil, nil, &retryErr{status: resp.StatusCode}
 	}
 	return resp.StatusCode, resp.Header, data, nil

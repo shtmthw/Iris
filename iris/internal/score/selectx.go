@@ -24,7 +24,15 @@ type SelectParams struct {
 	SourcePriority   []string // tie-break
 	MaxDiscovery     int      // [DEFAULT 5]
 	IncludeDiscovery bool
+	// Reserve is how many videos under the threshold follow the kept ones,
+	// for when those run out. Text says little about long footage, and the
+	// cutter looks at the frames before it cuts anything; images have no
+	// such second look, so they get no reserve.
+	Reserve int
 }
+
+// reserveScore is the least score of a video in the reserve.
+const reserveScore = 40
 
 // Select keeps score >= threshold with match != "no", sorts deterministically
 // and splits discovery-only items off.
@@ -52,19 +60,38 @@ func Select(cs []sources.Candidate, scores []Score, p SelectParams) Selection {
 		ApplyFlags(&c, s)
 		kept = append(kept, Ranked{Candidate: c, Score: s})
 	}
-	sort.SliceStable(kept, func(i, j int) bool {
-		a, b := kept[i], kept[j]
-		if a.Score.Score != b.Score.Score {
-			return a.Score.Score > b.Score.Score
+	sortRanked := func(kept []Ranked) {
+		sort.SliceStable(kept, func(i, j int) bool {
+			a, b := kept[i], kept[j]
+			if a.Score.Score != b.Score.Score {
+				return a.Score.Score > b.Score.Score
+			}
+			if sa, sb := a.Candidate.ShortSide(), b.Candidate.ShortSide(); sa != sb {
+				return sa > sb
+			}
+			if ra, rb := rank(a.Candidate.Source), rank(b.Candidate.Source); ra != rb {
+				return ra < rb
+			}
+			return a.Candidate.ID < b.Candidate.ID
+		})
+	}
+	sortRanked(kept)
+	if p.Reserve > 0 {
+		var spare []Ranked
+		for _, c := range cs {
+			if s, ok := byID[c.ID]; ok && c.Downloadable && c.MediaType == sources.Video && s.Score >= reserveScore &&
+				(s.Score < p.KeepThreshold && s.Match != "no") {
+				ApplyFlags(&c, s)
+				spare = append(spare, Ranked{Candidate: c, Score: s})
+			}
 		}
-		if sa, sb := a.Candidate.ShortSide(), b.Candidate.ShortSide(); sa != sb {
-			return sa > sb
-		}
-		if ra, rb := rank(a.Candidate.Source), rank(b.Candidate.Source); ra != rb {
-			return ra < rb
-		}
-		return a.Candidate.ID < b.Candidate.ID
-	})
+		// Long footage first: it may hold a moment its text doesn't mention.
+		sortRanked(spare)
+		sort.SliceStable(spare, func(i, j int) bool {
+			return spare[i].Candidate.Duration > lookShort && spare[j].Candidate.Duration <= lookShort
+		})
+		kept = append(kept, spare[:min(len(spare), p.Reserve)]...)
+	}
 	var sel Selection
 	for _, k := range kept {
 		if !k.Candidate.Downloadable {

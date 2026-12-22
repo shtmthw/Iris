@@ -20,8 +20,8 @@ import (
 )
 
 // The verdict over every combination of answers, against the rule written
-// out again: reject on any required NO or two style NOs, match only with
-// every required YES and two style YES, else unsure.
+// out again: reject on any required NO, match only with every required YES,
+// a style YES and at most one style NO, else unsure.
 func TestVerdictEveryCombination(t *testing.T) {
 	as := []Answer{Yes, No, Unknown}
 	n := 0
@@ -40,9 +40,9 @@ func TestVerdictEveryCombination(t *testing.T) {
 			return
 		}
 		want := VerdictUnsure
-		if count(v[:5], No) > 0 || count(v[5:], No) >= 2 {
+		if count(v[:5], No) > 0 {
 			want = VerdictReject
-		} else if count(v[:5], Yes) == 5 && count(v[5:], Yes) >= 2 {
+		} else if count(v[:5], Yes) == 5 && count(v[5:], Yes) >= 1 && count(v[5:], No) < 2 {
 			want = VerdictMatch
 		}
 		got, un := c.Verdict("Food", 0, []string{"Food"})
@@ -77,8 +77,11 @@ func TestLongForm(t *testing.T) {
 		want Answer
 	}{
 		{nil, Unknown}, {[]float64{0, 0}, Unknown}, {[]float64{600}, Yes}, {[]float64{480, 480, 300}, Yes}, {[]float64{479}, No},
-		{[]float64{600, 300}, No},                // half is not most
-		{[]float64{30, 45, 60, 180, 900}, Yes},   // Shorts are left out
+		{[]float64{600, 300}, No},                  // half is not most
+		{[]float64{30, 45, 900, 900, 900}, Yes},    // Shorts are left out
+		{[]float64{30, 45, 60, 180, 900}, Unknown}, // one long video among Shorts says little
+		{[]float64{30, 45, 60, 900, 900}, Unknown},
+		{[]float64{30, 900, 900}, Yes},
 		{[]float64{30, 45}, No},                  // only Shorts
 		{[]float64{0, 1200, 0}, Yes},             // unknown lengths are left out
 		{[]float64{181, 240, 900, 1200, 30}, No}, // two of four
@@ -94,7 +97,7 @@ func TestSchemasNameTheKinds(t *testing.T) {
 	if len(want) != 8 {
 		t.Fatal(want)
 	}
-	re := regexp.MustCompile(`"niche":\s*\{ "type": "string", "enum": (\[[^\]]*\])`)
+	re := regexp.MustCompile(`"niche":\{"type":"string","enum":(\[[^\]]*\])`)
 	for name, s := range map[string]json.RawMessage{"check": NicheCheckSchema, "filter": FilterSchema} {
 		m := re.FindSubmatch(s)
 		var got []string
@@ -250,7 +253,7 @@ func TestFilteredRun(t *testing.T) {
 	e := newEnv(t, t.TempDir(), yt, nil)
 	e.m.Func = filterModel()
 	r := e.wait(e.start(e.check("corolla")...))
-	if r.State != Done || r.Counts.Scored != 5 || r.Counts.New != 2 || r.Counts.Dropped[DropNoMatch] != 3 || len(r.Counts.Dropped) != 1 {
+	if r.State != Done || r.Counts.Scored != 4 || r.Counts.New != 2 || r.Counts.Dropped[DropNoMatch] != 2 || r.Counts.Dropped[DropShort] != 1 || len(r.Counts.Dropped) != 2 {
 		t.Fatalf("%+v", r)
 	}
 	all, _ := e.svc.Store().All()
@@ -268,7 +271,7 @@ func TestFilteredRun(t *testing.T) {
 	if c := yt.Calls(); c["videos"] != 5 || len(yt.ForbiddenCalls()) != 0 {
 		t.Fatal(c, yt.ForbiddenCalls())
 	}
-	if e.q.Remaining("units") != 10000-1-5-5 {
+	if e.q.Remaining("units") != 10000-1-5-5 || yt.Calls()["search"] != 2 {
 		t.Fatal("video lengths count against the shared quota", e.q.Remaining("units"))
 	}
 	for _, c := range e.m.Calls() {
@@ -279,7 +282,7 @@ func TestFilteredRun(t *testing.T) {
 	// A second run within reuse_within keeps the two verdicts, and reads
 	// the rejected ones again.
 	r = e.wait(e.start(e.check("corolla")...))
-	if r.Counts.New != 0 || r.Counts.Scored != 3 || r.Counts.Dropped[DropNoMatch] != 3 || yt.Calls()["videos"] != 8 {
+	if r.Counts.New != 0 || r.Counts.Scored != 2 || r.Counts.Dropped[DropNoMatch] != 2 || yt.Calls()["videos"] != 8 {
 		t.Fatalf("%+v %v", r.Counts, yt.Calls())
 	}
 	if l, _ := e.svc.Store().Get(chHaze); l.Batch(r.ID) != 1 || l.Verdict != VerdictUnsure {
@@ -304,7 +307,7 @@ func TestFilterJudgesOldLeads(t *testing.T) {
 	old := r.ID
 	e.m.Func = filterModel()
 	r = e.wait(e.start(e.check("corolla")...))
-	if r.Counts.Scored != 5 || r.Counts.Dropped[DropNoMatch] != 3 {
+	if r.Counts.Scored != 4 || r.Counts.Dropped[DropNoMatch] != 2 {
 		t.Fatalf("%+v", r.Counts)
 	}
 	if l, _ := e.svc.Store().Get(chWant); l.Verdict != VerdictMatch {
@@ -429,16 +432,16 @@ func TestOutsideTopicRun(t *testing.T) {
 	r := e.wait(e.start(e.check("plane")...))
 	want, _ := e.svc.Store().Get(chWant)
 	tech, _ := e.svc.Store().Get(chTech)
-	if r.State != Done || r.Counts.New != 2 || r.Counts.Dropped[DropNoMatch] != 2 || want.Kind != "Car and vehicle" || want.Verdict != VerdictMatch || tech.Kind != KindOther || tech.Verdict != VerdictMatch {
+	if r.State != Done || r.Counts.New != 2 || r.Counts.Dropped[DropNoMatch] != 1 || want.Kind != "Car and vehicle" || want.Verdict != VerdictMatch || tech.Kind != KindOther || tech.Verdict != VerdictMatch {
 		t.Fatalf("%+v\n%+v\n%+v", r, want, tech)
 	}
 	// Judged for "plane", they are judged again for another outside topic,
 	// and Tech, in no niche, is left out of a car run without a new read.
 	yt.Edit(func() { yt.Search["boats"] = yt.Search["plane"] })
-	if r := e.wait(e.start(e.check("boats")...)); r.Counts.Scored != 4 {
+	if r := e.wait(e.start(e.check("boats")...)); r.Counts.Scored != 3 {
 		t.Fatalf("%+v", r.Counts)
 	}
-	if r := e.wait(e.start(e.check("corolla")...)); r.Counts.Dropped[DropNoMatch] != 3 || r.Counts.Scored != 3 {
+	if r := e.wait(e.start(e.check("corolla")...)); r.Counts.Dropped[DropNoMatch] != 2 || r.Counts.Scored != 2 {
 		t.Fatalf("%+v", r.Counts)
 	}
 }
@@ -466,11 +469,15 @@ func TestSpread(t *testing.T) {
 func TestAnyChannelCap(t *testing.T) {
 	yt := youtubetest.New(t, ytKey)
 	all := map[string]bool{}
+	kindOf := map[string]string{}
+	for _, k := range Kinds {
+		kindOf["T"+k.Queries[0][:3]] = k.Name
+	}
 	add := func(q string, page, from, n int) {
 		var hs []youtubetest.Hit
 		for i := from; i < from+n; i++ {
 			id := fmt.Sprintf("UC%s%02d%s", strings.ToLower(string(q[0]))+fmt.Sprint(len(q)%10), i, strings.Repeat("x", 18))
-			yt.Channels[id] = youtubetest.Channel{ID: id, Title: "T", Uploads: "UU" + id[2:]}
+			yt.Channels[id] = youtubetest.Channel{ID: id, Title: "T" + q[:3], Uploads: "UU" + id[2:]}
 			yt.Uploads["UU"+id[2:]] = nil
 			hs, all[id] = append(hs, hit(fmt.Sprintf("vid%08d", len(all)), id)), true
 		}
@@ -489,9 +496,11 @@ func TestAnyChannelCap(t *testing.T) {
 	e := newEnv(t, t.TempDir(), yt, func(o *Options) { o.Leads.PagesPerQuery = 1 })
 	e.m.Func = func(_ context.Context, r llm.Request) (llm.Response, error) {
 		var out []string
-		kind := Kinds[slices.IndexFunc(Kinds, func(k Kind) bool { return strings.Contains(r.Messages[0].Text, "searched for: "+k.Name) })].Name
+		if !strings.Contains(r.Messages[0].Text, "searched for: none") {
+			return llm.Response{}, errors.New("Search any is judged for every niche at once")
+		}
 		for _, m := range cidRe.FindAllStringSubmatch(r.Messages[0].Text, -1) {
-			out = append(out, filterAnswer(m[1], kind, "YES", 90, "x"))
+			out = append(out, filterAnswer(m[1], kindOf[m[2]], "YES", 90, "x"))
 		}
 		return fake.Text(`{"channels":[` + strings.Join(out, ",") + `]}`), nil
 	}

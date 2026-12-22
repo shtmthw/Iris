@@ -428,6 +428,7 @@ export interface LeadsData extends LeadCommon {
   Files: NicheFileStatus[] | null
   Kinds: string[]
   AnyQueries: number
+  TypedQueries: number
   AnyChannels: number
   AnyChannelsMax: number
   Accept: string

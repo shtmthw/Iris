@@ -168,10 +168,9 @@ func LeadYouTube(cfg *config.Config, c *httpx.Client) *youtube.Adapter {
 // Model builds the configured LLM backend. It is built even with no key yet:
 // the pipeline refuses requests while the backend has no usable key, and
 // accepts them as soon as keys load, with no restart. OpenRouter's model
-// check runs now when a key exists (a failure stops startup), otherwise
-// before the first request after a key loads. With llm.fallback the result
-// is an *llm.Fallback over both backends; the fallback's own model check
-// never stops startup.
+// check runs now when a key exists (a failure is logged), and before each
+// request until it passes. With llm.fallback the result
+// is an *llm.Fallback over both backends.
 func Model(ctx context.Context, cfg *config.Config, reg *keys.Registry) (llm.Model, string, error) {
 	return ModelWithLog(ctx, cfg, reg, nil)
 }
@@ -190,7 +189,7 @@ func ModelWithLog(ctx context.Context, cfg *config.Config, reg *keys.Registry, l
 	if f != nil {
 		retries = 1 // the fallback answers sooner than a long backoff
 	}
-	primary, err := backend(ctx, cfg, reg, l.Backend, l.BaseURL, settings, retries, true)
+	primary, err := backend(ctx, cfg, reg, l.Backend, l.BaseURL, settings, retries, true, log)
 	if err != nil || f == nil {
 		return primary, "", err
 	}
@@ -198,7 +197,7 @@ func ModelWithLog(ctx context.Context, cfg *config.Config, reg *keys.Registry, l
 	if cfg.Leads.Enabled {
 		fs.NicheModel, fs.LeadModel = f.ScoreModel, f.ScoreModel
 	}
-	secondary, err := backend(ctx, cfg, reg, f.Backend, f.BaseURL, fs, 0, false)
+	secondary, err := backend(ctx, cfg, reg, f.Backend, f.BaseURL, fs, 1, false, log)
 	if err != nil {
 		return nil, "", fmt.Errorf("llm.fallback: %w", err)
 	}
@@ -218,14 +217,34 @@ func ModelWithLog(ctx context.Context, cfg *config.Config, reg *keys.Registry, l
 	return fb, "", nil
 }
 
-// backend builds one LLM backend. check runs OpenRouter's model check now
-// when a key exists; its failure is returned (Model refuses to start).
-func backend(ctx context.Context, cfg *config.Config, reg *keys.Registry, name, baseURL string, settings llm.Settings, retries int, check bool) (llm.Model, error) {
+// Timeouts of one call when llm.fallback is set; healthy calls take 1 to 30 s.
+const (
+	twoBackendScoreTimeout = 60 * time.Second
+	twoBackendSteerTimeout = 90 * time.Second
+)
+
+// backend builds one LLM backend. retries above 0 means it is one of two. check runs OpenRouter's model check now
+// when a key exists and logs its failure.
+func backend(ctx context.Context, cfg *config.Config, reg *keys.Registry, name, baseURL string, settings llm.Settings, retries int, check bool, log *slog.Logger) (llm.Model, error) {
 	l := cfg.LLM
+	var usage func(purpose, model string, in, out int)
+	if log != nil {
+		// Free models have daily token and request quotas: the log says
+		// which step spends them.
+		usage = func(purpose, model string, in, out int) {
+			log.Info("llm: call", "purpose", purpose, "model", model, "in_tokens", in, "out_tokens", out)
+		}
+	}
 	wait := timeDur(cfg.Keys.LLMMaxWait)
+	var scoreTimeout, steerTimeout time.Duration // 0 = the client's defaults
 	if retries > 0 {
-		// A primary with a fallback doesn't wait for a cooling key either.
-		wait = time.Second
+		// With two backends, one that hangs is given up on soon: a stuck
+		// free model once held a batch for 8 minutes (live, 2026-12-22).
+		scoreTimeout, steerTimeout = twoBackendScoreTimeout, twoBackendSteerTimeout
+		if check {
+			// The primary doesn't wait for a cooling key either.
+			wait = time.Second
+		}
 	}
 	switch name {
 	case "anthropic":
@@ -235,21 +254,26 @@ func backend(ctx context.Context, cfg *config.Config, reg *keys.Registry, name, 
 	case "openrouter":
 		settings.ScoreEffort, settings.SteerEffort, settings.TopicEffort = l.ScoreEffort, l.SteerEffort, l.TopicEffort
 		settings.NicheEffort, settings.LeadEffort = l.NicheEffort, l.LeadEffort
-		c := openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenRouter, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries,
+		c := openaicompat.New(openaicompat.Options{OnUsage: usage, ScoreTimeout: scoreTimeout, SteerTimeout: steerTimeout, Variant: openaicompat.OpenRouter, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries,
 			Settings: settings, AppTitle: l.OpenRouter.AppTitle, Referer: l.OpenRouter.Referer, DataCollection: l.OpenRouter.DataCollection,
 			ScoreWithThumbnails: cfg.ScoreWithThumbnails})
 		if check && reg.HasUsable(keys.Service(name)) {
-			if err := c.Prepare(ctx); err != nil {
-				return nil, err // refuse to start
+			if err := c.Prepare(ctx); err != nil && log != nil {
+				// Not fatal: a model the provider removed, or an outage at
+				// startup, must not keep the dashboard and the footage
+				// already made offline (a removed free model had systemd
+				// restarting Iris for days). Requests run the check again
+				// and say what is wrong.
+				log.Error("LLM model check failed; requests will fail until it passes", "backend", name, "err", err)
 			}
 		}
 		return c, nil
 	case "openai":
 		settings.ScoreVision, settings.SteerVision = l.ImageInput, l.ImageInput
-		return openaicompat.New(openaicompat.Options{Variant: openaicompat.OpenAI, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
+		return openaicompat.New(openaicompat.Options{OnUsage: usage, ScoreTimeout: scoreTimeout, SteerTimeout: steerTimeout, Variant: openaicompat.OpenAI, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
 	case "deepseek":
 		settings.SteerVision, settings.ScoreVision = settings.SteerModel == "deepseek-flash", settings.ScoreModel == "deepseek-flash"
-		return openaicompat.New(openaicompat.Options{Variant: openaicompat.DeepSeek, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
+		return openaicompat.New(openaicompat.Options{OnUsage: usage, ScoreTimeout: scoreTimeout, SteerTimeout: steerTimeout, Variant: openaicompat.DeepSeek, BaseURL: baseURL, Keys: reg, MaxWait: wait, Retries: retries, Settings: settings}), nil
 	}
 	return nil, errors.New("unknown llm backend")
 }

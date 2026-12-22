@@ -207,8 +207,17 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 	if err != nil {
 		return Outcome{}, err
 	}
-	msgs := []llm.Message{{Role: llm.User, Text: "Start."}}
 	var out Outcome
+	var v view
+	first, n, err := l.overview(ctx, requestID, a, &v)
+	if err != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		return out, fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	msgs := []llm.Message{first}
+	out.FramesSent = n
 	wait := l.KeyPinWait
 	if wait <= 0 {
 		wait = DefaultKeyPinWait
@@ -285,6 +294,23 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 				results = append(results, tr)
 				continue
 			}
+			free := l.MaxFrames - out.FramesSent
+			if l.MaxFramesPerCall > 0 {
+				free = min(free, l.MaxFramesPerCall-roundFrames)
+			}
+			look, shown, err := l.beforeCut(ctx, requestID, a.ID, &call, &v, free)
+			if err != nil {
+				if ctx.Err() != nil {
+					return out, ctx.Err()
+				}
+				return out, fmt.Errorf("%w: %v", ErrInternal, err)
+			}
+			if look != nil {
+				out.FramesSent += shown
+				roundFrames += len(look.Images)
+				results = append(results, *look)
+				continue
+			}
 			res, err := l.Clipcut.Dispatch(ctx, requestID, call.Name, call.Args)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -298,22 +324,28 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 				limitHit = true
 			}
 			if len(res.Images) > 0 {
-				left := l.MaxFrames - out.FramesSent
+				// The new frames go in one contact sheet, or, when one can't
+				// be made, one by one under the per-request cap.
+				shown := min(len(res.Images), max(0, l.MaxFrames-out.FramesSent))
 				note := FrameBudgetNote
-				if l.MaxFramesPerCall > 0 && l.MaxFramesPerCall-roundFrames < left {
-					left, note = l.MaxFramesPerCall-roundFrames, FramesPerCallNote
+				times := frameTimes(res.JSON)
+				room := l.MaxFramesPerCall - roundFrames
+				if sh, ok := sheet(res.Images[:shown], times[:min(shown, len(times))]); ok && (l.MaxFramesPerCall <= 0 || room > 0) {
+					tr.Images, tr.Sheet = [][]byte{sh}, true
+				} else {
+					if l.MaxFramesPerCall > 0 && room < shown {
+						shown, note = max(0, room), FramesPerCallNote
+					}
+					if shown > 0 {
+						tr.Images = res.Images[:shown]
+					}
 				}
-				switch {
-				case left <= 0:
+				if shown < len(res.Images) {
 					tr.JSON += "\n" + note
-				case len(res.Images) > left:
-					tr.Images = res.Images[:left]
-					tr.JSON += "\n" + note
-				default:
-					tr.Images = res.Images
 				}
-				out.FramesSent += len(tr.Images)
+				out.FramesSent += shown
 				roundFrames += len(tr.Images)
+				v.seen = append(v.seen, times[:min(shown, len(times))]...)
 			}
 			results = append(results, tr)
 		}
@@ -345,6 +377,15 @@ func frameWindow(msgs []llm.Message, limit int) []llm.Message {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != llm.Tool {
+			if k := min(len(m.Images), left); k < len(m.Images) { // the overview
+				if out == nil {
+					out = append([]llm.Message(nil), msgs...)
+				}
+				m.Images = m.Images[:k:k]
+				m.Text += "\n" + FramesNotResentNote
+				out[i] = m
+			}
+			left -= min(len(m.Images), left)
 			continue
 		}
 		var trs []llm.ToolResult

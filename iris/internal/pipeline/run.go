@@ -223,8 +223,28 @@ func (r *run) stages() error {
 		if err != nil {
 			return err
 		}
-		sels[mt] = score.Select(cs, res.Scores, score.SelectParams{KeepThreshold: cfg.KeepThreshold, SourcePriority: cfg.SourcePriority,
-			MaxDiscovery: cfg.MaxDiscovery, IncludeDiscovery: r.req.IncludeDiscovery && mt == sources.Video})
+		params := score.SelectParams{KeepThreshold: cfg.KeepThreshold, SourcePriority: cfg.SourcePriority,
+			MaxDiscovery: cfg.MaxDiscovery, IncludeDiscovery: r.req.IncludeDiscovery && mt == sources.Video}
+		if mt == sources.Video && r.p.d.Model.Vision(llm.PurposeSteer) {
+			params.Reserve = cfg.NoClipsBackfill
+		}
+		sels[mt] = score.Select(cs, res.Scores, params)
+		if cfg.CheckThumbnails > 0 && scorer.Thumbs == nil && r.p.d.Model.Vision(llm.PurposeScore) {
+			looker := *scorer
+			looker.Thumbs = r.p.thumbs
+			n, err := looker.Look(ctx, mt, r.req.Description, sels[mt].Ranked, cfg.CheckThumbnails, cfg.KeepThreshold, res.Scores)
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case err != nil: // the text scores stand
+				r.p.log.Warn("thumbnail check failed", "request", r.req.ID, "media_type", mt, "err", err)
+			case n > 0:
+				copy(allScores[len(allScores)-len(res.Scores):], res.Scores)
+				before := len(sels[mt].Ranked)
+				sels[mt] = score.Select(cs, res.Scores, params)
+				r.p.log.Info("thumbnails checked", "request", r.req.ID, "media_type", mt, "checked", n, "kept_before", before, "kept", len(sels[mt].Ranked))
+			}
+		}
 	}
 	if err := store.Write(r.dir, store.ScoresFile, store.ScoresDoc{RequestID: r.req.ID, Scores: nonNilScores(allScores)}); err != nil {
 		return err
@@ -427,7 +447,7 @@ func (p *Pipeline) thumbs(ctx context.Context, c sources.Candidate) ([]byte, err
 	if a == nil {
 		return nil, errors.New("no adapter")
 	}
-	data, kind, err := p.d.Downloader.Fetch(ctx, httpx.Target{Source: c.Source + "_thumbs", URL: c.ThumbnailURL, Hosts: a.DownloadHosts(), MaxBytes: 500_000, Kinds: httpx.ImageKinds})
+	data, kind, err := p.d.Downloader.Fetch(ctx, httpx.Target{Source: c.Source + "_thumbs", URL: c.ThumbnailURL, Hosts: a.DownloadHosts(), MaxBytes: 3_000_000, Kinds: httpx.ImageKinds})
 	if err != nil {
 		return nil, err
 	}

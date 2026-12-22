@@ -2,8 +2,12 @@ package commons
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/sources/sourcetest"
@@ -76,5 +80,29 @@ func TestSearchVideos(t *testing.T) {
 	c := cs[0]
 	if c.Duration != 30.5 || c.Renditions[0].MIME != "video/webm" || c.LicenseRaw.Text != "Public domain" || c.LicenseRaw.Copyrighted != "False" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// A busy search answers 200 with an error that passes in seconds: it is
+// asked again, and gives up after three.
+func TestBusySearchRetried(t *testing.T) {
+	for _, c := range []struct {
+		busy, want int64
+		ok         bool
+	}{{1, 2, true}, {9, 3, false}} {
+		var hits atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) <= c.busy {
+				w.Write([]byte(`{"error":{"code":"cirrussearch-too-busy-error","info":"x"}}`))
+				return
+			}
+			w.Write([]byte(searchJSON))
+		}))
+		a := New(sourcetest.Client(), Options{API: srv.URL, BusyWait: time.Millisecond})
+		cs, err := a.Search(context.Background(), sources.Query{RequestID: "r", Terms: "rice", MediaType: sources.Image, Limit: 30})
+		srv.Close()
+		if (err == nil) != c.ok || (len(cs) > 0) != c.ok || hits.Load() != c.want {
+			t.Errorf("%+v: %d results, %v, %d calls", c, len(cs), err, hits.Load())
+		}
 	}
 }

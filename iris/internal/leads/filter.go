@@ -49,7 +49,7 @@ var Kinds = []Kind{
 		[]string{"geopolitics explained", "history of empires documentary"}},
 	{"Nature", "animals, plants, wildlife and natural environments.",
 		[]string{"wildlife facts documentary", "animals explained"}},
-	{"Movie and web series", "film and TV breakdowns, story recaps, characters and the real history behind them.",
+	{"Movie and web series", "film and TV breakdowns, story recaps, characters and the real history behind them. Not video games.",
 		[]string{"movie story explained", "tv series breakdown explained"}},
 	{"Business breakdown", "how companies and brands work, rise, fail, price or make their products.",
 		[]string{"business breakdown documentary", "rise and fall of company"}},
@@ -94,8 +94,11 @@ func AnyNiches() []Niche {
 	return out
 }
 
-// AnyQueries is how many queries a Search any run has.
-func AnyQueries() int { return len(flatten(AnyNiches())) }
+// AnyQueries is how many searches a page of a Search any run takes.
+func AnyQueries() int { return len(flattenByLength(AnyNiches())) }
+
+// TypedQueries is how many a typed niche, which is one query, takes.
+func TypedQueries() int { return len(flattenByLength([]Niche{{Queries: []string{"x"}}})) }
 
 // filtered reports whether the run's channels go through the niche filter.
 // Runs from before it have niches with no kind and are scored as they were.
@@ -103,15 +106,20 @@ func (r Run) filtered() bool {
 	return len(r.Niches) > 0 && !slices.ContainsFunc(r.Niches, func(n Niche) bool { return n.Kind == "" })
 }
 
-// kindsOf are the kinds of the niches that found c.
+// any reports a Search any run: only those have a cap on channels.
+func (r Run) any() bool { return r.MaxChannels > 0 }
+
+// kindsOf are the kinds a channel of the run may have: every niche of the
+// run, whichever one's query found it (a search for stories finds film
+// channels, and the run wants both), and KindOther only when the topic
+// outside the niches found it, since it is judged for that topic.
 func (r Run) kindsOf(c WorkChannel) []string {
 	var out []string
-	for _, f := range c.FoundBy {
-		for _, n := range r.Niches {
-			if n.Label == f.Niche && !slices.Contains(out, n.Kind) {
-				out = append(out, n.Kind)
-			}
+	for _, n := range r.Niches {
+		if slices.Contains(out, n.Kind) || n.Kind == KindOther && !slices.ContainsFunc(c.FoundBy, func(f FoundBy) bool { return f.Niche == n.Label }) {
+			continue
 		}
+		out = append(out, n.Kind)
 	}
 	return out
 }
@@ -204,6 +212,53 @@ func (s *Service) takePending(r *Run) (bool, error) {
 	return true, s.savePending(r, rest)
 }
 
+// maxRefill bounds the channels a capped search reads: this many times its
+// cap.
+const maxRefill = 5
+
+// refill replaces the channels a capped search dropped before the AI was
+// asked (Shorts only, another language) with the next ones from
+// pending.json, so the cap counts channels worth judging: in a live run 28
+// of 40 were dropped that way. It costs channel reads, no search call.
+// work.json is written first: after a crash in between, pending.json still
+// holds the moved channels, and they are recognised by id.
+func (s *Service) refill(r *Run, w *Work) (bool, error) {
+	if !r.any() || r.Pending == 0 {
+		return false, nil
+	}
+	have := map[string]bool{}
+	judged := 0
+	for _, c := range w.Channels {
+		have[c.ID] = true
+		if c.Stage != stageDropped {
+			judged++
+		}
+	}
+	n := min(r.MaxChannels-judged, maxRefill*r.MaxChannels-len(w.Channels))
+	if n <= 0 {
+		return false, nil
+	}
+	var p Work
+	if err := atomicfile.ReadJSON(s.runPath(r.ID, PendingFile), &p); err != nil {
+		s.log.Error("leads: pending read failed", "run", r.ID, "err", err)
+		r.Pending = 0
+		return false, nil
+	}
+	rest := slices.DeleteFunc(p.Channels, func(c WorkChannel) bool { return have[c.ID] })
+	next := rest[:min(n, len(rest))]
+	for i := range next {
+		for j := range next[i].FoundBy {
+			next[i].FoundBy[j].Batch = r.batch()
+		}
+	}
+	w.Channels = append(w.Channels, next...)
+	r.Counts.Channels = r.ChannelsBefore + len(w.Channels)
+	s.saveWork(r.ID, w)
+	err := s.savePending(r, rest[len(next):])
+	s.saveRun(r)
+	return len(next) > 0, err
+}
+
 // ---- checking typed topics ----
 
 var (
@@ -254,7 +309,7 @@ func NicheCheckUser(ns []Niche) (string, error) {
 // decodeOne reads one JSON object with no unknown fields and nothing after
 // it.
 func decodeOne(text string, v any) error {
-	text = unfence(text)
+	text = textx.Unfence(text)
 	if text == "" {
 		return errors.New("empty reply")
 	}
@@ -403,10 +458,14 @@ const (
 )
 
 // Verdict decides on a channel in kind with fit, searched for in the kinds
-// want: reject when it is in none of them, a required check is NO or two
-// style checks are; match when every required check and two style checks are
-// YES; else unsure, with what is unconfirmed. A topic outside the niches
-// (KindOther) takes a channel of any kind that fits the topic.
+// want: reject when it is in none of them or a required check is NO; match
+// when every required check and a style check are YES and at most one style
+// check is NO; else unsure, with what is unconfirmed. The style checks never
+// reject and one YES is enough: text rarely shows how a video opens or what
+// is on screen, so asking for more left nearly every good channel unsure,
+// and two guessed NOs rejected good ones (live, 2026-12-22). A topic
+// outside the niches (KindOther) takes a channel of any kind that fits the
+// topic.
 func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, unconfirmed []string) {
 	inNiche := kind != "" && slices.Contains(want, kind)
 	if !inNiche && !(slices.Contains(want, KindOther) && fit >= minOtherFit) {
@@ -433,10 +492,7 @@ func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, un
 			no++
 		}
 	}
-	if no >= 2 {
-		return VerdictReject, nil
-	}
-	if yes < 2 {
+	if yes == 0 || no >= 2 {
 		unconfirmed = append(unconfirmed, "editing style")
 	}
 	if len(unconfirmed) > 0 {
@@ -449,11 +505,15 @@ func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, un
 const (
 	maxShort    = 180 // YouTube Shorts run up to 3 minutes
 	minLongForm = 480
+	// A channel whose uploads are mostly Shorts needs this many long videos
+	// among the recent ones to count as making them.
+	minLongAmongShorts = 3
 )
 
 // longForm answers whether most of a channel's recent videos are at least
 // 8 minutes long, leaving out Shorts and videos of unknown length. A
-// channel with only Shorts is NO.
+// channel with only Shorts is NO; one or two long videos among mostly
+// Shorts are too few to say, so UNKNOWN.
 func longForm(secs []float64) Answer {
 	long, videos, shorts := 0, 0, 0
 	for _, s := range secs {
@@ -472,6 +532,9 @@ func longForm(secs []float64) Answer {
 	case videos == 0 && shorts == 0:
 		return Unknown
 	case long*2 > videos:
+		if long < minLongAmongShorts && shorts > videos {
+			return Unknown
+		}
 		return Yes
 	}
 	return No
@@ -494,28 +557,53 @@ func FilterSystem() (string, error) {
 	return b.String(), err
 }
 
-// FilterUser renders the user message for one batch, without Shorts.
+// What the filter's prompt shows of a channel. Every upload's title counts,
+// but descriptions repeat the same links and credits from one video to the
+// next: a few of them do for fewer tokens (33 matches instead of 34 on 80
+// live channels, 2026-12-22).
+const (
+	filterDescRunes       = 700
+	filterUploadDescs     = 3
+	filterUploadDescRunes = 180
+)
+
+// FilterUser renders the user message for one batch, without Shorts. A
+// niche with no label asks for the fit to the niche each channel is in, as
+// Search any wants.
 func FilterUser(n Niche, batch []ScoreInput) (string, error) {
 	type upload struct {
 		Title       string  `json:"title"`
 		Description string  `json:"description,omitempty"`
 		Minutes     float64 `json:"minutes,omitempty"`
+		Chapters    int     `json:"chapters,omitempty"`
 	}
 	type channel struct {
 		CID         string   `json:"cid"`
 		Title       string   `json:"title"`
 		Description string   `json:"description,omitempty"`
+		Tags        []string `json:"tags,omitempty"`
+		Production  []string `json:"production_notes,omitempty"`
 		Uploads     []upload `json:"recent_uploads"`
+	}
+	safe := func(in []string) (out []string) {
+		for _, s := range in {
+			out = append(out, textx.NoAngles(s))
+		}
+		return out
 	}
 	chs := make([]channel, len(batch))
 	for i, c := range batch {
-		chs[i] = channel{CID: CID(i), Title: textx.NoAngles(c.Title), Description: textx.NoAngles(c.Description), Uploads: []upload{}}
+		chs[i] = channel{CID: CID(i), Title: textx.NoAngles(c.Title), Description: textx.NoAngles(textx.Cut(c.Description, filterDescRunes)), Tags: safe(c.Tags), Production: safe(c.Production), Uploads: []upload{}}
 		for _, u := range c.Uploads {
 			if u.Seconds > 0 && u.Seconds <= maxShort {
 				continue
 			}
-			chs[i].Uploads = append(chs[i].Uploads, upload{Title: textx.NoAngles(u.Title), Description: textx.NoAngles(u.Description),
-				Minutes: float64(int(u.Seconds/6+0.5)) / 10})
+			desc := ""
+			if len(chs[i].Uploads) < filterUploadDescs {
+				desc = textx.Cut(u.Description, filterUploadDescRunes)
+			}
+			chs[i].Uploads = append(chs[i].Uploads, upload{Title: textx.NoAngles(u.Title), Description: textx.NoAngles(desc),
+				Minutes: float64(int(u.Seconds/6+0.5)) / 10, Chapters: u.Chapters})
 		}
 	}
 	cj, err := json.Marshal(chs)
@@ -523,7 +611,8 @@ func FilterUser(n Niche, batch []ScoreInput) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	err = filterUserTmpl.Execute(&b, map[string]any{"Label": textx.NoAngles(n.Label), "Queries": textx.NoAngles(strings.Join(n.Queries, "; ")), "ChannelsJSON": string(cj)})
+	err = filterUserTmpl.Execute(&b, map[string]any{"Label": textx.NoAngles(n.Label), "Queries": textx.NoAngles(strings.Join(n.Queries, "; ")),
+		"About": textx.NoAngles(n.About), "ChannelsJSON": string(cj)})
 	return b.String(), err
 }
 

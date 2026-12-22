@@ -35,7 +35,8 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
   const [busy, setBusy] = useState(false)
   const [started, setStarted] = useState<RunStarted | null>(null)
   const on = niches.filter((n) => picked.has(n.id))
-  const q = on.reduce((s, n) => s + (queries[n.id] ?? []).filter((x) => x.trim()).length, 0)
+  // A niche with one query is searched twice: 4 to 20 minute videos, and longer ones.
+  const q = on.reduce((s, n) => s + Math.max(2, (queries[n.id] ?? []).filter((x) => x.trim()).length), 0)
   const calls = q * d.PagesPerQuery
 
   async function run(e: FormEvent) {

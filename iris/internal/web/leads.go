@@ -243,7 +243,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data := s.leadCommon()
 	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
 	data["Files"] = s.leads.NicheFiles()
-	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
+	data["Kinds"], data["AnyQueries"], data["TypedQueries"] = leads.KindNames(), leads.AnyQueries(), leads.TypedQueries()
 	data["AnyChannels"], data["AnyChannelsMax"] = leads.DefaultAnyChannels, leads.MaxAnyChannels
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
@@ -327,9 +327,10 @@ func verdictRank(r leadRow) int {
 func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0] }
 
 func droppedWords(m map[string]int) []string {
-	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching"}
+	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching",
+		leads.DropShort: "short videos only", leads.DropLanguage: "in another language"}
 	var out []string
-	for _, k := range []string{leads.DropNoMatch, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+	for _, k := range []string{leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
 		if n := m[k]; n > 0 {
 			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
 		}

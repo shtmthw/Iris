@@ -63,7 +63,7 @@ func TestPromptGolden(t *testing.T) {
 	if strings.Contains(user, "a_1") || strings.Contains(user, "secret-url") {
 		t.Fatal("real ids or URLs leaked to the model")
 	}
-	if !strings.Contains(sys, `"additionalProperties": false`) || !strings.Contains(sys, "json") {
+	if !strings.Contains(sys, `"additionalProperties":false`) || !strings.Contains(sys, "json") {
 		t.Fatal("schema missing from system prompt")
 	}
 	if !strings.Contains(cj, `"chapters":[{"i":0,"t":"0:00","title":"Intro"},{"i":1,"t":"1:05"`) || !strings.Contains(cj, `"t":"1:02:03"`) {

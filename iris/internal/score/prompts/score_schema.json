@@ -7,16 +7,16 @@
         "type": "object",
         "properties": {
           "cid": { "type": "string" },
+          "reason": { "type": "string" },
           "score": { "type": "integer" },
           "match": { "type": "string", "enum": ["yes", "partial", "no"] },
-          "reason": { "type": "string" },
           "content_flags": {
             "type": "array",
             "items": { "type": "string", "enum": ["identifiable_people", "logo_or_brand", "text_overlay", "watermark"] }
           },
           "best_chapter": { "type": "integer" }
         },
-        "required": ["cid", "score", "match", "reason", "content_flags", "best_chapter"],
+        "required": ["cid", "reason", "score", "match", "content_flags", "best_chapter"],
         "additionalProperties": false
       }
     }

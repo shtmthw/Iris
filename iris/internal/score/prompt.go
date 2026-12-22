@@ -4,7 +4,6 @@
 package score
 
 import (
-	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/textx"
 )
 
-//go:embed prompts/score_system.txt prompts/score_user.tmpl prompts/score_schema.json
+//go:embed prompts/*
 var promptFS embed.FS
 
 var (
@@ -30,13 +29,13 @@ func mustRead(name string) json.RawMessage {
 	if err != nil {
 		panic(err)
 	}
-	return json.RawMessage(bytes.TrimSpace(b))
+	return textx.CompactJSON(b)
 }
 
 // Limits on candidate text sent to the model.
 const (
-	MaxDescription = 500
-	MaxTags        = 15
+	MaxDescription = 280 // what it shows comes first; the rest is credits and links
+	MaxTags        = 10
 	MaxChapters    = 20
 	MaxTitle       = 300
 	MaxReason      = 200
@@ -58,12 +57,9 @@ type promptChapter struct {
 type promptCandidate struct {
 	CID         string          `json:"cid"`
 	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Tags        []string        `json:"tags"`
-	Width       int             `json:"width"`
-	Height      int             `json:"height"`
-	Duration    float64         `json:"duration,omitempty"`
-	Source      string          `json:"source"`
+	Description string          `json:"description,omitempty"`
+	Tags        []string        `json:"tags,omitempty"`
+	Seconds     int             `json:"seconds,omitempty"`
 	Chapters    []promptChapter `json:"chapters,omitempty"`
 }
 
@@ -97,10 +93,13 @@ func CandidatesJSON(cs []sources.Candidate) (string, error) {
 		}
 		pc := promptCandidate{
 			CID: CID(i), Title: safe(c.Title, MaxTitle), Description: safe(c.Description, MaxDescription),
-			Tags: st, Width: c.Width, Height: c.Height, Source: c.Source,
+			Tags: st,
 		}
 		if c.MediaType == sources.Video && c.Duration > 0 {
-			pc.Duration = c.Duration
+			pc.Seconds = int(c.Duration + 0.5)
+		}
+		if pc.Description == pc.Title {
+			pc.Description = ""
 		}
 		if c.Source == sources.YouTube {
 			for j, ch := range c.Chapters {

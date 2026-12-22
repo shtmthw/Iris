@@ -208,11 +208,15 @@ func (c *Client) slotLimiter(source string, slot int) *rate.Limiter {
 
 // Call is one GET request.
 type Call struct {
-	Source  string
-	Method  string // "" = GET; only GET responses are cached
-	URL     string
-	Header  http.Header
-	Cache   bool   // cache 2xx responses for CacheTTL
+	Source string
+	Method string // "" = GET; only GET responses are cached
+	URL    string
+	Header http.Header
+	Cache  bool // cache 2xx responses for CacheTTL
+	// CacheIf, when set, says whether a 2xx body is worth caching. Some APIs
+	// report a passing error inside a 200 answer; cached, it would stand in
+	// for the real one for a day. A cached body it refuses is fetched again.
+	CacheIf func(body []byte) bool
 	UAExtra string // appended to the User-Agent (Internet Archive asks for the model name)
 	// BeforeNetwork runs before each network attempt (not on cache hits), for
 	// quota counting. An error stops the call.
@@ -223,6 +227,8 @@ type Call struct {
 	// URL must then hold no key; Key.Apply adds it to the request only.
 	Key *KeySpec
 }
+
+func (c Call) cacheable(body []byte) bool { return c.CacheIf == nil || c.CacheIf(body) }
 
 // KeySpec describes how a keyed call uses its key (KEY-ROUTING.md 7.1).
 type KeySpec struct {
@@ -270,7 +276,7 @@ func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
 		call.Cache = false
 	}
 	if c.cache != nil && call.Cache {
-		if body, ok := c.cache.Get(call.Source, call.URL); ok {
+		if body, ok := c.cache.Get(call.Source, call.URL); ok && call.cacheable(body) {
 			return body, nil
 		}
 	}
@@ -281,7 +287,7 @@ func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
 	red := keys.RedactParams(call.URL)
 	if call.Key != nil {
 		body, err := c.getKeyed(ctx, call, maxBytes, red)
-		if err == nil && c.cache != nil && call.Cache {
+		if err == nil && c.cache != nil && call.Cache && call.cacheable(body) {
 			if err := c.cache.Put(call.Source, call.URL, body); err != nil {
 				c.log.Warn("httpx: cache write failed", "source", call.Source, "err", err)
 			}
@@ -302,7 +308,7 @@ func (c *Client) Get(ctx context.Context, call Call) ([]byte, error) {
 		}
 		body, retry, err := c.once(ctx, call, maxBytes, red)
 		if err == nil {
-			if c.cache != nil && call.Cache {
+			if c.cache != nil && call.Cache && call.cacheable(body) {
 				if err := c.cache.Put(call.Source, call.URL, body); err != nil {
 					c.log.Warn("httpx: cache write failed", "source", call.Source, "err", err)
 				}

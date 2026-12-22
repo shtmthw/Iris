@@ -59,7 +59,8 @@ func TestLeadTopicOutsideNiches(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	run := e.waitRun(t, s.RunID)
-	if run.Niches[0].Kind != "Car and vehicle" || run.Niches[1].Kind != leads.KindOther || len(e.yt.Queries("search")) != 2 || e.yt.Queries("search")[1].Get("q") != "plane" {
+	if run.Niches[0].Kind != "Car and vehicle" || run.Niches[1].Kind != leads.KindOther || len(e.yt.Queries("search")) != 4 || e.yt.Queries("search")[2].Get("q") != "plane" ||
+		e.yt.Queries("search")[0].Get("videoDuration") != "medium" || e.yt.Queries("search")[1].Get("videoDuration") != "long" || e.yt.Queries("search")[1].Get("relevanceLanguage") != "en" {
 		t.Fatalf("%+v %v", run.Niches, e.yt.Queries("search"))
 	}
 	if s := startOK(t, e, `{"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`); len(s.Outside) != 0 || s.Uncheck {

@@ -29,8 +29,9 @@ const MaxThumbWidth = 3840
 // SearchThumbWidth is the width of the preview thumbnail in search results.
 const SearchThumbWidth = 640
 
-// Hosts are the download hosts.
-var Hosts = []string{"upload.wikimedia.org"}
+// Hosts are the download hosts. Wikimedia serves scaled pictures from the
+// second one (seen live 2026-12-22).
+var Hosts = []string{"upload.wikimedia.org", "thumb.wikimedia.org"}
 
 // Options configure the adapter.
 type Options struct {
@@ -42,6 +43,7 @@ type Options struct {
 	// PIPELINE.md 5.3. Confirmed live 2026-12-13: video searches return only
 	// WebM/Ogg, image searches JPEG/PNG. Results are filtered in Go either way.
 	FiletypeKeyword bool
+	BusyWait        time.Duration // before asking a busy search again, doubled once [DEFAULT 2 s]
 }
 
 // Adapter is the Commons adapter.
@@ -58,6 +60,9 @@ func New(c *httpx.Client, o Options) *Adapter {
 	}
 	if o.Limit <= 0 {
 		o.Limit = 30
+	}
+	if o.BusyWait <= 0 {
+		o.BusyWait = 2 * time.Second
 	}
 	return &Adapter{c: c, o: o, now: time.Now}
 }
@@ -116,13 +121,30 @@ func (a *Adapter) query(ctx context.Context, v url.Values) (apiResp, error) {
 	v.Set("action", "query")
 	v.Set("format", "json")
 	v.Set("formatversion", "2")
-	body, err := a.c.Get(ctx, httpx.Call{Source: sources.Commons, URL: a.o.API + "?" + v.Encode(), Cache: true})
-	if err != nil {
-		return apiResp{}, err
-	}
+	call := httpx.Call{Source: sources.Commons, URL: a.o.API + "?" + v.Encode(), Cache: true, CacheIf: func(body []byte) bool {
+		var r apiResp
+		return json.Unmarshal(body, &r) == nil && r.Error == nil
+	}}
 	var r apiResp
-	if err := json.Unmarshal(body, &r); err != nil {
-		return apiResp{}, fmt.Errorf("commons: bad response: %w", err)
+	for attempt := range 3 {
+		body, err := a.c.Get(ctx, call)
+		if err != nil {
+			return apiResp{}, err
+		}
+		r = apiResp{}
+		if err := json.Unmarshal(body, &r); err != nil {
+			return apiResp{}, fmt.Errorf("commons: bad response: %w", err)
+		}
+		// "cirrussearch-too-busy-error" and the like pass in seconds, and
+		// come inside a 200 answer.
+		if r.Error == nil || attempt == 2 || !strings.Contains(r.Error.Code, "too-busy") {
+			break
+		}
+		select {
+		case <-time.After(a.o.BusyWait << attempt):
+		case <-ctx.Done():
+			return apiResp{}, ctx.Err()
+		}
 	}
 	if r.Error != nil {
 		return apiResp{}, fmt.Errorf("commons: API error %s", r.Error.Code)

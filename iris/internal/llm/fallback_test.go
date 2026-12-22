@@ -100,3 +100,21 @@ func TestFallbackDropsImagesForTextOnlySecondary(t *testing.T) {
 		t.Fatal("images left out of the secondary's call only")
 	}
 }
+
+type checked struct {
+	*fake.Model
+	err error
+}
+
+func (c checked) Prepare(context.Context) error { return c.err }
+
+// One backend that passes its check is enough.
+func TestFallbackPrepare(t *testing.T) {
+	bad := errors.New("model not found")
+	for _, c := range []struct{ p, s, want error }{{nil, nil, nil}, {bad, nil, nil}, {nil, bad, nil}, {bad, errors.New("x"), bad}} {
+		f := &llm.Fallback{Primary: checked{answer("p"), c.p}, Secondary: checked{answer("s"), c.s}}
+		if err := f.Prepare(context.Background()); err != c.want {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}

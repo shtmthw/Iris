@@ -150,6 +150,7 @@ type Leads struct {
 	MaxConcurrent      int      `json:"max_concurrent"`        // lead runs at once [DEFAULT 1]
 	RecentDays         int      `json:"recent_days"`           // search.list publishedAfter [DEFAULT 90]
 	PagesPerQuery      int      `json:"pages_per_query"`       // 1 to 3 [DEFAULT 1]
+	Language           string   `json:"language"`              // two letters; the niche filter leaves channels in other languages out; "" keeps every language [DEFAULT "en"]
 	RecentUploads      int      `json:"recent_uploads"`        // 1 to 50 [DEFAULT 10]
 	MinUploadsPerMonth float64  `json:"min_uploads_per_month"` // [DEFAULT 0: nothing dropped]
 	ReuseWithin        Duration `json:"reuse_within"`          // [DEFAULT 24h]
@@ -254,21 +255,27 @@ type Config struct {
 	ScoreBatchSize        int     `json:"score_batch_size"`
 	ScoreConcurrency      int     `json:"score_concurrency"`
 	ScoreWithThumbnails   bool    `json:"score_with_thumbnails"`
-	KeepThreshold         int     `json:"keep_threshold"`
-	MaxDiscovery          int     `json:"max_discovery"`
-	TargetShortSide       int     `json:"target_short_side"`
-	MaxVideoBytes         int64   `json:"max_video_bytes"`
-	MaxImageBytes         int64   `json:"max_image_bytes"`
-	MaxImagePixels        int64   `json:"max_image_pixels"`
-	ThumbSize             int     `json:"thumb_size"`
-	CutConcurrency        int     `json:"cut_concurrency"`
-	CutMaxRounds          int     `json:"cut_max_rounds"`
-	CutMaxFrames          int     `json:"cut_max_frames"`
-	CutMaxFramesPerCall   int     `json:"cut_max_frames_per_call"` // images in one steering request; 0 = no limit [DEFAULT 8]
-	FetchConcurrency      int     `json:"fetch_concurrency"`
+	// CheckThumbnails is how many of the best candidates have their
+	// pictures checked by the scoring model, in one call, before anything
+	// is downloaded; 0 = never [DEFAULT 12]. Skipped when the model takes
+	// no images or ScoreWithThumbnails already shows it every picture.
+	CheckThumbnails     int   `json:"check_thumbnails"`
+	KeepThreshold       int   `json:"keep_threshold"`
+	MaxDiscovery        int   `json:"max_discovery"`
+	TargetShortSide     int   `json:"target_short_side"`
+	MaxVideoBytes       int64 `json:"max_video_bytes"`
+	MaxImageBytes       int64 `json:"max_image_bytes"`
+	MaxImagePixels      int64 `json:"max_image_pixels"`
+	ThumbSize           int   `json:"thumb_size"`
+	CutConcurrency      int   `json:"cut_concurrency"`
+	CutMaxRounds        int   `json:"cut_max_rounds"`
+	CutMaxFrames        int   `json:"cut_max_frames"`
+	CutMaxFramesPerCall int   `json:"cut_max_frames_per_call"` // images in one steering request; 0 = no limit [DEFAULT 8]
+	FetchConcurrency    int   `json:"fetch_concurrency"`
 	// Extra videos fetched and cut, per request, to replace videos whose cut
 	// loop found nothing that matched (outcome no_clips); 0 = never
-	// [DEFAULT 2].
+	// [DEFAULT 3]. As many videos a little under keep_threshold are kept in
+	// reserve for it.
 	NoClipsBackfill int `json:"no_clips_backfill"`
 
 	// SOURCES-US-GOV.md 7 and 8.1.
@@ -311,7 +318,8 @@ func Default() Config {
 		MaxConcurrentRequests: 1,
 		MaxSourceDuration:     1800,
 		MaxScoredPerType:      150,
-		ScoreBatchSize:        10,
+		ScoreBatchSize:        15,
+		CheckThumbnails:       12,
 		ScoreConcurrency:      4,
 		KeepThreshold:         60,
 		MaxDiscovery:          5,
@@ -325,14 +333,14 @@ func Default() Config {
 		CutMaxFrames:          32,
 		CutMaxFramesPerCall:   8,
 		FetchConcurrency:      2,
-		NoClipsBackfill:       2,
+		NoClipsBackfill:       3,
 		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
 		NaraMonthlyStop:       9500,
 		DVIDSSyncHour:         3,
 		Topics: Topics{Enabled: true, MaxConcurrent: 1, MaxUploadBytes: 10 << 20, MaxTextRunes: 400_000, MaxSegments: 4000,
 			ChunkRunes: 60_000, MaxPerChunk: 40, MaxTopics: 50, MinImportance: 1, MaxBatchSearch: 10, MergeSimilar: true,
 			Formats: append([]string(nil), TopicFormats...)},
-		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, RecentUploads: 10, ReuseWithin: Duration(24 * time.Hour),
+		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, Language: "en", RecentUploads: 10, ReuseWithin: Duration(24 * time.Hour),
 			RefreshAfter: Duration(600 * time.Hour), MaxNichesPerRun: 30, MaxNichesPerChunk: 30, MaxNiches: 60,
 			ScoreBatchSize: 10, ScoreConcurrency: 2, MinFitShown: 50, MaxEmails: 5, MaxLinks: 10},
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", NicheEffort: "medium", MaxTokens: 16000,
@@ -526,6 +534,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	if c.Leads.Enabled {
 		problems = append(problems, c.Leads.problems()...)
 	}
+	if c.CheckThumbnails < 0 || c.CheckThumbnails > 16 {
+		problems = append(problems, "check_thumbnails must be 0 to 16")
+	}
 	if c.CutMaxFramesPerCall < 0 {
 		problems = append(problems, "cut_max_frames_per_call must not be negative (0 means no limit)")
 	}
@@ -640,6 +651,8 @@ func (t Topics) problems() []string {
 	return out
 }
 
+var leadLanguage = regexp.MustCompile(`^[a-z]{2}$`)
+
 func (l Leads) problems() []string {
 	var out []string
 	for name, v := range map[string]int{"max_concurrent": l.MaxConcurrent, "recent_days": l.RecentDays,
@@ -648,6 +661,9 @@ func (l Leads) problems() []string {
 		if v < 1 {
 			out = append(out, "leads."+name+" must be at least 1")
 		}
+	}
+	if l.Language != "" && !leadLanguage.MatchString(l.Language) {
+		out = append(out, `leads.language must be a two-letter language code such as "en", or "" for every language`)
 	}
 	if l.PagesPerQuery < 1 || l.PagesPerQuery > 3 {
 		out = append(out, "leads.pages_per_query must be 1 to 3")

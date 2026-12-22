@@ -4,7 +4,6 @@ package leads
 // niche that found it. Its output only ever becomes fit, style and reason.
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -31,7 +30,7 @@ func mustSchema(name string) json.RawMessage {
 	if err != nil {
 		panic(err)
 	}
-	return json.RawMessage(bytes.TrimSpace(b))
+	return textx.CompactJSON(b)
 }
 
 var (
@@ -61,9 +60,12 @@ const (
 type ScoreUpload struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	// Seconds is the video's length, 0 when unknown; only the niche filter
-	// reads and shows it.
-	Seconds float64 `json:"seconds,omitempty"`
+	// Only the niche filter reads and shows these: the video's length (0
+	// when unknown), how many chapters its description lists, and its tags,
+	// which are only kept channel-wide (ScoreInput.Tags).
+	Seconds  float64  `json:"seconds,omitempty"`
+	Chapters int      `json:"chapters,omitempty"`
+	Tags     []string `json:"-"`
 }
 
 // ScoreInput is one channel as the lead step sees it: the title, the
@@ -73,13 +75,20 @@ type ScoreInput struct {
 	Title       string        `json:"title"`
 	Description string        `json:"description,omitempty"`
 	Uploads     []ScoreUpload `json:"uploads"`
+	// Read from the uploads' whole descriptions and tags, for the niche
+	// filter (evidence.go).
+	Production []string `json:"production,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
 }
 
-// NewScoreInput cuts channel text to the prompt's limits.
+// NewScoreInput cuts channel text to the prompt's limits, after reading the
+// evidence in the uploads' whole descriptions.
 func NewScoreInput(title, desc string, ups []ScoreUpload) *ScoreInput {
-	in := &ScoreInput{Title: textx.Plain(title, ChannelTitleRunes), Description: textx.Plain(desc, ChannelDescRunes), Uploads: []ScoreUpload{}}
+	in := &ScoreInput{Title: textx.Plain(title, ChannelTitleRunes), Description: textx.Plain(desc, ChannelDescRunes), Uploads: []ScoreUpload{},
+		Production: production(ups), Tags: commonTags(ups)}
 	for _, u := range ups {
-		in.Uploads = append(in.Uploads, ScoreUpload{Title: textx.Plain(u.Title, UploadTitleRunes), Description: textx.Plain(u.Description, UploadDescRunes), Seconds: u.Seconds})
+		in.Uploads = append(in.Uploads, ScoreUpload{Title: textx.Plain(u.Title, UploadTitleRunes), Description: textx.Plain(u.Description, UploadDescRunes),
+			Seconds: u.Seconds, Chapters: chapters(u.Description)})
 	}
 	return in
 }
@@ -144,7 +153,7 @@ func contactLike(s string) bool {
 // and reason plain and capped, and contact-like text blanked. blanked
 // counts the fields blanked.
 func ValidateScores(text string, n int, niche string) (scores []Score, blanked int, err error) {
-	text = unfence(text)
+	text = textx.Unfence(text)
 	if text == "" {
 		return nil, 0, errors.New("empty reply")
 	}
@@ -203,20 +212,6 @@ func ValidateScores(text string, n int, niche string) (scores []Score, blanked i
 		scores[i] = *g
 	}
 	return scores, blanked, nil
-}
-
-// unfence trims an answer and removes a Markdown code fence around it
-// (```json ... ```), which some models add even under a JSON schema.
-func unfence(text string) string {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "```") || !strings.HasSuffix(text, "```") || len(text) < 6 {
-		return text
-	}
-	body := strings.TrimSuffix(text[3:], "```")
-	if nl := strings.IndexByte(body, '\n'); nl >= 0 && !strings.ContainsAny(body[:nl], "{[") {
-		body = body[nl+1:] // the info string, such as "json"
-	}
-	return strings.TrimSpace(body)
 }
 
 func cutWords(s string, n int) string {

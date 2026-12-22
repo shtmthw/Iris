@@ -209,7 +209,7 @@ func Validate(mt sources.MediaType, text string, b []sources.Candidate, log *slo
 	if log == nil {
 		log = slog.Default()
 	}
-	text = strings.TrimSpace(text)
+	text = textx.Unfence(text)
 	if text == "" {
 		return nil, errors.New("empty reply")
 	}

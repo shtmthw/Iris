@@ -45,16 +45,36 @@ type SearchPage struct {
 	NextPageToken string
 }
 
+// Video lengths search.list can filter by. A search takes one of them.
+const (
+	LengthMedium = "medium" // 4 to 20 minutes
+	LengthLong   = "long"   // over 20 minutes
+)
+
+// LeadSearch is one search.list page to read for a lead query.
+type LeadSearch struct {
+	Query     string
+	After     time.Time // published after
+	Length    string    // LengthMedium, LengthLong, or "" for any, Shorts included
+	Lang      string    // relevanceLanguage, a hint and not a filter; "" for none
+	PageToken string
+}
+
 // SearchVideos runs one search.list page for a lead query (LEADS.md 4.2):
-// videos of every licence published after after, by relevance. It costs
-// one search_calls.
-func (a *Adapter) SearchVideos(ctx context.Context, q string, after time.Time, pageToken string) (SearchPage, error) {
+// videos of every licence, by relevance. It costs one search_calls.
+func (a *Adapter) SearchVideos(ctx context.Context, ls LeadSearch) (SearchPage, error) {
 	v := url.Values{
-		"part": {"snippet"}, "type": {"video"}, "q": {q}, "maxResults": {strconv.Itoa(LeadSearchResults)},
-		"publishedAfter": {after.UTC().Format(time.RFC3339)}, "order": {"relevance"}, "safeSearch": {"moderate"},
+		"part": {"snippet"}, "type": {"video"}, "q": {ls.Query}, "maxResults": {strconv.Itoa(LeadSearchResults)},
+		"publishedAfter": {ls.After.UTC().Format(time.RFC3339)}, "order": {"relevance"}, "safeSearch": {"moderate"},
 	}
-	if pageToken != "" {
-		v.Set("pageToken", pageToken)
+	if ls.PageToken != "" {
+		v.Set("pageToken", ls.PageToken)
+	}
+	if ls.Length != "" {
+		v.Set("videoDuration", ls.Length)
+	}
+	if ls.Lang != "" {
+		v.Set("relevanceLanguage", ls.Lang)
 	}
 	// Lead responses are never cached: they hold channel and video
 	// descriptions, which leads don't store (LEADS.md 8.1).
@@ -241,9 +261,16 @@ func (a *Adapter) RecentUploads(ctx context.Context, playlist string, n int) ([]
 	return out, nil
 }
 
-// Durations runs videos.list for up to 50 video ids, one unit, and returns
-// their lengths in seconds. A video YouTube doesn't return is left out.
-func (a *Adapter) Durations(ctx context.Context, ids []string) (map[string]float64, error) {
+// Video is what videos.list gives the niche filter about an upload.
+type Video struct {
+	Seconds float64  // 0 when unknown or a live stream that hasn't ended
+	Tags    []string // the uploader's own tags
+	Lang    string   // the audio language the uploader set, such as "en-GB"
+}
+
+// Videos runs videos.list for up to 50 video ids, one unit whatever the
+// parts. A video YouTube doesn't return is left out.
+func (a *Adapter) Videos(ctx context.Context, ids []string) (map[string]Video, error) {
 	var valid []string
 	for _, id := range ids {
 		if validID(id) {
@@ -256,7 +283,7 @@ func (a *Adapter) Durations(ctx context.Context, ids []string) (map[string]float
 	if len(valid) > MaxRecentUploads {
 		return nil, fmt.Errorf("youtube: at most %d videos per call", MaxRecentUploads)
 	}
-	v := url.Values{"part": {"contentDetails"}, "id": {strings.Join(valid, ",")}, "maxResults": {strconv.Itoa(MaxRecentUploads)}}
+	v := url.Values{"part": {"contentDetails,snippet"}, "id": {strings.Join(valid, ",")}, "maxResults": {strconv.Itoa(MaxRecentUploads)}}
 	body, err := a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/videos?" + v.Encode(), BeforeNetwork: a.take(BucketUnits), Key: keySpec})
 	if err != nil {
 		return nil, err
@@ -267,14 +294,18 @@ func (a *Adapter) Durations(ctx context.Context, ids []string) (map[string]float
 			ContentDetails struct {
 				Duration string `json:"duration"`
 			} `json:"contentDetails"`
+			Snippet struct {
+				Tags                 []string `json:"tags"`
+				DefaultAudioLanguage string   `json:"defaultAudioLanguage"`
+			} `json:"snippet"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &vr); err != nil {
 		return nil, fmt.Errorf("youtube: bad videos response: %w", err)
 	}
-	out := map[string]float64{}
+	out := map[string]Video{}
 	for _, it := range vr.Items {
-		out[it.ID] = ParseISODuration(it.ContentDetails.Duration)
+		out[it.ID] = Video{Seconds: ParseISODuration(it.ContentDetails.Duration), Tags: it.Snippet.Tags, Lang: it.Snippet.DefaultAudioLanguage}
 	}
 	return out, nil
 }
