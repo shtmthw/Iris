@@ -74,7 +74,7 @@
   <p class="lc-style"{{with .Style}} title="{{.}}"{{end}}>{{if .Style}}{{.Style}}{{else}}<span class="muted">No style given</span>{{end}}</p>
   {{if .Verdict}}<p class="muted">{{if eq .Verdict "match"}}<b>Match</b>{{else}}<b>Unsure</b>{{end}} {{.Kind}}{{if .Unconfirmed}} · check: {{join .Unconfirmed ", "}}{{else if .Watched}} · nobody on camera in {{.Watched}} watched video{{if ne .Watched 1}}s{{end}}{{end}}</p>{{end}}
   <div class="lc-cx">
-    {{if .Emails}}{{with index .Emails 0}}<p class="lc-mail"><code title="{{.Address}}">{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{end}}{{else}}<p class="lc-mail none">No email found</p>{{end}}
+    {{if .Emails}}{{with index .Emails 0}}<p class="lc-mail"><code title="{{.Address}}">{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{with .Site}}<p class="lc-src">Found on {{.}}</p>{{end}}{{end}}{{else}}<p class="lc-mail none">No email found</p>{{end}}
     <ul class="lc-links">{{range .Shown}}<li><b>{{.Name}}</b><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.URL}}">{{.Text}}</a></li>{{else}}<li class="hint">{{if not .Emails}}Nothing in the channel's descriptions. YouTube may show a business email on the About page.{{else}}No links in the descriptions.{{end}}</li>{{end}}</ul>
   </div>
   <div class="lc-foot">
@@ -82,7 +82,7 @@
     {{if .Hidden}}<button type="button" class="chip all" data-for="cx-{{.ChannelID}}" data-title="{{.Title}}">Show all · {{.Hidden}} more</button>{{end}}
   </div>
   {{if .Hidden}}<template id="cx-{{.ChannelID}}">
-    {{range .Emails}}<p class="cx-mail"><code>{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{end}}
+    {{range .Emails}}<p class="cx-mail"><code>{{.Address}}{{with .Site}} <small>found on {{.}}</small>{{end}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{end}}
     {{range .Groups}}<div class="cx-lk"><b>{{.Name}}</b><span>{{range .Links}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}{{range .More}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}</span></div>{{end}}
   </template>{{end}}
 </article>{{end}}

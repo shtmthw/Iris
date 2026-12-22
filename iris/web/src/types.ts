@@ -456,7 +456,7 @@ export interface LeadRow {
   verdict?: string
   watched?: number
   unconfirmed?: string[]
-  emails: { address: string; type: string }[] | null
+  emails: { address: string; type: string; from: string }[] | null
   URL: string
   About: string
   Groups: { Kind: string; Name: string; Links: LeadLink[] | null; More: LeadLink[] | null }[] | null

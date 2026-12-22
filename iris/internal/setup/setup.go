@@ -174,11 +174,26 @@ func LeadWatcher(cfg *config.Config, reg *keys.Registry, log *slog.Logger) llm.W
 	if !ok {
 		return nil
 	}
-	o := gemini.Options{BaseURL: base, Model: model, Keys: reg, Service: keys.OpenAI, OnUsage: usageLog(log)}
+	o := gemini.Options{BaseURL: base, Models: watchModels(model), Keys: reg, Service: keys.OpenAI, OnUsage: usageLog(log)}
 	if log != nil {
 		o.OnPlan = func(plan, why string) { log.Info("leads: videos are watched another way", "shown", plan, "why", why) }
+		o.OnLimit = func(model, why string, until time.Time) {
+			log.Info("leads: watching goes to the next model", "limited", model, "why", why, "until", until)
+		}
 	}
 	return gemini.New(o)
+}
+
+// watchModels is the configured model, then the ones that take over when it
+// is limited.
+func watchModels(model string) []string {
+	out := []string{model}
+	for _, m := range gemini.Backups {
+		if m != model {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // usageLog logs the tokens of each call: free models have daily token and

@@ -2,8 +2,8 @@
 // found in an agency document, lead runs on their own queue (search,
 // qualify, score, extract, merge), the lead store, and the 30-day refresh
 // janitor. It lists channels with the emails and links they publish; it
-// never sends email and never fetches anything but four YouTube Data API
-// endpoints.
+// never sends email, and fetches only four YouTube Data API endpoints and,
+// for leads with no email, their own websites (sites.go).
 package leads
 
 import (
@@ -142,6 +142,9 @@ type Upsert struct {
 	FoundBy   []FoundBy
 	Score     *Score
 	Contacts  *Contacts
+	// SiteRead: Contacts holds what the lead's website publishes now. When
+	// false, addresses an earlier run found there are kept.
+	SiteRead bool
 }
 
 // Store is leads.json under one mutex.
@@ -309,7 +312,11 @@ func (s *Store) Merge(ups []Upsert) (int, error) {
 			l.Kind, l.Verdict, l.Unconfirmed, l.Watched = u.Score.Kind, u.Score.Verdict, u.Score.Unconfirmed, u.Score.Watched
 		}
 		if u.Contacts != nil {
+			old := l.Emails
 			l.Emails, l.Links = Finish(*u.Contacts, s.maxEmails, s.maxLinks)
+			if !u.SiteRead {
+				l.Emails = keepSiteEmails(old, l.Emails, s.maxEmails)
+			}
 		}
 		tidy(l)
 	}
@@ -359,7 +366,9 @@ func (s *Store) Refreshed(fresh map[string]Refresh, gone []string) error {
 			continue // removed meanwhile
 		}
 		applyMeta(l, r.Meta)
+		old := l.Emails
 		l.Emails, l.Links = Finish(r.Contacts, s.maxEmails, s.maxLinks)
+		l.Emails = keepSiteEmails(old, l.Emails, s.maxEmails)
 		tidy(l)
 	}
 	return s.save(d)

@@ -46,6 +46,9 @@ function CopyChip({ text }: { text: string }) {
   )
 }
 
+/** foundOn is the website an email came from, '' for one from YouTube. */
+const foundOn = (from: string) => (from?.startsWith('site:') ? from.slice(5) : '')
+
 function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) => void }) {
   const mail = r.emails?.[0]
   return (
@@ -89,10 +92,13 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
         </p>
       )}
       {mail ? (
-        <p className="lc-mail">
-          <code title={mail.address}>{mail.address}</code>
-          <CopyChip text={mail.address} />
-        </p>
+        <div>
+          <p className="lc-mail">
+            <code title={mail.address}>{mail.address}</code>
+            <CopyChip text={mail.address} />
+          </p>
+          {foundOn(mail.from) && <p className="lc-src">Found on {foundOn(mail.from)}</p>}
+        </div>
       ) : (
         <p className="lc-mail none">No email found</p>
       )}
@@ -176,10 +182,13 @@ function Contacts({ r, onClose }: { r: LeadRow | null; onClose: () => void }) {
           </div>
           <div className="sheet-body">
             {(r.emails ?? []).map((e) => (
-              <p key={e.address} className="lc-mail">
-                <code>{e.address}</code>
-                <CopyChip text={e.address} />
-              </p>
+              <div key={e.address}>
+                <p className="lc-mail">
+                  <code>{e.address}</code>
+                  <CopyChip text={e.address} />
+                </p>
+                {foundOn(e.from) && <p className="lc-src">Found on {foundOn(e.from)}</p>}
+              </div>
             ))}
             {(r.Groups ?? []).map((g) => (
               <div key={g.Kind} className="cx-lk">

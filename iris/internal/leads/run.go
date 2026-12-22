@@ -178,6 +178,10 @@ type WorkChannel struct {
 	// Unwatched says that it couldn't watch any.
 	Videos    []WatchVideo `json:"videos,omitempty"`
 	Unwatched bool         `json:"unwatched,omitempty"`
+	// SiteDone: its websites were looked at for an email; SiteRead: a page
+	// of them could be read.
+	SiteDone bool `json:"site_done,omitempty"`
+	SiteRead bool `json:"site_read,omitempty"`
 }
 
 // Work is work.json.
@@ -204,6 +208,8 @@ type Options struct {
 	MaxTokens int
 	// Watcher watches videos for the niche filter; nil when no backend can.
 	Watcher llm.Watcher
+	// Sites reads creators' websites; nil never does.
+	Sites PageReader
 	// LLMAvailable says whether the LLM backend has a usable key (the
 	// pipeline's Available); nil = Model != nil.
 	LLMAvailable func() (bool, string)
@@ -234,6 +240,7 @@ type Service struct {
 	nf    nicheFiles
 	// watched remembers what channels' videos showed.
 	watched *watchedFile
+	siteGap time.Duration // between two requests to one website
 	now     func() time.Time
 
 	fileMu  sync.Mutex // run.json, work.json and niche status writes
@@ -269,6 +276,7 @@ func NewService(o Options) *Service {
 	s := &Service{o: o, log: o.Log, dir: dir, store: NewStore(dir, l.MaxEmails, l.MaxLinks), now: o.Now,
 		runs: map[string]*runCtx{}, queue: make(chan *runCtx, 1024), baseCtx: ctx, stop: cancel, pollGap: time.Minute}
 	s.store.now = o.Now
+	s.siteGap = 500 * time.Millisecond
 	s.watched = newWatchedFile(dir, time.Duration(l.RefreshAfter))
 	s.nf = nicheFiles{jobs: map[string]context.CancelFunc{}, queue: make(chan nicheJob, 256), dir: filepath.Join(dir, "niches"),
 		limits: extract.Limits{MaxTextRunes: o.Topics.MaxTextRunes, MaxSegments: o.Topics.MaxSegments}}
@@ -1213,7 +1221,7 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 		// Uploads of channels already read come first.
 		if i := slices.IndexFunc(w.Channels, func(c WorkChannel) bool { return c.Stage == stageFetched }); i >= 0 {
 			c := &w.Channels[i]
-			ups, err := s.o.YouTube.RecentUploads(rc.ctx, c.Uploads, s.o.Leads.RecentUploads)
+			ups, err := s.o.YouTube.RecentUploads(rc.ctx, c.Uploads, max(s.o.Leads.RecentUploads, contactUploads))
 			if err != nil {
 				if rc.ctx.Err() != nil {
 					return errStop
@@ -1227,6 +1235,7 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 				s.log.Warn("lead uploads failed", "run", r.ID, "channel", c.ID, "err", ytErr(err))
 				ups = nil // read as no recent uploads
 			}
+			ups, older := splitUploads(ups, s.o.Leads.RecentUploads)
 			var vids map[string]youtube.Video
 			if r.filtered() && len(ups) > 0 {
 				ids := make([]string, len(ups))
@@ -1247,6 +1256,7 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 					vids = nil // the 8-minute check is unknown
 				}
 			}
+			c.Contacts.Emails = append(c.Contacts.Emails, olderEmails(older)...)
 			s.applyUploads(r, c, ups, vids)
 			if sinceSave++; sinceSave >= 10 {
 				sinceSave = 0
@@ -1335,6 +1345,29 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 	s.saveWork(r.ID, w)
 	s.saveRun(r)
 	return nil
+}
+
+// contactUploads is how many uploads are read for emails: a page of the
+// uploads playlist costs one unit whatever its size. Only the newest
+// recent_uploads are judged, so the rest cost no AI tokens.
+const contactUploads = 50
+
+// splitUploads parts the newest n uploads from the older ones.
+func splitUploads(ups []youtube.Upload, n int) (recent, older []youtube.Upload) {
+	n = min(max(n, 1), len(ups))
+	return ups[:n], ups[n:]
+}
+
+// olderEmails are the emails in older uploads' descriptions. Their links are
+// left out: they are old sponsors' more often than not.
+func olderEmails(ups []youtube.Upload) []Email {
+	var texts []Text
+	for _, u := range ups {
+		if u.VideoID != "" {
+			texts = append(texts, Text{From: FromVideo(u.VideoID), Text: u.Description})
+		}
+	}
+	return Extract(texts).Emails
 }
 
 // applyUploads adds a channel's recent uploads: the titles for the page
@@ -1671,7 +1704,7 @@ func upserts(w *Work, stoppedRun bool) []Upsert {
 		if c.Stage != stageQualified && !(stoppedRun && c.Stage == stageFetched) {
 			continue
 		}
-		u := Upsert{ChannelID: c.ID, FoundBy: c.FoundBy, Meta: c.Meta, Score: c.Score, Contacts: c.Contacts}
+		u := Upsert{ChannelID: c.ID, FoundBy: c.FoundBy, Meta: c.Meta, Score: c.Score, Contacts: c.Contacts, SiteRead: c.SiteRead}
 		if c.Reused {
 			u.Meta, u.Contacts = nil, nil
 		}
@@ -1688,6 +1721,9 @@ func (s *Service) extract(rc *runCtx, r *Run, w *Work) error {
 	if err := stopped(rc); err != nil {
 		return err
 	}
+	if err := s.readSites(rc, r, w); err != nil {
+		return err
+	}
 	ups := upserts(w, false)
 	n, err := s.store.Merge(ups)
 	if err != nil {
@@ -1696,7 +1732,7 @@ func (s *Service) extract(rc *runCtx, r *Run, w *Work) error {
 	if err := s.dropSeen(w); err != nil {
 		return err
 	}
-	r.Counts.New = r.NewBefore + n
+	r.Counts.New += n // watching added the others as it went
 	s.countContacts(r)
 	r.State, r.Progress, r.Message = Done, Progress{}, ""
 	s.saveRun(r)

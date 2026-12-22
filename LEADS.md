@@ -158,7 +158,7 @@ MUST NOT, and tests guard these (13):
 
 - fetch `youtube.com` pages, the InnerTube API, `ytInitialData`, or any URL that isn't a Data API endpoint
 - automate the About page's "View email address" button or any CAPTCHA
-- fetch the websites, link-in-bio pages or social profiles a channel links to [DEFAULT; section 14]
+- fetch the link-in-bio pages or social profiles a channel links to. Its own website may be read since 2026-12-23 (Matt; `leads.read_websites`, `iris/README.md`)
 - call any write endpoint of the API
 
 ---
@@ -604,7 +604,7 @@ Add the results to `iris/README.md` as earlier live runs were.
 ## 14. Out of scope
 
 - Sending, scheduling, drafting or tracking email, and LLM-written pitches (decision 4)
-- Fetching creators' websites or link-in-bio pages to look for more emails (could come later, as its own opt-in setting with its own spec)
+- Fetching link-in-bio pages to look for more emails (creators' own websites were added on 2026-12-23, see 4.6)
 - A lead list shared across installs, CRM export or sync
 - Channels found any way other than video search (`type=channel` search, related channels)
 - Changes to footage requests, scripts, clipcut or the key server

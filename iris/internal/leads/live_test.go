@@ -25,6 +25,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/llm"
+	"github.com/shtmthw/Iris/iris/internal/llm/gemini"
 	"github.com/shtmthw/Iris/iris/internal/setup"
 	"github.com/shtmthw/Iris/iris/internal/sources/youtube"
 )
@@ -223,7 +224,8 @@ func TestLiveSearchFilters(t *testing.T) {
 }
 
 // TestLiveWatch shows the YouTube videos in $IRIS_LIVE_VIDEOS (ids, with
-// commas) to the configured Gemini model and prints what it saw:
+// commas) to each Gemini model that watching can use, about 1,100 tokens a
+// time, and prints what it saw:
 //
 //	IRIS_LIVE_CONFIG=~/iris.json IRIS_LIVE_DIR=/some/dir IRIS_LIVE_VIDEOS=id1,id2 go test -tags live -run TestLiveWatch -v ./internal/leads/
 func TestLiveWatch(t *testing.T) {
@@ -235,17 +237,20 @@ func TestLiveWatch(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	reg, loader := setup.Keys(cfg, "", log)
 	loader.Start(context.Background())
-	w := setup.LeadWatcher(cfg, reg, log)
-	if w == nil {
-		t.Fatal("the config has no Gemini model that can watch")
-	}
 	vids, err := yt.Videos(context.Background(), ids)
 	if err != nil {
 		t.Fatal(ytErr(err))
 	}
-	s := &Service{o: Options{Watcher: w, MaxTokens: cfg.LLM.MaxTokens}, now: time.Now}
-	for _, id := range ids {
-		l, err := s.watchVideo(context.Background(), WatchVideo{id, vids[id].Seconds})
-		t.Logf("%s (%.0f s, gaming %v): %+v %v", id, vids[id].Seconds, vids[id].Gaming, l, err)
+	for _, m := range gemini.Backups {
+		cfg.LLM.LeadModel = m // the first to be asked; the log names the one that answered
+		w := setup.LeadWatcher(cfg, reg, log)
+		if w == nil {
+			t.Fatal("the config has no Gemini model that can watch")
+		}
+		s := &Service{o: Options{Watcher: w, MaxTokens: cfg.LLM.MaxTokens}, now: time.Now}
+		for _, id := range ids {
+			l, err := s.watchVideo(context.Background(), WatchVideo{id, vids[id].Seconds})
+			t.Logf("%s %s (%.0f s, gaming %v): %+v %v", m, id, vids[id].Seconds, vids[id].Gaming, l, err)
+		}
 	}
 }

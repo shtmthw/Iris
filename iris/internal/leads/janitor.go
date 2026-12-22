@@ -59,7 +59,7 @@ refresh:
 				gone = append(gone, id)
 				continue
 			}
-			ups, err := s.o.YouTube.RecentUploads(ctx, ch.Uploads, s.o.Leads.RecentUploads)
+			ups, err := s.o.YouTube.RecentUploads(ctx, ch.Uploads, max(s.o.Leads.RecentUploads, contactUploads))
 			if err != nil {
 				if quotaLike(err) || ctx.Err() != nil {
 					rep.QuotaStop = quotaLike(err)
@@ -67,7 +67,7 @@ refresh:
 				}
 				ups = nil
 			}
-			fresh[id] = refreshOf(ch, ups, s.now())
+			fresh[id] = refreshOf(ch, ups, s.o.Leads.RecentUploads, s.now())
 		}
 	}
 	rep.Refreshed, rep.Gone = len(fresh), len(gone)
@@ -94,8 +94,10 @@ func quotaLike(err error) bool {
 	return isKeyLimited(err)
 }
 
-// refreshOf builds a lead's refreshed data, as qualify does.
-func refreshOf(ch youtube.Channel, ups []youtube.Upload, now time.Time) Refresh {
+// refreshOf builds a lead's refreshed data from its newest recent uploads
+// and the emails of the older ones, as qualify does.
+func refreshOf(ch youtube.Channel, ups []youtube.Upload, recent int, now time.Time) Refresh {
+	ups, older := splitUploads(ups, recent)
 	m := Meta{Title: textx.Plain(ch.Title, ChannelTitleRunes), CustomURL: textx.Plain(ch.CustomURL, 100), Country: ch.Country,
 		VideoCount: ch.VideoCount, FetchedAt: now.UTC(), RecentTitles: []string{}}
 	if ch.Subscribers != nil {
@@ -114,7 +116,9 @@ func refreshOf(ch youtube.Channel, ups []youtube.Upload, now time.Time) Refresh 
 	}
 	m.UploadsPerMonth, m.LastUploadAt = youtube.Activity(ups, now)
 	m.UploadsPerMonth = float64(int(m.UploadsPerMonth*10+0.5)) / 10
-	return Refresh{Meta: m, Contacts: Extract(texts)}
+	cs := Extract(texts)
+	cs.Emails = append(cs.Emails, olderEmails(older)...)
+	return Refresh{Meta: m, Contacts: dedupe(cs)}
 }
 
 // deleteOldRuns removes finished runs made before t: they hold channel ids

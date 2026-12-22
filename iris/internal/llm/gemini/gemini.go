@@ -9,9 +9,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +35,17 @@ const (
 	// A key refused this many times in a row, each after resting, is over
 	// a limit that the answer didn't name: it rests until the daily reset.
 	maxStrikes = 5
+	// overloadRest is how long a model that answers 5xx is left alone while
+	// another one takes its calls.
+	overloadRest = 20 * time.Second
 )
+
+// Backups are the Gemini models that take over, in this order, while the
+// configured one is rate limited or overloaded: Google counts requests and
+// tokens for each model apart, so the same key goes on with the next. The
+// cheapest comes first. Only Gemini models can open YouTube links, so no
+// other provider can stand in.
+var Backups = []string{"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"}
 
 // BaseURL is the native API's base for the OpenAI-format base URL of
 // Google's API, false when u is another provider's.
@@ -46,12 +59,15 @@ func BaseURL(u string) (string, bool) {
 
 // Options configure a Client.
 type Options struct {
-	BaseURL    string // such as https://generativelanguage.googleapis.com/v1beta
-	Model      string
-	Keys       *keys.Registry
-	Service    keys.Service // the ring that holds the Google keys
-	OnUsage    func(purpose, model string, in, out int)
-	OnPlan     func(plan, why string) // told when watching moves to another plan
+	BaseURL string   // such as https://generativelanguage.googleapis.com/v1beta
+	Models  []string // tried in order
+	Keys    *keys.Registry
+	Service keys.Service // the ring that holds the Google keys
+	OnUsage func(purpose, model string, in, out int)
+	OnPlan  func(plan, why string) // told when videos are shown another way
+	// OnLimit is told of each 429, 5xx or missing model that sends calls to
+	// the next key or model.
+	OnLimit    func(model, why string, until time.Time)
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	Now        func() time.Time
@@ -63,14 +79,21 @@ type Client struct {
 	o Options
 
 	mu sync.Mutex
-	// Limits on watching, by key fingerprint. They stay here and are not
-	// reported to the key ring: the daily limit on YouTube videos must not
-	// stop the same key from scoring and cutting.
-	rest map[string]limit
-	// plan is how videos are shown now, and proven that it has worked.
-	plan   plan
-	proven bool
+	// Limits on watching, by key fingerprint and model. They stay here and
+	// are not reported to the key ring: the daily limit on YouTube videos
+	// must not stop the same key from scoring and cutting.
+	rest map[route]limit
+	gone map[string]bool // models Google doesn't know
+	// gap is the time between two calls that keeps a route under the
+	// requests a minute Google named in a 429, and next when it is due.
+	gap  map[route]time.Duration
+	next map[route]time.Time
+	// one: videos are shown as one clip; proven: spread seconds have worked.
+	one, proven bool
 }
+
+// route is a key and a model to send a call to.
+type route struct{ key, model string }
 
 type limit struct {
 	until   time.Time
@@ -102,7 +125,7 @@ func New(o Options) *Client {
 		}
 	}
 	o.BaseURL = strings.TrimRight(o.BaseURL, "/")
-	return &Client{o: o, rest: map[string]limit{}}
+	return &Client{o: o, rest: map[route]limit{}, gone: map[string]bool{}, gap: map[route]time.Duration{}, next: map[route]time.Time{}}
 }
 
 type fileData struct {
@@ -110,10 +133,9 @@ type fileData struct {
 }
 
 type part struct {
-	Text            string         `json:"text,omitempty"`
-	FileData        *fileData      `json:"fileData,omitempty"`
-	MediaProcessing string         `json:"mediaProcessing,omitempty"`
-	VideoMetadata   *videoMetadata `json:"videoMetadata,omitempty"`
+	Text          string         `json:"text,omitempty"`
+	FileData      *fileData      `json:"fileData,omitempty"`
+	VideoMetadata *videoMetadata `json:"videoMetadata,omitempty"`
 }
 
 type content struct {
@@ -126,6 +148,11 @@ type generationConfig struct {
 	ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
 	MaxOutputTokens    int             `json:"maxOutputTokens,omitempty"`
 	MediaResolution    string          `json:"mediaResolution"`
+	ThinkingConfig     *thinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+type thinkingConfig struct {
+	ThinkingLevel string `json:"thinkingLevel"`
 }
 
 type request struct {
@@ -134,11 +161,15 @@ type request struct {
 	GenerationConfig  generationConfig `json:"generationConfig"`
 }
 
-// build returns the JSON body for r under plan p.
-func build(r llm.WatchRequest, p plan) ([]byte, error) {
-	ps := append(p.parts(r), part{Text: r.Text})
+// build returns the JSON body for r sent to model. The bigger models think
+// for longer unless told not to; the lite ones hardly do.
+func build(r llm.WatchRequest, model string, one bool) ([]byte, error) {
+	ps := append(moments(r, one), part{Text: r.Text})
 	body := request{Contents: []content{{Role: "user", Parts: ps}},
 		GenerationConfig: generationConfig{MaxOutputTokens: r.MaxTokens, MediaResolution: "MEDIA_RESOLUTION_LOW"}}
+	if !strings.Contains(model, "lite") {
+		body.GenerationConfig.ThinkingConfig = &thinkingConfig{"LOW"}
+	}
 	if r.System != "" {
 		body.SystemInstruction = &content{Parts: []part{{Text: r.System}}}
 	}
@@ -150,72 +181,78 @@ func build(r llm.WatchRequest, p plan) ([]byte, error) {
 
 // Watch implements llm.Watcher.
 func (c *Client) Watch(ctx context.Context, r llm.WatchRequest) (llm.Response, error) {
-	p := c.current()
-	resp, err := c.watch(ctx, r, p)
+	one := c.oneClip()
+	resp, err := c.watch(ctx, r, one)
 	if err == nil {
-		c.worked(p, resp.InputTokens)
+		if !one {
+			c.worked(resp.InputTokens)
+		}
 		return resp, nil
 	}
-	// The plan may be what the model refuses, as long as it has never
-	// worked. If the video works another way, that was it; if not, it is
-	// the video.
+	// Before the spread seconds have ever worked, a refusal may be about
+	// them and not the video.
 	var le *llm.Error
-	if errors.As(err, &le) && le.Status == http.StatusBadRequest && c.untried(p) {
-		for next := max(p+1, seconds); next <= wholeVideo; next++ {
-			if resp, err2 := c.watch(ctx, r, next); err2 == nil {
-				c.moveOn(p, next, "refused: "+le.Message)
-				c.worked(next, resp.InputTokens)
-				return resp, nil
-			}
+	if errors.As(err, &le) && le.Status == http.StatusBadRequest && c.untried() {
+		if resp, err2 := c.watch(ctx, r, true); err2 == nil {
+			c.useOneClip("refused: " + le.Message)
+			return resp, nil
 		}
 	}
 	return resp, err
 }
 
-// watch makes the call for r under plan p.
-func (c *Client) watch(ctx context.Context, r llm.WatchRequest, p plan) (llm.Response, error) {
-	body, err := build(r, p)
-	if err != nil {
-		return llm.Response{}, err
-	}
-	retries := 0
+// watch sends r to the first key and model that can take it, and on to the
+// next when they are limited or overloaded.
+func (c *Client) watch(ctx context.Context, r llm.WatchRequest, one bool) (llm.Response, error) {
+	failures := 0
 	for {
-		l, err := c.key(ctx)
+		l, model, err := c.route(ctx)
 		if err != nil {
 			return llm.Response{}, err
 		}
-		status, data, err := c.post(ctx, body, l.Key())
+		body, err := build(r, model, one)
+		if err != nil {
+			return llm.Response{}, err
+		}
+		status, data, err := c.post(ctx, body, model, l.Key())
 		if ctx.Err() != nil {
 			return llm.Response{}, ctx.Err()
 		}
 		e := parseError(data)
+		rt := route{l.Fingerprint(), model}
 		switch {
 		case err != nil || status == http.StatusRequestTimeout || status >= 500:
-			if retries++; retries > maxRetries {
-				msg := "no answer"
-				if err == nil {
-					msg = e.message()
-				} else if errors.Is(err, context.DeadlineExceeded) {
-					msg = "no answer within " + c.o.Timeout.String()
-				}
+			msg := "no answer"
+			if err == nil {
+				msg = e.message()
+			} else if errors.Is(err, context.DeadlineExceeded) {
+				msg = "no answer within " + c.o.Timeout.String()
+			}
+			if failures++; failures > maxRetries {
 				return llm.Response{}, &llm.Error{Code: llm.CodeUnavailable, Status: status, Message: msg}
 			}
-			if err := c.o.Sleep(ctx, time.Second<<retries); err != nil {
+			if status >= 500 && c.others(rt) {
+				c.setRest(rt, limit{until: c.o.Now().Add(overloadRest)}, fmt.Sprintf("HTTP %d: %s", status, msg))
+				continue
+			}
+			if err := c.o.Sleep(ctx, time.Second<<failures); err != nil {
 				return llm.Response{}, err
 			}
 		case status == http.StatusTooManyRequests:
-			c.limited(l, e) // on to another key, or none is left
+			c.limited(rt, e)
+		case status == http.StatusNotFound && strings.Contains(e.Error.Message, "models/"):
+			c.dropModel(model, e.message())
 		case e.badKey(status):
 			c.o.Keys.Report(l, keys.Verdict{Kind: keys.Rejected})
 		case status != http.StatusOK:
 			return llm.Response{}, &llm.Error{Code: llm.CodeProvider, Status: status, Message: e.message()}
 		default:
-			c.answered(l)
+			c.answered(rt)
 			resp, err := parse(data)
 			if err == nil {
-				resp.Message.Model = c.o.Model
+				resp.Message.Model = model
 				if c.o.OnUsage != nil {
-					c.o.OnUsage("watch", c.o.Model, resp.InputTokens, resp.OutputTokens)
+					c.o.OnUsage("watch", model, resp.InputTokens, resp.OutputTokens)
 				}
 			}
 			return resp, err
@@ -223,73 +260,139 @@ func (c *Client) watch(ctx context.Context, r llm.WatchRequest, p plan) (llm.Res
 	}
 }
 
-// key returns a lease on a key that may watch now, or a *llm.BusyError, or
-// the ring's own error when it has no key at all.
-func (c *Client) key(ctx context.Context) (keys.Lease, error) {
+// route picks the first model with a key that may watch now: the preferred
+// model on every key, then the next. With none it returns a *llm.BusyError,
+// or the ring's own error when there is no key at all.
+func (c *Client) route(ctx context.Context) (keys.Lease, string, error) {
 	now := c.o.Now()
 	ls := c.o.Keys.Usable(c.o.Service)
 	c.mu.Lock()
 	var busy *llm.BusyError
-	for _, l := range ls {
-		m := c.rest[l.Fingerprint()]
-		if !m.until.After(now) {
-			c.mu.Unlock()
-			return l, nil
+	var due time.Time // of the first route that is only paced
+	for _, m := range c.o.Models {
+		if c.gone[m] {
+			continue
 		}
-		if busy == nil || m.until.Before(busy.Until) {
-			busy = &llm.BusyError{Until: m.until, Daily: m.daily}
+		for _, l := range ls {
+			rt := route{l.Fingerprint(), m}
+			x := c.rest[rt]
+			if !x.until.After(now) {
+				if at := c.next[rt]; at.After(now) {
+					if due.IsZero() || at.Before(due) {
+						due = at
+					}
+					continue
+				}
+				if g := c.gap[rt]; g > 0 {
+					c.next[rt] = now.Add(g)
+				}
+				c.mu.Unlock()
+				return l, m, nil
+			}
+			if busy == nil || x.until.Before(busy.Until) {
+				busy = &llm.BusyError{Until: x.until, Daily: x.daily}
+			}
 		}
 	}
+	none := len(ls) > 0 && busy == nil && due.IsZero()
 	c.mu.Unlock()
+	if !due.IsZero() {
+		if err := c.o.Sleep(ctx, due.Sub(now)); err != nil {
+			return keys.Lease{}, "", err
+		}
+		return c.route(ctx)
+	}
+	if none {
+		return keys.Lease{}, "", &llm.Error{Code: llm.CodeProvider, Status: http.StatusNotFound, Message: "Google knows none of the models that watch videos"}
+	}
 	if busy != nil {
-		return keys.Lease{}, busy
+		return keys.Lease{}, "", busy
 	}
 	// Every key is cooling down for another step, or there is none.
-	l, err := c.o.Keys.Acquire(ctx, c.o.Service, 0)
+	_, err := c.o.Keys.Acquire(ctx, c.o.Service, 0)
 	var al *keys.AllLimitedError
 	if errors.As(err, &al) {
-		return keys.Lease{}, &llm.BusyError{Until: al.Until, Daily: al.Until.Sub(now) > maxShortRest}
+		return keys.Lease{}, "", &llm.BusyError{Until: al.Until, Daily: al.Until.Sub(now) > maxShortRest}
 	}
 	if le := llm.FromKeys(err); le != nil {
-		return keys.Lease{}, le
+		return keys.Lease{}, "", le
 	}
-	return l, err
+	if err == nil { // a key came free in between
+		return c.route(ctx)
+	}
+	return keys.Lease{}, "", err
 }
 
-// limited records a 429 for l's key.
-func (c *Client) limited(l keys.Lease, e apiError) {
-	now := c.o.Now()
+// others reports whether another model could take a call now.
+func (c *Client) others(rt route) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	m := c.rest[l.Fingerprint()]
-	if m.until.After(now) {
-		return // a call that was under way when the key was put to rest
+	for _, m := range c.o.Models {
+		if m != rt.model && !c.gone[m] && !c.rest[route{rt.key, m}].until.After(c.o.Now()) {
+			return true
+		}
 	}
-	m.strikes++
+	return false
+}
+
+func (c *Client) setRest(rt route, x limit, why string) {
+	c.mu.Lock()
+	c.rest[rt] = x
+	c.mu.Unlock()
+	c.told(rt.model, why, x.until)
+}
+
+func (c *Client) told(model, why string, until time.Time) {
+	if c.o.OnLimit != nil {
+		c.o.OnLimit(model, why, until)
+	}
+}
+
+func (c *Client) dropModel(model, why string) {
+	c.mu.Lock()
+	c.gone[model] = true
+	c.mu.Unlock()
+	c.told(model, why, time.Time{})
+}
+
+// limited records a 429 for a key and model.
+func (c *Client) limited(rt route, e apiError) {
+	now := c.o.Now()
+	c.mu.Lock()
+	x := c.rest[rt]
+	if x.until.After(now) {
+		c.mu.Unlock()
+		return // a call that was under way when they were put to rest
+	}
+	x.strikes++
+	if n := e.perMinute(); n > 0 {
+		c.gap[rt] = time.Minute / time.Duration(n)
+	}
 	d := e.retryDelay()
-	if m.daily = e.daily() || d > maxShortRest || m.strikes >= maxStrikes; m.daily {
-		m.until, m.strikes = keys.NextPacificMidnight(now), 0
+	if x.daily = e.daily() || d > maxShortRest || x.strikes >= maxStrikes; x.daily {
+		x.until, x.strikes = keys.NextPacificMidnight(now), 0
 	} else {
 		if d <= 0 {
 			d = defaultRest
 		}
-		m.until = now.Add(d)
+		x.until = now.Add(d)
 	}
-	c.rest[l.Fingerprint()] = m
+	c.mu.Unlock()
+	c.setRest(rt, x, e.quota())
 }
 
-func (c *Client) answered(l keys.Lease) {
+func (c *Client) answered(rt route) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if m, ok := c.rest[l.Fingerprint()]; ok && !m.until.After(c.o.Now()) {
-		delete(c.rest, l.Fingerprint())
+	if x, ok := c.rest[rt]; ok && !x.until.After(c.o.Now()) {
+		delete(c.rest, rt)
 	}
 }
 
-func (c *Client) post(ctx context.Context, body []byte, key string) (int, []byte, error) {
+func (c *Client) post(ctx context.Context, body []byte, model, key string) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.o.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.o.BaseURL+"/models/"+url.PathEscape(c.o.Model)+":generateContent", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.o.BaseURL+"/models/"+url.PathEscape(model)+":generateContent", bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, errors.New("bad request URL")
 	}
@@ -318,7 +421,8 @@ type apiError struct {
 			Reason     string `json:"reason"`     // ErrorInfo
 			RetryDelay string `json:"retryDelay"` // RetryInfo, such as "34.07s"
 			Violations []struct {
-				QuotaID string `json:"quotaId"`
+				QuotaID    string      `json:"quotaId"`
+				QuotaValue json.Number `json:"quotaValue"` // "15"
 			} `json:"violations"` // QuotaFailure
 		} `json:"details"`
 	} `json:"error"`
@@ -334,6 +438,31 @@ func (e apiError) message() string {
 		return m
 	}
 	return "no message"
+}
+
+// perMinute is the number of requests a minute a 429 says are allowed, 0
+// when it is about something else.
+func (e apiError) perMinute() int {
+	for _, d := range e.Error.Details {
+		for _, v := range d.Violations {
+			if strings.Contains(v.QuotaID, "Requests") && strings.Contains(v.QuotaID, "PerMinute") {
+				n, _ := strconv.Atoi(v.QuotaValue.String())
+				return max(n, 0)
+			}
+		}
+	}
+	return 0
+}
+
+// quota says which limit a 429 was about: Google's quota ids and its words.
+func (e apiError) quota() string {
+	var ids []string
+	for _, d := range e.Error.Details {
+		for _, v := range d.Violations {
+			ids = append(ids, v.QuotaID)
+		}
+	}
+	return textx.Plain(strings.Join(append(ids, e.message()), " "), 400)
 }
 
 // badKey reports an answer about the key. A video Google can't open is a
@@ -356,6 +485,9 @@ func (e apiError) retryDelay() time.Duration {
 	return 0
 }
 
+// limitZero is how Google says that a tier has no quota for a model.
+var limitZero = regexp.MustCompile(`limit: 0\b`)
+
 func (e apiError) daily() bool {
 	for _, d := range e.Error.Details {
 		for _, v := range d.Violations {
@@ -365,7 +497,7 @@ func (e apiError) daily() bool {
 		}
 	}
 	m := strings.ToLower(e.Error.Message)
-	return strings.Contains(m, "per day") || strings.Contains(m, "daily")
+	return strings.Contains(m, "per day") || strings.Contains(m, "daily") || limitZero.MatchString(m)
 }
 
 // parse reads a generateContent answer. One with no text at all (blocked)

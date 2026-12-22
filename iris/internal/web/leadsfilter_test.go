@@ -219,3 +219,22 @@ func TestLeadsNotConfirmedApart(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// An email from a creator's website says where it was found, in both
+// dashboards; one from YouTube says nothing.
+func TestLeadEmailFoundOnSite(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	id := e.doneRun(t)
+	if _, err := e.svc.Store().Merge([]leads.Upsert{{ChannelID: moreCh, Meta: &leads.Meta{Title: "Seen"}, SiteRead: true,
+		FoundBy:  []leads.FoundBy{{RunID: id, Niche: "Faceless history", Query: "x", Batch: 1}},
+		Contacts: &leads.Contacts{Emails: []leads.Email{{Address: "biz@seen.example", From: leads.FromSite("seen.example")}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if b := do(e.h, "GET", "/leads/runs/"+id, nil).Body.String(); strings.Count(b, `<p class="lc-src">Found on seen.example</p>`) != 1 || strings.Count(b, "Found on") != 1 {
+		t.Fatal("the classic card doesn't say where")
+	}
+	e.srv.WithUI(true)
+	if b := do(e.srv.Handler(), "GET", "/api/ui/leads/runs/"+id, nil).Body.String(); !strings.Contains(b, `"from":"site:seen.example"`) {
+		t.Fatal(b)
+	}
+}

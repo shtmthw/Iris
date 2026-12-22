@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,17 @@ type server struct {
 	reply func(n int, key string) (int, string)
 }
 
+// models are the models asked, in order.
+func (s *server) models() (out []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.calls {
+		m, _, _ := strings.Cut(c.path[strings.Index(c.path, "models/")+7:], ":")
+		out = append(out, m)
+	}
+	return out
+}
+
 func (s *server) keys() (out []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -36,6 +48,8 @@ func (s *server) keys() (out []string) {
 	}
 	return out
 }
+
+const lite = "gemini-3.5-flash-lite"
 
 var t0 = time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC) // 10:00 Pacific
 
@@ -55,7 +69,7 @@ func setup(t *testing.T, ks []string, reply func(n int, key string) (int, string
 	clk := keys.NewFakeClock(t0)
 	reg := keys.NewRegistry(keys.Options{Clock: clk})
 	reg.Load(keys.Doc{Keys: map[keys.Service][]string{keys.OpenAI: ks}}, keys.Origin{Kind: keys.OriginFile})
-	c := New(Options{BaseURL: h.URL + "/v1beta/", Model: "gemini-3.5-flash-lite", Keys: reg, Service: keys.OpenAI, Now: clk.Now,
+	c := New(Options{BaseURL: h.URL + "/v1beta/", Models: []string{lite}, Keys: reg, Service: keys.OpenAI, Now: clk.Now,
 		Sleep: func(context.Context, time.Duration) error { return nil }})
 	return c, s, clk, reg
 }
@@ -65,8 +79,8 @@ func quotaErr(quotaID, delay string) string {
 		quotaID + `"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"` + delay + `"}]}}`
 }
 
-// The requests have exactly the fields Google's reference names. Every plan
-// covers the video from start to end.
+// The requests have exactly the fields Google's reference names: five
+// seconds spread over the video, each with its sound.
 func TestWatchRequest(t *testing.T) {
 	c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) { return 200, good })
 	var in, out int
@@ -76,94 +90,72 @@ func TestWatchRequest(t *testing.T) {
 	if err != nil || r.Message.Text != `{"a":1}` || r.StopReason != llm.StopEnd || in != 1500 || out != 100 {
 		t.Fatalf("%+v %v %d %d", r, err, in, out)
 	}
-	const file = `{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"mediaProcessing":"STATIC","videoMetadata":`
+	at := func(from, to int) string {
+		return fmt.Sprintf(`{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"videoMetadata":{"startOffset":"%ds","endOffset":"%ds","fps":1}},`, from, to)
+	}
 	want := `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"user","parts":[{"text":"Moments from the start to the end of the video:"},` +
-		file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667,"contentLayers":["FRAMES"]}},{"text":"A few seconds of its sound, from the middle:"},` +
-		file + `{"startOffset":"297s","endOffset":"302s","contentLayers":["AUDIO"]}},{"text":"Judge it."}]}],` +
+		at(12, 13) + at(150, 151) + at(300, 301) + at(450, 451) + at(570, 571) + `{"text":"Judge it."}]}],` +
 		`"generationConfig":{"responseMimeType":"application/json","responseJsonSchema":{"type":"object"},"maxOutputTokens":900,"mediaResolution":"MEDIA_RESOLUTION_LOW"}}`
 	if g := s.calls[0]; g.body != want || g.path != "POST /v1beta/models/gemini-3.5-flash-lite:generateContent" || g.key != "key-one-0123456789" {
 		t.Fatalf("%s\n%s", g.path, g.body)
 	}
-	for p, want := range map[plan]string{
-		framesOnly: `[{"text":"Moments from the start to the end of the video, without sound:"},` + file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667,"contentLayers":["FRAMES"]}}]`,
-		wholeVideo: `[{"text":"Moments from the start to the end of the video, with its sound:"},` + file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667}}]`,
-		seconds: `[{"text":"At 0:12:"},` + file + `{"startOffset":"12s","endOffset":"13s","fps":1}},{"text":"At 2:30:"},` + file + `{"startOffset":"150s","endOffset":"151s","fps":1}},{"text":"At 5:00:"},` +
-			file + `{"startOffset":"300s","endOffset":"301s","fps":1}},{"text":"At 7:30:"},` + file + `{"startOffset":"450s","endOffset":"451s","fps":1}},{"text":"At 9:30:"},` + file + `{"startOffset":"570s","endOffset":"571s","fps":1}}]`,
-	} {
-		if b, _ := json.Marshal(p.parts(req)); string(b) != want {
-			t.Errorf("%s:\n%s", p, b)
-		}
+	if b, _ := json.Marshal(moments(req, true)); string(b) != `[{"text":"A clip from the middle of the video:"},`+strings.TrimSuffix(at(297, 302), ",")+`]` {
+		t.Errorf("%s", b)
 	}
-	for secs := 1; secs < 40000; secs += 7 { // never fewer frames than asked, and an fps the API takes
-		f := framesOnly.parts(llm.WatchRequest{Seconds: secs})[1].VideoMetadata.FPS
-		if n := f * float64(secs); n < frames || n > frames+1 || f <= 0 || f > 24 {
-			t.Fatal(secs, f)
-		}
+	if b, _ := build(req, "gemini-3.6-flash", false); !strings.Contains(string(b), `"thinkingConfig":{"thinkingLevel":"LOW"}`) {
+		t.Errorf("a bigger model must not think for long: %s", b)
 	}
 }
 
 // answer is a good answer that cost in input tokens.
 func answer(in int) string { return strings.Replace(good, "1500", strconv.Itoa(in), 1) }
 
-const badArg = `{"error":{"code":400,"message":"Unsupported field content_layers.","status":"INVALID_ARGUMENT"}}`
+const badArg = `{"error":{"code":400,"message":"Only one YouTube link is allowed.","status":"INVALID_ARGUMENT"}}`
 
-// kind tells which plan a request follows.
-func kind(body string) plan {
-	switch {
-	case strings.Contains(body, "AUDIO"):
-		return framesAndSound
-	case strings.Contains(body, "FRAMES"):
-		return framesOnly
-	case strings.Contains(body, "At 0:"):
-		return seconds
-	}
-	return wholeVideo
-}
+func isOneClip(body string) bool { return strings.Contains(body, "A clip from the middle") }
 
-// The client finds the cheapest plan that the model takes, by itself, and
-// stays with it.
-func TestWatchPlans(t *testing.T) {
-	const sound = 19000 // a ten-minute video's whole sound
+// The spread seconds give way to one clip when Google refuses them or
+// charges the whole sound for each, once and for all.
+func TestWatchOneClip(t *testing.T) {
 	for name, x := range map[string]struct {
-		refuse map[plan]bool // answered 400
-		cost   map[plan]int
-		calls  []plan // by three videos
+		refuse bool
+		cost   int
+		calls  []bool // one clip or not, by three videos
 	}{
-		"as documented":              {nil, nil, []plan{framesAndSound, framesAndSound, framesAndSound}},
-		"no contentLayers":           {map[plan]bool{framesAndSound: true, framesOnly: true}, nil, []plan{framesAndSound, seconds, seconds, seconds}},
-		"sound not clipped":          {nil, map[plan]int{framesAndSound: sound}, []plan{framesAndSound, framesOnly, framesOnly}},
-		"contentLayers ignored":      {nil, map[plan]int{framesAndSound: sound, framesOnly: sound}, []plan{framesAndSound, framesOnly, seconds}},
-		"neither":                    {map[plan]bool{framesAndSound: true, framesOnly: true}, map[plan]int{seconds: 5 * sound, wholeVideo: sound}, []plan{framesAndSound, seconds, wholeVideo, wholeVideo}},
-		"one YouTube link at a time": {map[plan]bool{framesAndSound: true, framesOnly: true, seconds: true}, nil, []plan{framesAndSound, seconds, wholeVideo, wholeVideo, wholeVideo}},
+		"as documented":      {false, 1100, []bool{false, false, false}},
+		"whole sound":        {false, 5 * 19000, []bool{false, true, true}},
+		"one link a request": {true, 1100, []bool{false, true, true, true}},
 	} {
 		var s *server
 		c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(n int, _ string) (int, string) {
-			p := kind(s.calls[n-1].body)
-			if x.refuse[p] {
+			if isOneClip(s.calls[n-1].body) {
+				return 200, answer(1100)
+			}
+			if x.refuse {
 				return 400, badArg
 			}
-			return 200, answer(max(1500, x.cost[p]))
+			return 200, answer(x.cost)
 		})
-		var moves []string
-		c.o.OnPlan = func(p, why string) { moves = append(moves, p+" "+why) }
+		moves := 0
+		c.o.OnPlan = func(string, string) { moves++ }
 		for range 3 {
 			if _, err := c.Watch(context.Background(), llm.WatchRequest{VideoID: "a", Seconds: 600}); err != nil {
 				t.Fatal(name, err)
 			}
 		}
-		var got []plan
+		var got []bool
 		for _, k := range s.calls {
-			got = append(got, kind(k.body))
+			got = append(got, isOneClip(k.body))
 		}
-		if !slices.Equal(got, x.calls) || (len(moves) == 0) != (name == "as documented") {
-			t.Errorf("%s: %v %q", name, got, moves)
+		if !slices.Equal(got, x.calls) || (moves == 1) != (name != "as documented") {
+			t.Errorf("%s: %v, %d moves", name, got, moves)
 		}
 	}
 }
 
-// A video nobody can watch changes no plan, and once a plan has worked a
-// refusal is about the video: no second try.
-func TestWatchPlanKeptForClosedVideos(t *testing.T) {
+// A video nobody can watch changes nothing, and once the spread seconds have
+// worked a refusal is about the video: no second try.
+func TestWatchClosedVideos(t *testing.T) {
 	open := false
 	c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) {
 		if open {
@@ -172,25 +164,120 @@ func TestWatchPlanKeptForClosedVideos(t *testing.T) {
 		return 400, badArg
 	})
 	see := func() error { _, err := c.Watch(context.Background(), llm.WatchRequest{Seconds: 600}); return err }
-	if err := see(); err == nil || c.current() != framesAndSound || len(s.calls) != 3 {
-		t.Fatal(err, c.current(), len(s.calls))
+	if err := see(); err == nil || c.oneClip() || len(s.calls) != 2 {
+		t.Fatal(err, len(s.calls))
 	}
 	open = true
 	see()
 	open = false
-	if err := see(); err == nil || c.current() != framesAndSound || len(s.calls) != 5 {
-		t.Fatal(err, c.current(), len(s.calls))
+	if err := see(); err == nil || c.oneClip() || len(s.calls) != 4 {
+		t.Fatal(err, len(s.calls))
 	}
 }
 
-// Calls under way when the plan changes don't move it on again.
-func TestWatchPlanMovesOnce(t *testing.T) {
-	c, _, _, _ := setup(t, []string{"key-one-0123456789"}, nil)
-	for range 4 {
-		c.worked(framesAndSound, 20000)
+// A limited model hands its calls to the next one on the same key, and gets
+// them back when its limit is over. Every move is told with Google's reason.
+func TestWatchRoutesModels(t *testing.T) {
+	limited := map[string]string{lite: quotaErr("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "30s")}
+	var s *server
+	c, s, clk, reg := setup(t, []string{"key-one-0123456789"}, func(n int, _ string) (int, string) {
+		for m, e := range limited {
+			if strings.Contains(s.calls[n-1].path, m+":") {
+				if e == "503" {
+					return 503, `{"error":{"code":503,"message":"overloaded"}}`
+				}
+				return 429, e
+			}
+		}
+		if strings.Contains(s.calls[n-1].path, "gone") {
+			return 404, `{"error":{"code":404,"message":"models/gone is not found for API version v1beta"}}`
+		}
+		return 200, good
+	})
+	c.o.Models = []string{lite, "gone", "b", "c"}
+	var told []string
+	c.o.OnLimit = func(m, why string, _ time.Time) { told = append(told, m+" "+why) }
+	see := func() (string, error) {
+		r, err := c.Watch(context.Background(), llm.WatchRequest{Seconds: 600})
+		return r.Message.Model, err
 	}
-	if c.current() != framesOnly || c.proven {
-		t.Fatal(c.current())
+	for range 3 {
+		if m, err := see(); err != nil || m != "b" {
+			t.Fatal(m, err)
+		}
+	}
+	if g := s.models(); !slices.Equal(g, []string{lite, "gone", "b", "b", "b"}) {
+		t.Fatal(g)
+	}
+	if len(told) != 2 || !strings.Contains(told[0], "PerMinute") || !strings.Contains(told[0], "exceeded your current quota") || strings.Contains(strings.Join(told, ""), "key-one") {
+		t.Fatalf("%q", told)
+	}
+	limited["b"] = "503"
+	if m, err := see(); err != nil || m != "c" {
+		t.Fatal("an overloaded model hands over at once", m, err)
+	}
+	limited["c"] = quotaErr("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "1s")
+	clk.Advance(overloadRest)
+	limited["b"] = quotaErr("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "50s")
+	_, err := see()
+	var b *llm.BusyError
+	if !errors.As(err, &b) || b.Daily || b.Until.Sub(t0) != 30*time.Second {
+		t.Fatalf("the first model to come back decides: %+v", err)
+	}
+	clk.Advance(11 * time.Second)
+	clear(limited)
+	if m, err := see(); err != nil || m != lite {
+		t.Fatal("back to the first model", m, err)
+	}
+	if len(reg.Usable(keys.OpenAI)) != 1 {
+		t.Fatal("the ring must not hear of it")
+	}
+}
+
+// Once Google has named its requests a minute, calls keep under them, on
+// each model apart, and the wait is Iris's own and not a refusal.
+func TestWatchPaced(t *testing.T) {
+	first := true
+	c, s, clk, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) {
+		if first {
+			first = false
+			return 429, strings.Replace(quotaErr("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "10s"), `"}]},`, `","quotaValue":"15"}]},`, 1)
+		}
+		return 200, good
+	})
+	c.o.Sleep = func(_ context.Context, d time.Duration) error { clk.Advance(d); return nil }
+	var b *llm.BusyError
+	if _, err := c.Watch(context.Background(), llm.WatchRequest{}); !errors.As(err, &b) || b.Daily {
+		t.Fatal(err)
+	}
+	clk.Advance(10 * time.Second)
+	at := clk.Now()
+	for range 10 {
+		if _, err := c.Watch(context.Background(), llm.WatchRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := clk.Now().Sub(at); d != 36*time.Second || len(s.calls) != 11 {
+		t.Fatal(d, len(s.calls))
+	}
+	c.o.Models = append(c.o.Models, "b")
+	at = clk.Now()
+	for range 2 {
+		c.Watch(context.Background(), llm.WatchRequest{})
+	}
+	if g := s.models(); clk.Now() != at || g[11] != "b" || g[12] != "b" {
+		t.Fatal("a paced model lets the next one take calls", clk.Now().Sub(at), g[11:])
+	}
+}
+
+// A tier with no quota for a model is a limit for the day, not a minute.
+func TestWatchNoQuotaForModel(t *testing.T) {
+	c, _, _, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) {
+		return 429, `{"error":{"code":429,"message":"Quota exceeded for metric: free_tier_requests, limit: 0, model: x"}}`
+	})
+	var b *llm.BusyError
+	if _, err := c.Watch(context.Background(), llm.WatchRequest{}); !errors.As(err, &b) || !b.Daily {
+		t.Fatal(err)
 	}
 }
 
@@ -256,9 +343,9 @@ func TestWatchLimitedTogether(t *testing.T) {
 	c, _, _, reg := setup(t, []string{"key-one-0123456789"}, nil)
 	l := reg.Usable(keys.OpenAI)[0]
 	for range 20 {
-		c.limited(l, apiError{})
+		c.limited(route{l.Fingerprint(), lite}, apiError{})
 	}
-	if m := c.rest[l.Fingerprint()]; m.daily || m.strikes != 1 {
+	if m := c.rest[route{l.Fingerprint(), lite}]; m.daily || m.strikes != 1 {
 		t.Fatalf("%+v", m)
 	}
 }
@@ -269,7 +356,7 @@ func TestWatchFailures(t *testing.T) {
 		status, calls         int
 	}{
 		{"a video it can't open", `{"error":{"code":403,"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}`, llm.CodeProvider, "caller does not have", 403, 1},
-		{"bad request", `{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}`, llm.CodeProvider, "invalid argument", 400, 3},
+		{"bad request", `{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}`, llm.CodeProvider, "invalid argument", 400, 2},
 		{"overloaded", `{"error":{"code":503,"message":"The model is overloaded."}}`, llm.CodeUnavailable, "overloaded", 503, 3},
 		{"bad key", `{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","details":[{"reason":"API_KEY_INVALID"}]}}`, llm.CodeAuth, "rejected", 400, 1},
 		{"blocked", `{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`, llm.CodeProvider, "PROHIBITED_CONTENT", 200, 1},

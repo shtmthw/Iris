@@ -2334,6 +2334,11 @@ a.run:hover .open .arr {
   white-space: nowrap;
   margin-right: auto;
 }
+.lc-src {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
 .lc-mail.none {
   color: var(--muted);
   font-size: 14px;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -381,4 +382,53 @@ func TestCacheIf(t *testing.T) {
 	if strings.Join(got, " ") != "busy busy busy good good" || hits.Load() != 3 {
 		t.Fatal(got, hits.Load())
 	}
+}
+
+// Page reads one page, hands a redirect back, and can't be led to a private
+// address or off https.
+func TestPage(t *testing.T) {
+	srv, d := tlsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/go" {
+			http.Redirect(w, r, "https://elsewhere.example/x", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, strings.Repeat("x", 5000))
+	})
+	at := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	ctx := context.Background()
+	d.ua = "iris/test"
+	for raw, want := range map[string]error{
+		srv.URL + "/":                               ErrHostNotAllowed, // not port 443
+		"http://a.example/":                         ErrNotHTTPS,
+		"https://127.0.0.1/":                        ErrBlockedAddress,
+		"https://10.0.0.8/":                         ErrBlockedAddress,
+		"https://169.254.169.254/latest/meta-data/": ErrBlockedAddress,
+		"https://u:p@a.example/":                    ErrHostNotAllowed,
+	} {
+		if _, err := d.Page(ctx, at(raw), 100); !errors.Is(err, want) {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	d.guarded = rewrite{srv.Client().Transport, at(srv.URL).Host}
+	p, err := d.Page(ctx, at("https://site.example/"), 1000)
+	if err != nil || p.Status != 200 || len(p.Body) != 1000 || p.Type != "text/html" {
+		t.Fatalf("%d %d %q %v", p.Status, len(p.Body), p.Type, err)
+	}
+	p, err = d.Page(ctx, at("https://site.example/go"), 1000)
+	if err != nil || p.Status != 302 || p.Location != "https://elsewhere.example/x" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// rewrite sends every request to one test server.
+type rewrite struct {
+	rt   http.RoundTripper
+	host string
+}
+
+func (x rewrite) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Host = x.host
+	return x.rt.RoundTrip(r)
 }

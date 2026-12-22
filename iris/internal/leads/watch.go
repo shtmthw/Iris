@@ -30,9 +30,10 @@ const (
 	// spareVideos are tried when a video can't be opened.
 	spareVideos      = 3
 	watchConcurrency = 4
-	// watchPatience is the longest wait for a rate limit; past it the
-	// channels left are listed as unsure instead of holding the run.
-	watchPatience = 15 * time.Minute
+	// watchPatience is how long a run waits for rate limits in all, once no
+	// other model can take over; past it the channels left are listed as
+	// unsure. The leads found so far are on the page meanwhile.
+	watchPatience = 10 * time.Minute
 	// maxWatchFailures in a row, with none watched, mean that no video can
 	// be watched, such as a model that takes none.
 	maxWatchFailures = 6
@@ -304,6 +305,9 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 		}
 		todo = append(todo, i)
 	}
+	if err := s.publish(r, w); err != nil {
+		return err
+	}
 	if len(todo) == 0 {
 		s.saveWork(r.ID, w)
 		s.saveRun(r)
@@ -335,6 +339,7 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 		return y.Fit - x.Fit
 	})
 	total, failures, watchedAny := len(todo), 0, false
+	var waited time.Duration
 	r.Progress = Progress{Total: total}
 	s.saveRun(r)
 	for len(todo) > 0 {
@@ -397,6 +402,9 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 		}
 		todo = append(again, todo[len(round):]...)
 		r.Progress = Progress{Done: total - len(todo), Total: total}
+		if err := s.publish(r, w); err != nil {
+			return err
+		}
 		s.saveWork(r.ID, w)
 		s.saveRun(r)
 		switch {
@@ -404,16 +412,22 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 			left(watchFailText(last))
 			s.saveRun(r)
 			return nil
-		case busy != nil && (busy.Daily || busy.Until.Sub(s.now()) > watchPatience):
+		case busy != nil && busy.Daily:
 			left("Google's free daily limit on watching videos is used up until " + busy.Until.Local().Format("15:04") + " (server time). Search these niches again after that and they are watched.")
+			s.saveRun(r)
+			return nil
+		case busy != nil && waited+busy.Until.Sub(s.now()) > watchPatience:
+			left("Google kept limiting how fast videos can be watched. Search these niches again and they are watched.")
 			s.saveRun(r)
 			return nil
 		case busy != nil:
 			r.Message = "Waiting: watching videos is rate limited until " + busy.Until.Local().Format("15:04:05") + "."
 			s.saveRun(r)
+			from := s.now()
 			if err := s.o.WaitUntil(rc.ctx, busy.Until.Add(time.Second)); err != nil {
 				return errStop
 			}
+			waited += s.now().Sub(from)
 			r.Message = ""
 			s.saveRun(r)
 		}
@@ -428,6 +442,29 @@ func (s *Service) watch(rc *runCtx, r *Run, w *Work) error {
 		addNote(r, request.Notef(request.Info, request.CodeLeadsNotWatched, "%d %s no video that could be watched. %s listed under Not confirmed.", n, plural(n, "channel had", "channels had"), plural(n, "It is", "They are")))
 		s.saveRun(r)
 	}
+	return nil
+}
+
+// publish puts the channels that are settled on the page while the run goes
+// on, so a rate limit never leaves it empty. Merging a lead again changes
+// nothing, so they are merged at every step and once more at the end.
+func (s *Service) publish(r *Run, w *Work) error {
+	done := &Work{}
+	for _, c := range w.Channels {
+		if c.Stage == stageQualified && (c.Reused && !c.NeedsScore || c.Score != nil && c.Score.Watched > 0) {
+			done.Channels = append(done.Channels, c)
+		}
+	}
+	if len(done.Channels) == 0 {
+		return nil
+	}
+	n, err := s.store.Merge(upserts(done, false))
+	if err != nil {
+		return err
+	}
+	r.Counts.New += n
+	s.countContacts(r)
+	s.saveRun(r)
 	return nil
 }
 
