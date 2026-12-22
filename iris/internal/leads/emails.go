@@ -110,7 +110,7 @@ func (s *Service) searchOn(r *Run, w *Work) bool {
 		why = "YouTube allows no more searches today (every Iris that uses the same key counts). Search for more goes on from here after midnight Pacific."
 	case calls == 0:
 		why = "YouTube has no more results for these searches. Other words for the niche find other channels."
-	case r.SearchCalls+calls > EmailSearchCalls:
+	case r.SearchCalls+calls > s.emailCalls:
 		why = fmt.Sprintf("It used its share of today's YouTube searches (%d). Search for more goes on from here.", r.SearchCalls)
 	case left >= 0 && calls > left:
 		why = "Too few YouTube searches are left today. Search for more goes on from here after midnight Pacific."

@@ -254,7 +254,9 @@ type Service struct {
 	// watched remembers what channels' videos showed.
 	watched *watchedFile
 	siteGap time.Duration // between two requests to one website
-	now     func() time.Time
+	// emailCalls is EmailSearchCalls; tests lower it.
+	emailCalls int
+	now        func() time.Time
 
 	fileMu  sync.Mutex // run.json, work.json and niche status writes
 	moreMu  sync.Mutex // one Search for more at a time
@@ -289,7 +291,7 @@ func NewService(o Options) *Service {
 	s := &Service{o: o, log: o.Log, dir: dir, store: NewStore(dir, l.MaxEmails, l.MaxLinks), now: o.Now,
 		runs: map[string]*runCtx{}, queue: make(chan *runCtx, 1024), baseCtx: ctx, stop: cancel, pollGap: time.Minute}
 	s.store.now = o.Now
-	s.siteGap = 500 * time.Millisecond
+	s.siteGap, s.emailCalls = 500*time.Millisecond, EmailSearchCalls
 	s.watched = newWatchedFile(dir, time.Duration(l.RefreshAfter))
 	s.nf = nicheFiles{jobs: map[string]context.CancelFunc{}, queue: make(chan nicheJob, 256), dir: filepath.Join(dir, "niches"),
 		limits: extract.Limits{MaxTextRunes: o.Topics.MaxTextRunes, MaxSegments: o.Topics.MaxSegments}}

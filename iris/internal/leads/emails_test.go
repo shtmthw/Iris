@@ -105,18 +105,19 @@ func TestWantEmailsEnds(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	yt := emailPages(t, "corolla", 60, 2, 1) // small pages: it reads many
+	yt := emailPages(t, "corolla", 12, 2, 1)
 	e = newEnv(t, t.TempDir(), yt, watchingN(1, &fakeWatcher{}))
+	e.svc.emailCalls = 10 // 6 for the first pages, 2 for each round after
 	e.m.Func = passAll
 	r = e.wait(wanting(e, 100))
-	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0].Message, "its share of today's YouTube searches") || r.SearchCalls > EmailSearchCalls || r.SearchCalls < EmailSearchCalls-6 {
+	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0].Message, "its share of today's YouTube searches") || r.SearchCalls != 10 {
 		t.Fatalf("%+v", r)
 	}
 	had := r.Counts.WithEmail
 	if _, err := e.svc.SearchMore(r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if r = e.wait(r.ID); r.Counts.WithEmail < had+10 {
+	if r = e.wait(r.ID); r.Counts.WithEmail < had+3 {
 		t.Fatalf("it goes on for as long again: %d then %+v", had, r.Counts)
 	}
 }
