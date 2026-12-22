@@ -16,11 +16,15 @@ import (
 // emailWorld has pages of ten channels for a query; the first `with` of each
 // page publish an email.
 func emailWorld(t *testing.T, query string, pages, with int) *youtubetest.Server {
+	return emailPages(t, query, pages, 10, with)
+}
+
+func emailPages(t *testing.T, query string, pages, per, with int) *youtubetest.Server {
 	yt := youtubetest.New(t, ytKey)
 	n := 0
 	for p := range pages {
 		var hs []youtubetest.Hit
-		for i := range 10 {
+		for i := range per {
 			title := fmt.Sprintf("P%dC%d", p, i)
 			id := fmt.Sprintf("UCmail%04d%s", n, strings.Repeat("x", 14))
 			c := youtubetest.Channel{ID: id, Title: title, Uploads: "UU" + id[2:]}
@@ -101,7 +105,7 @@ func TestWantEmailsEnds(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	yt := emailWorld(t, "corolla", 60, 1)
+	yt := emailPages(t, "corolla", 60, 2, 1) // small pages: it reads many
 	e = newEnv(t, t.TempDir(), yt, watchingN(1, &fakeWatcher{}))
 	e.m.Func = passAll
 	r = e.wait(wanting(e, 100))
