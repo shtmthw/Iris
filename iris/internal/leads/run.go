@@ -133,10 +133,6 @@ type Run struct {
 	// since it started or Search for more was pressed (emails.go).
 	WantEmails  int `json:"want_emails,omitempty"`
 	SearchCalls int `json:"search_calls,omitempty"`
-	// SearchingOn: it is past its first pages, looking for more emails;
-	// SearchEnded: YouTube allowed no more searches that day.
-	SearchingOn bool `json:"searching_on,omitempty"`
-	SearchEnded bool `json:"search_ended,omitempty"`
 	// NotesBefore is how many notes the run had when the current search
 	// began.
 	NotesBefore int `json:"notes_before,omitempty"`
@@ -645,7 +641,7 @@ func (s *Service) SearchMore(id string) (int, error) {
 	}
 	r.ChannelsBefore, r.NewBefore = r.Counts.Channels, r.Counts.New
 	r.MaxSearchCalls += calls
-	r.SearchCalls, r.NotesBefore, r.SearchingOn, r.SearchEnded = calls, len(r.Notes), false, false
+	r.SearchCalls, r.NotesBefore = calls, len(r.Notes)
 	r.State, r.Message, r.Progress = Queued, "", Progress{}
 	enterQuery(&r, 0)
 	s.saveRun(&r)
@@ -872,13 +868,6 @@ func noYouTubeKey(err error) bool {
 	return errors.Is(err, keys.ErrNoKeys) || errors.Is(err, httpx.ErrNoRegistry)
 }
 
-// quotaGone reports whether err means that the key's YouTube quota is used
-// up for the day. Other installs that share the key use it too.
-func (s *Service) quotaGone(err error) bool {
-	var al *keys.AllLimitedError
-	return errors.Is(err, youtube.ErrQuota) || errors.As(err, &al) && al.Service == keys.YouTube && al.Until.After(keys.NextPacificMidnight(s.now()).Add(-time.Minute))
-}
-
 // ytWait waits out a used-up quota, a rate-limited key or a missing key
 // (LEADS.md 4.5). It reports whether err was one of those; a non-nil error
 // means the run was stopped while waiting.
@@ -909,10 +898,10 @@ func (s *Service) ytWait(rc *runCtx, r *Run, w *Work, err error) (bool, error) {
 	if msg == "" {
 		if d := until.Sub(reset); d > -time.Minute && d < time.Minute {
 			until = reset
-			msg = "Waiting: YouTube's daily quota is used up until midnight Pacific (" + reset.Local().Format("15:04") + " local)."
+			msg = "Waiting: YouTube's daily quota is used up until midnight Pacific (" + reset.UTC().Format("15:04") + " UTC). The run goes on by itself then."
 			note = request.Notef(request.Info, request.CodeLeadsQuotaWait, "YouTube's daily quota ran out; the run waited for the reset at midnight Pacific.")
 		} else {
-			msg = "Waiting: the YouTube key is rate limited until " + until.Local().Format("15:04") + "."
+			msg = "Waiting: the YouTube key is rate limited until " + until.UTC().Format("15:04") + " UTC."
 			note = request.Notef(request.Info, request.CodeSourceRateLimited, "The YouTube key was rate limited; the run waited.")
 		}
 	}
@@ -1118,11 +1107,6 @@ func (s *Service) search(rc *runCtx, r *Run, w *Work) error {
 		if err != nil {
 			if rc.ctx.Err() != nil {
 				return errStop
-			}
-			if r.SearchingOn && s.quotaGone(err) {
-				// It has leads to show: don't hold them back until midnight.
-				r.SearchEnded = true
-				break
 			}
 			if waited, werr := s.ytWait(rc, r, w, err); waited {
 				if werr != nil {

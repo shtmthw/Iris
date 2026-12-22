@@ -139,8 +139,6 @@ func (s *Service) searchOn(r *Run, w *Work) bool {
 		why = "Watching videos had to stop, so it didn't search on."
 	case r.MaxChannels > 0 && r.judged(w) >= r.MaxChannels:
 		why = fmt.Sprintf("It checked the %d channels it was allowed to.", r.MaxChannels)
-	case r.SearchEnded:
-		why = "YouTube allows no more searches today (every Iris that uses the same key counts). Search for more goes on from here after midnight Pacific."
 	case MoreCalls(*r) == 0:
 		why = "YouTube has no more results for these searches. Other words for the niche find other channels."
 	case calls == 0 && (left < 0 || left >= s.emailCalls-r.SearchCalls):
@@ -153,7 +151,6 @@ func (s *Service) searchOn(r *Run, w *Work) bool {
 		return false
 	}
 	r.Queries = next
-	r.SearchingOn = true
 	r.SearchCalls += calls
 	r.MaxSearchCalls += calls
 	r.State, r.Progress, r.Message = Searching, Progress{}, ""

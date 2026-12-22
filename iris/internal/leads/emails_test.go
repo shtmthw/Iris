@@ -122,23 +122,44 @@ func TestWantEmailsEnds(t *testing.T) {
 	}
 }
 
-// The searches run out while it looks for more: it ends with what it has.
+// Google allows no more searches, though this install's own count has some
+// left: another one shares the key. The run waits once, for the reset, says
+// when that is, and goes on (Matt, 2026-12-23).
 func TestWantEmailsQuotaOut(t *testing.T) {
-	yt := emailWorld(t, "corolla", 9, 1)
-	searches := 0
-	yt.Hook = func(endpoint string, _ url.Values) (int, string) {
-		if endpoint == "search" {
-			if searches++; searches > 8 {
-				return 403, "quotaExceeded"
+	for _, after := range []int{0, 3, 8} { // at once, among the first searches, later on
+		for _, x := range []struct {
+			status int
+			reason string
+		}{{429, youtubetest.NoSearchesLeft}, {403, "quotaExceeded"}} {
+			yt := emailWorld(t, "corolla", 9, 1)
+			searches, out := 0, true
+			yt.Hook = func(endpoint string, _ url.Values) (int, string) {
+				if endpoint == "search" && out {
+					if searches++; searches > after {
+						return x.status, x.reason
+					}
+				}
+				return 0, ""
+			}
+			e := newEnv(t, t.TempDir(), yt, watchingN(1, &fakeWatcher{}))
+			e.m.Func = passAll
+			var msg, id string
+			started := make(chan struct{})
+			e.onWait = func(_ context.Context, until time.Time) error {
+				<-started
+				r, _ := e.svc.LoadRun(id)
+				msg = r.Message
+				yt.Edit(func() { out = false })
+				e.clk.Advance(until.Sub(e.clk.Now()))
+				return nil
+			}
+			id = wanting(e, 4)
+			close(started)
+			r := e.wait(id)
+			if r.State != Done || r.Counts.WithEmail < 4 || e.waits.Load() != 1 || msg != "Waiting: YouTube's daily quota is used up until midnight Pacific (08:00 UTC). The run goes on by itself then." {
+				t.Fatalf("after %d, %+v: %q, %d waits\n%+v", after, x, msg, e.waits.Load(), r)
 			}
 		}
-		return 0, ""
-	}
-	e := newEnv(t, t.TempDir(), yt, watchingN(1, &fakeWatcher{}))
-	e.m.Func = passAll
-	r := e.wait(wanting(e, 30))
-	if r.State != Done || r.Counts.WithEmail != 2 || e.waits.Load() != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0].Message, "YouTube allows no more searches today") {
-		t.Fatalf("%+v, %d waits", r, e.waits.Load())
 	}
 }
 

@@ -74,6 +74,8 @@ func TestClassifiers(t *testing.T) {
 		{"yt rate", ClassifyYouTube, 403, nil, `{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`, Cooldown, 0},
 		{"yt rate 429", ClassifyYouTube, 429, nil, `{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`, Cooldown, 0},
 		{"yt quota", ClassifyYouTube, 403, nil, `{"error":{"errors":[{"reason":"quotaExceeded"}]}}`, Exhausted, NextPacificMidnight(now).Sub(now)},
+		{"yt searches used up", ClassifyYouTube, 429, nil, `{"error":{"message":"Quota exceeded for quota metric 'Search Queries' and limit 'Search Queries per day' of service 'youtube.googleapis.com'","errors":[{"reason":"rateLimitExceeded"}]}}`, Exhausted, NextPacificMidnight(now).Sub(now)},
+		{"yt too fast", ClassifyYouTube, 429, nil, `{"error":{"message":"Quota exceeded for quota metric 'Search Queries' and limit 'Search Queries per minute'","errors":[{"reason":"rateLimitExceeded"}]}}`, Cooldown, 0},
 		{"yt key", ClassifyYouTube, 400, nil, `{"error":{"errors":[{"reason":"keyInvalid"}]}}`, Rejected, 0},
 		{"yt other 403", ClassifyYouTube, 403, nil, `{"error":{"errors":[{"reason":"forbidden"}]}}`, NotKey, 0},
 		// Europeana, Coverr, Unsplash

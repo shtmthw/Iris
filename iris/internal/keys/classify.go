@@ -270,6 +270,12 @@ func ClassifyYouTube(status int, h http.Header, body []byte, now time.Time) Verd
 		reasons[r.Reason] = true
 	}
 	switch {
+	case (status == 403 || status == 429) && strings.Contains(strings.ToLower(e.Error.Message), "per day"):
+		// Since June 2026 a day's limit says rateLimitExceeded too, and only
+		// the message tells it from a call too many in a minute: "Quota
+		// exceeded for quota metric 'Search Queries' and limit 'Search
+		// Queries per day' of service 'youtube.googleapis.com' ...".
+		return Verdict{Kind: Exhausted, Until: NextPacificMidnight(now)}
 	case (status == 403 || status == 429) && (reasons["rateLimitExceeded"] || reasons["userRateLimitExceeded"]):
 		d, ok := RetryAfter(h.Get("Retry-After"), now)
 		return limited(d, ok, now)

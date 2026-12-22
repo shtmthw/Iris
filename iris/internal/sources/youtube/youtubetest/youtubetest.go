@@ -53,6 +53,10 @@ type Server struct {
 	Hook func(endpoint string, q url.Values) (status int, reason string)
 }
 
+// NoSearchesLeft, as a Hook's reason with status 429, answers as Google
+// does when the day's searches are used up.
+const NoSearchesLeft = "searchesPerDay"
+
 // New starts the fake.
 func New(t *testing.T, key string) *Server {
 	s := &Server{Channels: map[string]Channel{}, Uploads: map[string][]Upload{}, Search: map[string][][]Hit{}, Key: key}
@@ -119,7 +123,12 @@ func (s *Server) ForbiddenCalls() []string {
 func apiErr(w http.ResponseWriter, status int, reason string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `{"error":{"code":%d,"message":"%s","errors":[{"reason":"%s"}]}}`, status, reason, reason)
+	message := reason
+	if reason == NoSearchesLeft {
+		reason = "rateLimitExceeded"
+		message = "Quota exceeded for quota metric 'Search Queries' and limit 'Search Queries per day' of service 'youtube.googleapis.com' for consumer 'project_number:0123456789'."
+	}
+	fmt.Fprintf(w, `{"error":{"code":%d,"message":"%s","errors":[{"reason":"%s"}]}}`, status, message, reason)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
