@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "video":          { "type": "string" },
+          "shows":          { "type": "string" },
+          "on_camera":      { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
+          "narrator":       { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
+          "edited":         { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
+          "video_game":     { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] }
+        },
+        "required": ["video", "shows", "on_camera", "narrator", "edited", "video_game"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["videos"],
+  "additionalProperties": false
+}

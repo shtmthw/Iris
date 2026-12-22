@@ -105,8 +105,24 @@ func TestSearchesByLength(t *testing.T) {
 	if got := r.searches(); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
-	if AnyQueries() != 14 || TypedQueries() != 2 {
-		t.Fatal(AnyQueries(), TypedQueries())
+	// Runs from now on search each query for both lengths, as far as their
+	// share of the budget goes.
+	r.PerNiche = 6
+	want = []flatQuery{{0, "a", "medium"}, {0, "a", "long"}, {1, "x", "medium"}, {1, "y", "long"}, {1, "z", "medium"}, {1, "x", "long"}, {1, "y", "medium"}, {1, "z", "long"}}
+	if got := r.searches(); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	r.PerNiche = 2
+	if got := r.searches(); !slices.Equal(got, []flatQuery{{0, "a", "medium"}, {0, "a", "long"}, {1, "x", "medium"}, {1, "y", "long"}}) {
+		t.Fatal(got)
+	}
+	for n, want := range map[int]int{0: 0, 1: 6, 6: 36, 7: 35, 12: 36, 18: 36, 30: 60} {
+		if got := TypedSearches(n); got != want {
+			t.Errorf("%d niches: %d searches, want %d", n, got, want)
+		}
+	}
+	if AnyQueries() != 21 {
+		t.Fatal(AnyQueries())
 	}
 }
 
@@ -173,7 +189,7 @@ func TestCapRefills(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := e.wait(id)
-	if r.State != Done || r.Counts.New != 5 || r.Counts.Scored != 5 || r.Counts.Channels != 14 || r.Pending != 6 || yt.Calls()["search"] != 14 || yt.Calls()["playlistItems"] != 14 {
+	if r.State != Done || r.Counts.New != 5 || r.Counts.Scored != 5 || r.Counts.Channels != 14 || r.Pending != 6 || yt.Calls()["search"] != 21 || yt.Calls()["playlistItems"] != 14 {
 		t.Fatalf("%+v %v", r, yt.Calls())
 	}
 	// A crash after work.json and before pending.json moves nothing twice.
@@ -199,7 +215,7 @@ func TestSearchTooFastWaits(t *testing.T) {
 		return 0, ""
 	})
 	r := e.wait(e.start(e.check("corolla")...))
-	if r.State != Done || r.Counts.New != 2 || r.Counts.Queries != 2 || e.waits.Load() < 2 || hasNote(r, "source_failed") {
+	if r.State != Done || r.Counts.New != 2 || r.Counts.Queries != 6 || e.waits.Load() < 2 || hasNote(r, "source_failed") {
 		t.Fatalf("%+v, %d waits", r, e.waits.Load())
 	}
 }

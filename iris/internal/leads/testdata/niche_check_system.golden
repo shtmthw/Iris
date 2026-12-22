@@ -6,7 +6,7 @@ The niches, and no others:
 - Storytelling: narrated stories with a beginning, a development and an ending.
 - Geopolitics: countries, wars, borders, empires and political history.
 - Nature: animals, plants, wildlife and natural environments.
-- Movie and web series: film and TV breakdowns, story recaps, characters and the real history behind them. Not video games.
+- Movie and web series: film and TV breakdowns, story recaps, characters and the real history behind them.
 - Business breakdown: how companies and brands work, rise, fail, price or make their products.
 - Food: the origins, types and ingredients of food, and how it is made or sold.
 
@@ -25,6 +25,7 @@ Examples:
 - "how costco makes money": Business breakdown
 - "breaking bad explained": Movie and web series
 - "Plane": none (aircraft are not road vehicles)
+- "gta 5 cars", "minecraft stories": none (video games are in no niche)
 - "crypto trading", "gym workouts", "python tutorial", "history of mathematics": none
 
 Answer for every topic in the list exactly once, with its id.

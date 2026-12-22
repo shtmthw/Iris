@@ -656,6 +656,28 @@ func (g *Registry) acquire(ctx context.Context, svc Service, fp string, maxWait 
 	}
 }
 
+// Usable returns a lease on every slot of svc that can be used now, the
+// active one first, without waiting. It is for a caller whose limits are its
+// own (watching videos has a daily limit that text calls don't share): it
+// picks among them itself and reports only a rejected key.
+func (g *Registry) Usable(svc Service) []Lease {
+	r := g.ring(svc)
+	if r == nil {
+		return nil
+	}
+	now := g.clock.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Lease
+	for i := range r.slots {
+		idx := (r.active + i) % len(r.slots)
+		if s := &r.slots[idx]; s.usableAt(now) {
+			out = append(out, Lease{Service: r.svc, Slot: idx, gen: r.gen, key: s.key, fp: s.fp})
+		}
+	}
+	return out
+}
+
 // Report records what the API said about the key in l.
 func (g *Registry) Report(l Lease, v Verdict) {
 	r := g.ring(l.Service)

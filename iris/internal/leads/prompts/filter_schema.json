@@ -14,12 +14,9 @@
           "voiceover":      { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
           "scripted":       { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
           "edited_visuals": { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
-          "hook":           { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
-          "segments":       { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
-          "on_screen_text": { "type": "string", "enum": ["YES", "NO", "UNKNOWN"] },
           "fit":            { "type": "integer" }
         },
-        "required": ["cid", "style", "reason", "niche", "faceless", "voiceover", "scripted", "edited_visuals", "hook", "segments", "on_screen_text", "fit"],
+        "required": ["cid", "style", "reason", "niche", "faceless", "voiceover", "scripted", "edited_visuals", "fit"],
         "additionalProperties": false
       }
     }

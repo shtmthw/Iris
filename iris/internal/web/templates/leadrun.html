@@ -11,7 +11,7 @@
 <section class="sign{{if $closed}} closed{{end}}" aria-label="Run status"><div class="wrap">
   <div class="pict">{{template "icon" (or (and (eq .R.State "done") "done") (and (eq .R.State "failed") "failed") (and (eq .R.State "cancelled") "cancelled") "search")}}</div>
   <div><h1>{{range $i, $n := .R.Niches}}{{if lt $i 3}}{{if $i}}, {{end}}{{$n.Label}}{{end}}{{end}}{{if gt (len .R.Niches) 3}} and {{sub (len .R.Niches) 3}} more{{end}}</h1>
-    <p class="detail">{{runword .R.State}}{{if and (eq .R.State "searching") .R.Progress.Total}}: query {{inc .R.Progress.Done}} of {{.R.Progress.Total}}{{else if and (eq .R.State "qualifying") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels read{{else if and (eq .R.State "scoring") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels scored{{end}}{{with .R.Message}} · {{.}}{{end}}</p></div>
+    <p class="detail">{{runword .R.State}}{{if and (eq .R.State "searching") .R.Progress.Total}}: query {{inc .R.Progress.Done}} of {{.R.Progress.Total}}{{else if and (eq .R.State "qualifying") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels read{{else if and (eq .R.State "scoring") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels scored{{else if and (eq .R.State "watching") .R.Progress.Total}}: {{.R.Progress.Done}} of {{.R.Progress.Total}} channels watched{{end}}{{with .R.Message}} · {{.}}{{end}}</p></div>
   <p class="big">{{if eq .R.State "done"}}{{.R.Counts.New}}<small>new lead{{if ne .R.Counts.New 1}}s{{end}}</small>{{else}}{{.R.Counts.Channels}}<small>channel{{if ne .R.Counts.Channels 1}}s{{end}}</small>{{end}}</p>
   {{if eq .R.State "done"}}<a class="next" href="#h-leads"><span class="arr">{{template "icon" "arrow-down"}}</span><span>Then<b>See the emails and links</b></span></a>{{else if not .Terminal}}<p class="next"><span class="arr">{{template "icon" "arrow"}}</span><span>Then<b>{{if gt .R.Batch 1}}New leads are added below{{else}}Leads appear when the run is done{{end}}</b></span></p>{{end}}
 </div></section>
@@ -36,7 +36,9 @@
 </div>
 {{range .Batches}}<div class="lbatchwrap">
   {{if gt .N 1}}<h3 class="lbatch">Search {{.N}} <span class="muted">· {{len .Rows}} more channel{{if ne (len .Rows) 1}}s{{end}}</span></h3>{{end}}
-  <div class="lgrid">{{range .Rows}}{{template "lead-card" .}}{{end}}</div>
+  {{with .Confirmed}}<div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
+  {{with .Open}}<h3 class="lbatch">Not confirmed <span class="muted">· {{len .}} to check by hand</span></h3>
+  <div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
 </div>{{else}}<p class="empty">{{if .Terminal}}This run added no channels.{{else}}Channels appear here when the run is done.{{end}}</p>{{end}}
 <p class="empty" id="none" hidden>No channel matches this filter.</p>
 {{if .CanMore}}<div class="more" id="more-box">
@@ -49,9 +51,9 @@
   <summary>Run details</summary>
   <p class="muted">Started {{.R.CreatedAt.Local.Format "Jan 2, 15:04"}} · {{.R.Queries}} quer{{if eq .R.Queries 1}}y{{else}}ies{{end}}, at most {{.R.MaxSearchCalls}} search calls · videos published since {{.R.PublishedAfter.Local.Format "Jan 2, 2006"}}{{if gt .R.Batch 1}} · {{.R.Batch}} searches{{end}} · {{runword .R.State}}</p>
   <table class="tbl stack counts">
-    <tr class="head"><th>Queries searched</th><th>Videos found</th><th>Channels found</th><th>New to the list</th><th>Left out</th><th>Scored</th><th>With email</th><th>Links only</th><th>Nothing</th></tr>
+    <tr class="head"><th>Queries searched</th><th>Videos found</th><th>Channels found</th><th>New to the list</th><th>Left out</th><th>Scored</th><th>Watched</th><th>With email</th><th>Links only</th><th>Nothing</th></tr>
     <tr><td data-label="Queries searched">{{.R.Counts.Queries}}</td><td data-label="Videos found">{{.R.Counts.Videos}}</td><td data-label="Channels found">{{.R.Counts.Channels}}</td><td data-label="New to the list">{{.R.Counts.New}}</td>
-      <td data-label="Left out">{{if .Dropped}}{{join .Dropped ", "}}{{else}}0{{end}}</td><td data-label="Scored">{{.R.Counts.Scored}}</td><td data-label="With email">{{.R.Counts.WithEmail}}</td><td data-label="Links only">{{.R.Counts.LinksOnly}}</td><td data-label="Nothing">{{.R.Counts.Nothing}}</td></tr>
+      <td data-label="Left out">{{if .Dropped}}{{join .Dropped ", "}}{{else}}0{{end}}</td><td data-label="Scored">{{.R.Counts.Scored}}</td><td data-label="Watched">{{.R.Counts.Watched}}</td><td data-label="With email">{{.R.Counts.WithEmail}}</td><td data-label="Links only">{{.R.Counts.LinksOnly}}</td><td data-label="Nothing">{{.R.Counts.Nothing}}</td></tr>
   </table>
   <h3>Niches</h3>
   <ul class="nlist">{{range .R.Niches}}<li><b>{{.Label}}</b>{{with .About}} · {{.}}{{end}}<br><span class="muted">Searched: {{join .Queries "; "}}</span></li>{{end}}</ul>
@@ -63,14 +65,14 @@
 </dialog>
 {{define "lead-card"}}<article class="lc" data-contact="{{.Class}}">
   <div class="lc-top">
-    {{if .Scored}}<p class="lc-fit" title="How well the channel fits the niche, 0 to 100"><b>{{.Fit}}</b><small>fit</small></p>{{else}}<p class="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it."><b>–</b><small>not scored</small></p>{{end}}
+    {{if .Scored}}<p class="lc-fit" title="How clearly the channel is about the topic, 0 to 100"><b>{{.Fit}}</b><small>topic</small></p>{{else}}<p class="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it."><b>–</b><small>not scored</small></p>{{end}}
     <div class="lc-name">
       <h3><a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="{{.Title}}">{{.Title}}</a></h3>
       <p class="muted">{{with .CustomURL}}{{.}} · {{end}}{{subs .SubscribersHidden .Subscribers}}{{with .Country}} · {{.}}{{end}}</p>
     </div>
   </div>
   <p class="lc-style"{{with .Style}} title="{{.}}"{{end}}>{{if .Style}}{{.Style}}{{else}}<span class="muted">No style given</span>{{end}}</p>
-  {{if .Verdict}}<p class="muted">{{if eq .Verdict "match"}}<b>Match</b>{{else}}<b>Unsure</b>{{end}} {{.Kind}}{{if .Unconfirmed}} · check: {{join .Unconfirmed ", "}}{{end}}</p>{{end}}
+  {{if .Verdict}}<p class="muted">{{if eq .Verdict "match"}}<b>Match</b>{{else}}<b>Unsure</b>{{end}} {{.Kind}}{{if .Unconfirmed}} · check: {{join .Unconfirmed ", "}}{{else if .Watched}} · nobody on camera in {{.Watched}} watched video{{if ne .Watched 1}}s{{end}}{{end}}</p>{{end}}
   <div class="lc-cx">
     {{if .Emails}}{{with index .Emails 0}}<p class="lc-mail"><code title="{{.Address}}">{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{end}}{{else}}<p class="lc-mail none">No email found</p>{{end}}
     <ul class="lc-links">{{range .Shown}}<li><b>{{.Name}}</b><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.URL}}">{{.Text}}</a></li>{{else}}<li class="hint">{{if not .Emails}}Nothing in the channel's descriptions. YouTube may show a business email on the About page.{{else}}No links in the descriptions.{{end}}</li>{{end}}</ul>

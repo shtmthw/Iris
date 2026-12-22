@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -166,9 +167,6 @@ func TestLiveFilter(t *testing.T) {
 			for j, i := range b {
 				s := res[j]
 				s.Checks.LongForm = w.Channels[i].LongForm
-				if in[j].chaptered() {
-					s.Checks.Segments = Yes
-				}
 				s.Verdict, s.Unconfirmed = s.Checks.Verdict(s.Kind, s.Fit, KindNames())
 				out[i].Score = s
 			}
@@ -221,5 +219,33 @@ func TestLiveSearchFilters(t *testing.T) {
 	b, _ := json.MarshalIndent(out, "", " ")
 	if err := os.WriteFile(os.Getenv("IRIS_LIVE_OUT"), b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestLiveWatch shows the YouTube videos in $IRIS_LIVE_VIDEOS (ids, with
+// commas) to the configured Gemini model and prints what it saw:
+//
+//	IRIS_LIVE_CONFIG=~/iris.json IRIS_LIVE_DIR=/some/dir IRIS_LIVE_VIDEOS=id1,id2 go test -tags live -run TestLiveWatch -v ./internal/leads/
+func TestLiveWatch(t *testing.T) {
+	cfg, yt, _ := liveSetup(t)
+	ids := strings.Split(os.Getenv("IRIS_LIVE_VIDEOS"), ",")
+	if ids[0] == "" {
+		t.Skip("set IRIS_LIVE_VIDEOS")
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	reg, loader := setup.Keys(cfg, "", log)
+	loader.Start(context.Background())
+	w := setup.LeadWatcher(cfg, reg, log)
+	if w == nil {
+		t.Fatal("the config has no Gemini model that can watch")
+	}
+	vids, err := yt.Videos(context.Background(), ids)
+	if err != nil {
+		t.Fatal(ytErr(err))
+	}
+	s := &Service{o: Options{Watcher: w, MaxTokens: cfg.LLM.MaxTokens}, now: time.Now}
+	for _, id := range ids {
+		ls, err := s.watchOnce(context.Background(), []WatchVideo{{id, vids[id].Seconds}})
+		t.Logf("%s (%.0f s, gaming %v): %+v %v", id, vids[id].Seconds, vids[id].Gaming, ls, err)
 	}
 }

@@ -50,7 +50,7 @@ func (s *Server) leadRoutes(mux *http.ServeMux) {
 // runWords are the run states as the dashboard shows them.
 var runWords = map[leads.RunState]string{
 	leads.Queued: "Waiting", leads.Searching: "Searching YouTube", leads.Qualifying: "Reading channels",
-	leads.Scoring: "Scoring", leads.Extracting: "Reading contacts", leads.Done: "Done", leads.Failed: "Failed", leads.Cancelled: "Stopped",
+	leads.Scoring: "Scoring", leads.Watching: "Watching videos", leads.Extracting: "Reading contacts", leads.Done: "Done", leads.Failed: "Failed", leads.Cancelled: "Stopped",
 }
 
 func runWord(s leads.RunState) string {
@@ -130,7 +130,18 @@ func cardText(l leads.Link) string {
 // leadBatch is one search of a run and the leads it added.
 type leadBatch struct {
 	N    int
-	Rows []leadRow
+	Rows []leadRow // the confirmed ones first
+}
+
+// Confirmed are the rows that passed every check, and Open the others.
+func (b leadBatch) Confirmed() []leadRow { return b.Rows[:b.sure()] }
+func (b leadBatch) Open() []leadRow      { return b.Rows[b.sure():] }
+
+func (b leadBatch) sure() int {
+	if i := slices.IndexFunc(b.Rows, func(r leadRow) bool { return verdictRank(r) > 0 }); i >= 0 {
+		return i
+	}
+	return len(b.Rows)
 }
 
 // subsWords is a subscriber count as "620K subscribers".
@@ -214,8 +225,18 @@ func (s *Server) leadCommon() map[string]any {
 	return map[string]any{
 		"Keys":          s.keyReport(),
 		"PagesPerQuery": cfg.PagesPerQuery, "SearchLeft": s.leads.SearchCallsLeft(), "MaxNiches": cfg.MaxNichesPerRun,
-		"MinFit": cfg.MinFitShown, "LLMOK": avail, "LLMWhy": why,
+		"MinFit": cfg.MinFitShown, "Searches": typedSearches(cfg.MaxNichesPerRun), "LLMOK": avail, "LLMWhy": why,
 	}
+}
+
+// typedSearches lists how many searches a page of a run with 0, 1, 2, ...
+// niches takes, for the pages' search budgets.
+func typedSearches(most int) []int {
+	out := make([]int, most+1)
+	for n := range out {
+		out[n] = leads.TypedSearches(n)
+	}
+	return out
 }
 
 // leadsPage is GET /leads.
@@ -243,7 +264,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data := s.leadCommon()
 	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
 	data["Files"] = s.leads.NicheFiles()
-	data["Kinds"], data["AnyQueries"], data["TypedQueries"] = leads.KindNames(), leads.AnyQueries(), leads.TypedQueries()
+	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
 	data["AnyChannels"], data["AnyChannelsMax"] = leads.DefaultAnyChannels, leads.MaxAnyChannels
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
@@ -328,9 +349,9 @@ func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0]
 
 func droppedWords(m map[string]int) []string {
 	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching",
-		leads.DropShort: "short videos only", leads.DropLanguage: "in another language"}
+		leads.DropShort: "short videos only", leads.DropLanguage: "in another language", leads.DropGames: "video games", leads.DropOnCamera: "with someone on camera"}
 	var out []string
-	for _, k := range []string{leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+	for _, k := range []string{leads.DropOnCamera, leads.DropGames, leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
 		if n := m[k]; n > 0 {
 			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
 		}
@@ -339,10 +360,10 @@ func droppedWords(m map[string]int) []string {
 }
 
 // leadRoute is the route strip: Niches → Search YouTube → Qualify → Score
-// → Contacts → Review (LEADS.md 9.1).
+// → Watch → Contacts → Review (LEADS.md 9.1).
 func leadRoute(r leads.Run) []step {
-	names := []string{"Niches", "Search YouTube", "Qualify", "Score", "Contacts", "Review"}
-	cur := map[leads.RunState]int{leads.Queued: 1, leads.Searching: 1, leads.Qualifying: 2, leads.Scoring: 3, leads.Extracting: 4, leads.Done: 5}
+	names := []string{"Niches", "Search YouTube", "Qualify", "Score", "Watch", "Contacts", "Review"}
+	cur := map[leads.RunState]int{leads.Queued: 1, leads.Searching: 1, leads.Qualifying: 2, leads.Scoring: 3, leads.Watching: 4, leads.Extracting: 5, leads.Done: 6}
 	out := make([]step, len(names))
 	c := r.Counts
 	details := []string{
@@ -350,6 +371,7 @@ func leadRoute(r leads.Run) []step {
 		itoa(c.Queries) + " " + plural(c.Queries, "query", "queries") + ", " + itoa(c.Videos) + " videos",
 		itoa(c.Channels) + " " + plural(c.Channels, "channel", "channels"),
 		itoa(c.Scored) + " scored",
+		itoa(c.Watched) + " watched",
 		itoa(c.WithEmail) + " with email",
 		itoa(c.New) + " new",
 	}

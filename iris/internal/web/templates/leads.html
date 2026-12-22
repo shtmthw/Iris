@@ -20,7 +20,7 @@
   <li class="todo">Contacts</li>
   <li class="todo">Review</li>
 </ol></div></nav>
-<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}" data-typed="{{.TypedQueries}}">
+<main class="wrap" id="page" data-active="{{.Active}}" data-pages="{{.PagesPerQuery}}" data-left="{{.SearchLeft}}" data-max="{{.MaxNiches}}" data-any="{{.AnyQueries}}" data-searches="{{range .Searches}}{{.}} {{end}}">
 {{if not .LLMOK}}<p class="banner" role="status">{{template "icon" "queued"}}<span>{{.LLMWhy}} Runs still search YouTube, and scoring waits for the AI model.</span></p>{{end}}
 <div class="cols">
   <form class="card upload" id="start" novalidate>
@@ -37,7 +37,7 @@
         <input type="number" id="max-channels" min="1" max="{{.AnyChannelsMax}}" inputmode="numeric" value="{{.AnyChannels}}"><div class="err" data-for="max_channels" role="alert"></div></div>
     </div>
     <div id="m-type">
-      <div class="field" id="f-niches"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written)</span></label>
+      <div class="field" id="f-niches"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written, and with “explained” and “documentary” added)</span></label>
         <textarea id="niches" rows="7" placeholder="car youtubers corolla bmw&#10;fall of empires explained" aria-describedby="err-niches kinds quota"></textarea>
         <div class="err" id="err-niches" data-for="niches" role="alert"></div>
         <p class="hint" id="kinds">Your niches: {{join .Kinds ", "}}. Other topics are searched too, and Iris tells you.</p></div>
@@ -95,10 +95,10 @@
   // ---- start a run ----
   const f = $('start'), go = $('go'), label = go.querySelector('span'), file = $('file'), drop = $('drop');
   const mode = () => f.querySelector('input[name=mode]:checked').value;
-  const pages = +page.dataset.pages, left = +page.dataset.left, maxN = +page.dataset.max;
+  const pages = +page.dataset.pages, left = +page.dataset.left, maxN = +page.dataset.max, searches = page.dataset.searches.trim().split(' ');
   function lines(){ return $('niches').value.split('\n').map(s => s.trim()).filter(Boolean); }
   function quota(){
-    const n = mode() === 'any' ? +page.dataset.any : new Set(lines().map(s => s.toLowerCase())).size * +page.dataset.typed;
+    const n = mode() === 'any' ? +page.dataset.any : +searches[Math.min(maxN, new Set(lines().map(s => s.toLowerCase())).size)];
     $('q-n').textContent = n; $('q-max').textContent = n * pages;
     $('q-warn').hidden = !(left >= 0 && n * pages > left);
   }

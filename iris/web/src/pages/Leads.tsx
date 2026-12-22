@@ -50,7 +50,7 @@ export function Leads() {
           <Item>
             <Route
               label="How it works"
-              steps={['Niches', 'Search YouTube', 'Qualify', 'Score', 'Contacts', 'Review'].map((n, i) => ({ Name: n, Detail: '', State: i === 0 ? 'current' : 'todo' }))}
+              steps={['Niches', 'Search YouTube', 'Qualify', 'Score', 'Watch', 'Contacts', 'Review'].map((n, i) => ({ Name: n, Detail: '', State: i === 0 ? 'current' : 'todo' }))}
             />
           </Item>
           {!d.LLMOK && (
@@ -159,7 +159,7 @@ function StartForm({ d }: { d: LeadsData }) {
   const [started, setStarted] = useState<RunStarted | null>(null)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
   const n = new Set(lines.map((s) => s.toLowerCase())).size
-  const queries = mode === 'any' ? d.AnyQueries : n * d.TypedQueries
+  const queries = mode === 'any' ? d.AnyQueries : (d.Searches[Math.min(n, d.MaxNiches)] ?? 0)
   const calls = queries * d.PagesPerQuery
 
   async function submit(e: FormEvent) {
@@ -208,7 +208,7 @@ function StartForm({ d }: { d: LeadsData }) {
         <>
           {mode === 'any' ? (
             <div>
-              <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches and keeps the channels that make your kind of video.</p>
+              <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches, watches parts of each channel’s videos and keeps the faceless ones that make your kind of video.</p>
               <p className="hint">{d.Kinds.join(' · ')}</p>
               <div className="field" style={{ marginTop: 18 }}>
                 <span className="label">
@@ -225,7 +225,7 @@ function StartForm({ d }: { d: LeadsData }) {
           ) : (
             <div className="field">
               <label htmlFor="niches">
-                Niches <span className="opt">(one per line, up to {d.MaxNiches}; each line is searched as written)</span>
+                Niches <span className="opt">(one per line, up to {d.MaxNiches}; each line is searched as written, and with “explained” and “documentary” added)</span>
               </label>
               <textarea id="niches" className="input" rows={7} placeholder={'car youtubers corolla bmw\nfall of empires explained'} value={niches} onChange={(e) => setNiches(e.target.value)} aria-describedby="kinds quota" aria-invalid={!!errors.niches || undefined} />
               <p className="err" role="alert">
@@ -237,7 +237,7 @@ function StartForm({ d }: { d: LeadsData }) {
             </div>
           )}
           <p className="hint" id="quota" aria-live="polite">
-            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `searches × ${d.PagesPerQuery} pages` : 'searches × 1 page'}{mode === 'any' ? '' : ': each niche is searched for 4 to 20 minute videos and for longer ones'}).
+            This run uses at most <b>{calls}</b> YouTube search calls ({queries} {d.PagesPerQuery > 1 ? `searches × ${d.PagesPerQuery} pages` : 'searches × 1 page'}{mode === 'any' ? '' : ': fewer niches get more searches each'}).
             {d.SearchLeft >= 0 && ` This install has ${d.SearchLeft} of 100 left today; the count resets at midnight Pacific.`} Footage searches share the same YouTube quota.
           </p>
           {d.SearchLeft >= 0 && calls > d.SearchLeft && <p className="hint">That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>}
@@ -270,7 +270,7 @@ function StartForm({ d }: { d: LeadsData }) {
           {busy ? (mode === 'type' ? 'Checking niches…' : 'Starting…') : mode === 'file' ? 'Find niches' : 'Find leads'} <Arrow />
         </motion.button>
       </p>
-      <p className="privacy">A rough budget: 20 niches at 1 page use 40 of the 100 daily search calls; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
+      <p className="privacy">A rough budget: 1 niche uses {d.Searches[1]} of the 100 daily search calls, 6 use {d.Searches[Math.min(6, d.MaxNiches)]}; about 600 new channels use 12 + 1,200 of the 10,000 daily units.</p>
       {started && <NicheNotice run={started} onClose={() => navigate(`/leads/runs/${encodeURIComponent(started.run_id!)}`)} />}
     </form>
   )

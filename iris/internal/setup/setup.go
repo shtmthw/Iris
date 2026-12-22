@@ -18,6 +18,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/llm"
 	"github.com/shtmthw/Iris/iris/internal/llm/anthropic"
+	"github.com/shtmthw/Iris/iris/internal/llm/gemini"
 	"github.com/shtmthw/Iris/iris/internal/llm/openaicompat"
 	"github.com/shtmthw/Iris/iris/internal/quota"
 	"github.com/shtmthw/Iris/iris/internal/request"
@@ -165,6 +166,28 @@ func LeadYouTube(cfg *config.Config, c *httpx.Client) *youtube.Adapter {
 	return youtube.New(c, youtube.Options{Quota: YouTubeQuota(cfg)})
 }
 
+// LeadWatcher builds the client that shows leads' videos to a Gemini model,
+// or nil when no backend is Google's. It uses the same key ring as that
+// backend.
+func LeadWatcher(cfg *config.Config, reg *keys.Registry, log *slog.Logger) llm.Watcher {
+	base, model, ok := cfg.LeadWatch()
+	if !ok {
+		return nil
+	}
+	return gemini.New(gemini.Options{BaseURL: base, Model: model, Keys: reg, Service: keys.OpenAI, OnUsage: usageLog(log)})
+}
+
+// usageLog logs the tokens of each call: free models have daily token and
+// request quotas, and the log says which step spends them.
+func usageLog(log *slog.Logger) func(purpose, model string, in, out int) {
+	if log == nil {
+		return nil
+	}
+	return func(purpose, model string, in, out int) {
+		log.Info("llm: call", "purpose", purpose, "model", model, "in_tokens", in, "out_tokens", out)
+	}
+}
+
 // Model builds the configured LLM backend. It is built even with no key yet:
 // the pipeline refuses requests while the backend has no usable key, and
 // accepts them as soon as keys load, with no restart. OpenRouter's model
@@ -227,14 +250,7 @@ const (
 // when a key exists and logs its failure.
 func backend(ctx context.Context, cfg *config.Config, reg *keys.Registry, name, baseURL string, settings llm.Settings, retries int, check bool, log *slog.Logger) (llm.Model, error) {
 	l := cfg.LLM
-	var usage func(purpose, model string, in, out int)
-	if log != nil {
-		// Free models have daily token and request quotas: the log says
-		// which step spends them.
-		usage = func(purpose, model string, in, out int) {
-			log.Info("llm: call", "purpose", purpose, "model", model, "in_tokens", in, "out_tokens", out)
-		}
-	}
+	usage := usageLog(log)
 	wait := timeDur(cfg.Keys.LLMMaxWait)
 	var scoreTimeout, steerTimeout time.Duration // 0 = the client's defaults
 	if retries > 0 {

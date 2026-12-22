@@ -116,6 +116,7 @@ func newEnv(t *testing.T, data string, yt *youtubetest.Server, edit func(*Option
 	e.q.SetClock(e.clk.Now)
 	cfg := config.Default().Leads
 	cfg.Enabled, cfg.PagesPerQuery = true, 2
+	cfg.WatchVideos = 0 // watch_test.go turns it on
 	sb := &syncBuf{}
 	o := Options{DataRoot: data, Leads: cfg, Topics: config.Default().Topics, YouTube: youtube.New(c, youtube.Options{BaseURL: yt.BaseURL(), Quota: e.q}),
 		Quota: e.q, Model: e.m, Now: e.clk.Now, Log: slog.New(slog.NewJSONHandler(sb, nil)),

@@ -59,7 +59,7 @@ func TestLeadTopicOutsideNiches(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	run := e.waitRun(t, s.RunID)
-	if run.Niches[0].Kind != "Car and vehicle" || run.Niches[1].Kind != leads.KindOther || len(e.yt.Queries("search")) != 4 || e.yt.Queries("search")[2].Get("q") != "plane" ||
+	if run.Niches[0].Kind != "Car and vehicle" || run.Niches[1].Kind != leads.KindOther || len(e.yt.Queries("search")) != 12 || e.yt.Queries("search")[6].Get("q") != "plane" || e.yt.Queries("search")[7].Get("q") != "plane explained" ||
 		e.yt.Queries("search")[0].Get("videoDuration") != "medium" || e.yt.Queries("search")[1].Get("videoDuration") != "long" || e.yt.Queries("search")[1].Get("relevanceLanguage") != "en" {
 		t.Fatalf("%+v %v", run.Niches, e.yt.Queries("search"))
 	}
@@ -83,7 +83,7 @@ func TestLeadAnyChannelCap(t *testing.T) {
 	if r := start(e, `{"max_channels":5,"niches":[{"label":"corolla","queries":["corolla"],"about":""}]}`); r.code != 400 {
 		t.Fatal("typed niches take no cap", r)
 	}
-	for body, want := range map[string]int{`{"any":true}`: 30, `{"any":true,"max_channels":1}`: 1, `{"any":true,"max_channels":500}`: 500} {
+	for body, want := range map[string]int{`{"any":true}`: 150, `{"any":true,"max_channels":1}`: 1, `{"any":true,"max_channels":500}`: 500} {
 		s := startOK(t, e, body)
 		if r := e.waitRun(t, s.RunID); r.MaxChannels != want {
 			t.Fatalf("%s: %d", body, r.MaxChannels)
@@ -165,14 +165,14 @@ func TestLeadFilterPages(t *testing.T) {
 	e := newLeadEnv(t, nil)
 	body := do(e.h, "GET", "/leads", nil).Body.String()
 	for _, want := range []string{`value="any"`, "Search any", "Your niches: Car and vehicle, Storytelling, Geopolitics, Nature, Movie and web series, Business breakdown, Food. Other topics are searched too, and Iris tells you.",
-		`id="max-channels" min="1" max="500" inputmode="numeric" value="30"`, `data-any="14"`} {
+		`id="max-channels" min="1" max="500" inputmode="numeric" value="150"`, `data-any="21"`, `data-searches="0 6 12 `} {
 		if !strings.Contains(body, want) {
 			t.Errorf("classic page lacks %q", want)
 		}
 	}
 	id := e.doneRun(t)
 	page := do(e.h, "GET", "/leads/runs/"+id, nil).Body.String()
-	if !strings.Contains(page, "<b>Unsure</b> Geopolitics · check: 8&#43; minute videos") {
+	if !strings.Contains(page, "<b>Unsure</b> Geopolitics · check: faceless, 8&#43; minute videos") {
 		t.Fatal("the card says what is unconfirmed")
 	}
 	e.srv.WithUI(true)
@@ -180,12 +180,42 @@ func TestLeadFilterPages(t *testing.T) {
 	var d struct {
 		Kinds                                   []string
 		AnyQueries, AnyChannels, AnyChannelsMax int
+		Searches                                []int
 	}
 	json.Unmarshal(do(h, "GET", "/api/ui/leads", nil).Body.Bytes(), &d)
-	if len(d.Kinds) != 7 || d.AnyQueries != 14 || d.AnyChannels != 30 || d.AnyChannelsMax != 500 {
+	if len(d.Kinds) != 7 || d.AnyQueries != 21 || d.AnyChannels != 150 || d.AnyChannelsMax != 500 || len(d.Searches) != 31 || d.Searches[1] != 6 {
 		t.Fatalf("%+v", d)
 	}
-	if b := do(h, "GET", "/api/ui/leads/runs/"+id, nil).Body.String(); !strings.Contains(b, `"verdict":"unsure"`) || !strings.Contains(b, `"unconfirmed":["8+ minute videos"]`) {
+	if b := do(h, "GET", "/api/ui/leads/runs/"+id, nil).Body.String(); !strings.Contains(b, `"verdict":"unsure"`) || !strings.Contains(b, `"unconfirmed":["faceless","8+ minute videos"]`) {
 		t.Fatal(b)
+	}
+}
+
+// A run's page lists the channels whose videos were watched first, and the
+// ones nobody could confirm under their own heading.
+func TestLeadsNotConfirmedApart(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	id := e.doneRun(t) // one lead, never watched
+	found := []leads.FoundBy{{RunID: id, Niche: "Faceless history", Query: "x", Batch: 1}}
+	if _, err := e.svc.Store().Merge([]leads.Upsert{{ChannelID: moreCh, Meta: &leads.Meta{Title: "Seen"}, FoundBy: found,
+		Score: &leads.Score{Fit: 40, Niche: "Geopolitics", Kind: "Geopolitics", Verdict: leads.VerdictMatch, Watched: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	page := do(e.h, "GET", "/leads/runs/"+id, nil).Body.String()
+	seen, head, good := strings.Index(page, ">Seen</a>"), strings.Index(page, "Not confirmed <span"), strings.Index(page, ">Good</a>")
+	if seen < 0 || head < seen || good < head || !strings.Contains(page, "nobody on camera in 2 watched videos") || !strings.Contains(page, "1 to check by hand") {
+		t.Fatal(seen, head, good)
+	}
+	run, _ := e.svc.LoadRun(id)
+	if len(run.Notes) != 1 || !strings.Contains(page, "needs a Google (Gemini) key") {
+		t.Fatalf("the page says why: %+v", run.Notes)
+	}
+	run.Counts.Dropped = map[string]int{leads.DropOnCamera: 4, leads.DropGames: 2}
+	if got := strings.Join(droppedWords(run.Counts.Dropped), ", "); got != "4 with someone on camera, 2 video games" {
+		t.Fatal(got)
+	}
+	run.State = leads.Watching
+	if r := leadRoute(run); len(r) != 7 || r[4].Name != "Watch" || r[4].State != "current" || r[3].State != "done" {
+		t.Fatalf("%+v", r)
 	}
 }

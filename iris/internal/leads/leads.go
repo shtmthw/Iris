@@ -56,6 +56,7 @@ type Lead struct {
 	Kind        string    `json:"kind,omitempty"`
 	Verdict     string    `json:"verdict,omitempty"`
 	Unconfirmed []string  `json:"unconfirmed,omitempty"`
+	Watched     int       `json:"watched,omitempty"` // how many of its videos the model watched
 	Emails      []Email   `json:"emails"`
 	Links       []Link    `json:"links"`
 	FetchedAt   time.Time `json:"fetched_at"`
@@ -130,6 +131,7 @@ type Score struct {
 	Checks      *Checks  `json:"checks,omitempty"`
 	Verdict     string   `json:"verdict,omitempty"`
 	Unconfirmed []string `json:"unconfirmed,omitempty"`
+	Watched     int      `json:"watched,omitempty"`
 }
 
 // Upsert is one channel a run merges into leads.json. A nil Meta, Score
@@ -304,7 +306,7 @@ func (s *Store) Merge(ups []Upsert) (int, error) {
 		}
 		if u.Score != nil {
 			l.Fit, l.Style, l.Reason, l.ScoredNiche = u.Score.Fit, u.Score.Style, u.Score.Reason, u.Score.Niche
-			l.Kind, l.Verdict, l.Unconfirmed = u.Score.Kind, u.Score.Verdict, u.Score.Unconfirmed
+			l.Kind, l.Verdict, l.Unconfirmed, l.Watched = u.Score.Kind, u.Score.Verdict, u.Score.Unconfirmed, u.Score.Watched
 		}
 		if u.Contacts != nil {
 			l.Emails, l.Links = Finish(*u.Contacts, s.maxEmails, s.maxLinks)
@@ -367,6 +369,26 @@ func (s *Store) Refreshed(fresh map[string]Refresh, gone []string) error {
 type Refresh struct {
 	Meta     Meta
 	Contacts Contacts
+}
+
+// Remove deletes the leads drop picks.
+func (s *Store) Remove(drop func(Lead) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.load()
+	if err != nil {
+		return err
+	}
+	n := len(d.Leads)
+	for id, l := range d.Leads {
+		if drop(*l) {
+			delete(d.Leads, id)
+		}
+	}
+	if len(d.Leads) == n {
+		return nil
+	}
+	return s.save(d)
 }
 
 // Expire deletes every lead fetched before t (the 30-day limit) and

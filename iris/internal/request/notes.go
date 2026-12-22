@@ -64,6 +64,7 @@ const (
 	// LEADS.md 7.4: lead runs and niche files share the note list.
 	CodeLeadsQuotaWait      = "leads_quota_wait"      // waiting for YouTube's daily reset
 	CodeLeadsLLMWait        = "leads_llm_wait"        // waiting for an LLM key
+	CodeLeadsNotWatched     = "leads_not_watched"     // no model watched these channels' videos
 	CodeChannelUnavailable  = "channel_unavailable"   // channel missing from channels.list
 	CodeLeadScoreFailed     = "lead_score_failed"     // a lead batch failed twice
 	CodeLeadReasonBlanked   = "lead_reason_blanked"   // contact-like text removed from LLM output

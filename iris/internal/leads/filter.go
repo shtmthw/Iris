@@ -42,19 +42,19 @@ const minOtherFit = 50
 // Kinds are the agency's niches.
 var Kinds = []Kind{
 	{"Car and vehicle", "road vehicles (cars, trucks, SUVs, vans, motorcycles): reliability, comparisons, model histories, buying advice, repair costs. Not aircraft, ships or trains.",
-		[]string{"car reliability explained", "cars to avoid buying used"}},
+		[]string{"car reliability explained", "cars to avoid buying used", "car history documentary"}},
 	{"Storytelling", "narrated stories with a beginning, a development and an ending.",
-		[]string{"narrated true story documentary", "untold story explained"}},
+		[]string{"narrated true story documentary", "untold story explained", "mystery documentary narrated"}},
 	{"Geopolitics", "countries, wars, borders, empires and political history.",
-		[]string{"geopolitics explained", "history of empires documentary"}},
+		[]string{"geopolitics explained", "history of empires documentary", "why countries explained"}},
 	{"Nature", "animals, plants, wildlife and natural environments.",
-		[]string{"wildlife facts documentary", "animals explained"}},
-	{"Movie and web series", "film and TV breakdowns, story recaps, characters and the real history behind them. Not video games.",
-		[]string{"movie story explained", "tv series breakdown explained"}},
+		[]string{"wildlife facts documentary", "animals explained", "deep sea creatures documentary"}},
+	{"Movie and web series", "film and TV breakdowns, story recaps, characters and the real history behind them.",
+		[]string{"movie story explained", "tv series breakdown explained", "real story behind the movie"}},
 	{"Business breakdown", "how companies and brands work, rise, fail, price or make their products.",
-		[]string{"business breakdown documentary", "rise and fall of company"}},
+		[]string{"business breakdown documentary", "rise and fall of company", "how company makes money explained"}},
 	{"Food", "the origins, types and ingredients of food, and how it is made or sold.",
-		[]string{"food history explained", "how food is made documentary"}},
+		[]string{"food history explained", "how food is made documentary", "types of food explained"}},
 }
 
 // KindNames lists the niches' names.
@@ -95,10 +95,7 @@ func AnyNiches() []Niche {
 }
 
 // AnyQueries is how many searches a page of a Search any run takes.
-func AnyQueries() int { return len(flattenByLength(AnyNiches())) }
-
-// TypedQueries is how many a typed niche, which is one query, takes.
-func TypedQueries() int { return len(flattenByLength([]Niche{{Queries: []string{"x"}}})) }
+func AnyQueries() int { return len(deepSearches(AnyNiches(), anySearches)) }
 
 // filtered reports whether the run's channels go through the niche filter.
 // Runs from before it have niches with no kind and are scored as they were.
@@ -124,9 +121,10 @@ func (r Run) kindsOf(c WorkChannel) []string {
 	return out
 }
 
-// Search any's cap on channels (Matt, 2026-12-22).
+// Search any's cap on channels (Matt, 2026-12-22). The default was 30 until
+// he asked for many more results the next day.
 const (
-	DefaultAnyChannels = 30
+	DefaultAnyChannels = 150
 	MaxAnyChannels     = 500
 )
 
@@ -445,9 +443,6 @@ type Checks struct {
 	Scripted      Answer `json:"scripted"`
 	EditedVisuals Answer `json:"edited_visuals"`
 	LongForm      Answer `json:"long_form"`
-	Hook          Answer `json:"hook"`
-	Segments      Answer `json:"segments"`
-	OnScreenText  Answer `json:"on_screen_text"`
 }
 
 // Verdicts on a lead. A rejected channel never becomes a lead.
@@ -458,14 +453,12 @@ const (
 )
 
 // Verdict decides on a channel in kind with fit, searched for in the kinds
-// want: reject when it is in none of them or a required check is NO; match
-// when every required check and a style check are YES and at most one style
-// check is NO; else unsure, with what is unconfirmed. The style checks never
-// reject and one YES is enough: text rarely shows how a video opens or what
-// is on screen, so asking for more left nearly every good channel unsure,
-// and two guessed NOs rejected good ones (live, 2026-12-22). A topic
-// outside the niches (KindOther) takes a channel of any kind that fits the
-// topic.
+// want: reject when it is in none of them or a check is NO; match when every
+// check is YES; else unsure, with what is unconfirmed. Only how the videos
+// are built counts: clips with a voice over them and no face. Their style
+// (hooks, numbered sections, text on screen) does not (Matt, 2026-12-23). A
+// topic outside the niches (KindOther) takes a channel of any kind that fits
+// the topic.
 func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, unconfirmed []string) {
 	inNiche := kind != "" && slices.Contains(want, kind)
 	if !inNiche && !(slices.Contains(want, KindOther) && fit >= minOtherFit) {
@@ -482,18 +475,6 @@ func (c Checks) Verdict(kind string, fit int, want []string) (verdict string, un
 		default:
 			unconfirmed = append(unconfirmed, r.name)
 		}
-	}
-	yes, no := 0, 0
-	for _, a := range []Answer{c.Hook, c.Segments, c.OnScreenText} {
-		switch a {
-		case Yes:
-			yes++
-		case No:
-			no++
-		}
-	}
-	if yes == 0 || no >= 2 {
-		unconfirmed = append(unconfirmed, "editing style")
 	}
 	if len(unconfirmed) > 0 {
 		return VerdictUnsure, unconfirmed
@@ -628,9 +609,6 @@ func ValidateFilter(text string, n int, niche string) (scores []Score, blanked i
 			Voiceover     Answer   `json:"voiceover"`
 			Scripted      Answer   `json:"scripted"`
 			EditedVisuals Answer   `json:"edited_visuals"`
-			Hook          Answer   `json:"hook"`
-			Segments      Answer   `json:"segments"`
-			OnScreenText  Answer   `json:"on_screen_text"`
 			Fit           *float64 `json:"fit"`
 			Style         *string  `json:"style"`
 			Reason        *string  `json:"reason"`
@@ -651,8 +629,8 @@ func ValidateFilter(text string, n int, niche string) (scores []Score, blanked i
 			return nil, 0, errors.New("unknown niche")
 		}
 		c := &Checks{Faceless: r.Faceless, Voiceover: r.Voiceover, Scripted: r.Scripted, EditedVisuals: r.EditedVisuals,
-			LongForm: Unknown, Hook: r.Hook, Segments: r.Segments, OnScreenText: r.OnScreenText}
-		for _, a := range []*Answer{&c.Faceless, &c.Voiceover, &c.Scripted, &c.EditedVisuals, &c.Hook, &c.Segments, &c.OnScreenText} {
+			LongForm: Unknown}
+		for _, a := range []*Answer{&c.Faceless, &c.Voiceover, &c.Scripted, &c.EditedVisuals} {
 			*a = Answer(strings.ToUpper(strings.TrimSpace(string(*a))))
 			if *a != Yes && *a != No && *a != Unknown {
 				return nil, 0, errors.New("a check that is not YES, NO or UNKNOWN")

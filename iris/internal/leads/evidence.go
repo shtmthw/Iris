@@ -79,21 +79,6 @@ func commonTags(ups []ScoreUpload) []string {
 	return out[:min(len(out), maxTags)]
 }
 
-// chaptered reports whether most uploads that aren't Shorts have chapters:
-// evidence, not opinion, that the videos are in segments.
-func (in *ScoreInput) chaptered() bool {
-	n, with := 0, 0
-	for _, u := range in.Uploads {
-		if u.Seconds > 0 && u.Seconds <= maxShort {
-			continue
-		}
-		if n++; u.Chapters > 0 {
-			with++
-		}
-	}
-	return with*2 > n
-}
-
 // inLanguage matches a title that names the language it is told in, such as
 // "Movie Explained in Hindi". Languages that are also common adjectives in
 // English titles ("in Chinese history") count only at the end of a phrase.
@@ -151,4 +136,39 @@ func nonLatin(s string) bool {
 		}
 	}
 	return other*3 > latin && other >= 3
+}
+
+// gameName finds a video game, or footage of one, in a title or a tag. Only
+// words that mean nothing else: "warzone" or "xbox" also fit a war or a
+// business video.
+var gameName = regexp.MustCompile(`(?i)\b(?:gta(?: ?(?:[3-6]|iv|vi?|online|rp|san andreas))?|grand theft auto|game ?plays?|let'?s play|play ?through|roblox|minecraft|fortnite|forza(?: horizon)?|beamng(?:\.?drive)?|assetto corsa|gran turismo|need for speed|nfs|euro truck simulator|car parking multiplayer|car simulator|call of duty|pubg|red dead redemption|rdr2|cyberpunk 2077|elden ring|skyrim|the sims [1-5]|flight simulator|hoi4|hearts of iron)\b`)
+
+// gameTopic finds a topic that asks for video games.
+var gameTopic = regexp.MustCompile(`(?i)\b(?:video ?games?|games?|gaming|gamers?|esports?)\b`)
+
+// gaming reports whether at least half of a channel's recent videos are
+// about or made from video games: by YouTube's category and topics, or by a
+// game's name in the title or the tags. Those channels turn up for every
+// kind of topic (GTA 5 car videos for "car"), and none is a real one.
+func gaming(ups []youtube.Upload, vids map[string]youtube.Video) bool {
+	n := 0
+	for _, u := range ups {
+		v := vids[u.VideoID]
+		if v.Gaming || gameName.MatchString(u.Title) || slices.ContainsFunc(v.Tags, gameName.MatchString) {
+			n++
+		}
+	}
+	return n > 0 && n*2 >= len(ups)
+}
+
+// wantsGames reports whether a topic that found c is itself about video
+// games. No niche of the agency's is, so only a topic outside them can be.
+func (r Run) wantsGames(c WorkChannel) bool {
+	return slices.ContainsFunc(r.Niches, func(n Niche) bool {
+		if n.Kind != KindOther || !slices.ContainsFunc(c.FoundBy, func(f FoundBy) bool { return f.Niche == n.Label }) {
+			return false
+		}
+		t := n.Label + "\n" + strings.Join(n.Queries, "\n")
+		return gameTopic.MatchString(t) || gameName.MatchString(t)
+	})
 }

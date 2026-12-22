@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -266,6 +267,19 @@ type Video struct {
 	Seconds float64  // 0 when unknown or a live stream that hasn't ended
 	Tags    []string // the uploader's own tags
 	Lang    string   // the audio language the uploader set, such as "en-GB"
+	// Gaming: the uploader filed it under YouTube's Gaming category, or
+	// YouTube's own topics for it name a kind of video game.
+	Gaming bool
+}
+
+// gamingCategory is the id of YouTube's Gaming category.
+const gamingCategory = "20"
+
+// gameTopic reports a topicCategories link about video games, such as
+// https://en.wikipedia.org/wiki/Action-adventure_game or Video_game_culture.
+func gameTopic(link string) bool {
+	t := strings.ToLower(link[strings.LastIndexByte(link, '/')+1:])
+	return strings.Contains(t, "video_game") || strings.HasSuffix(t, "_game")
 }
 
 // Videos runs videos.list for up to 50 video ids, one unit whatever the
@@ -283,7 +297,7 @@ func (a *Adapter) Videos(ctx context.Context, ids []string) (map[string]Video, e
 	if len(valid) > MaxRecentUploads {
 		return nil, fmt.Errorf("youtube: at most %d videos per call", MaxRecentUploads)
 	}
-	v := url.Values{"part": {"contentDetails,snippet"}, "id": {strings.Join(valid, ",")}, "maxResults": {strconv.Itoa(MaxRecentUploads)}}
+	v := url.Values{"part": {"contentDetails,snippet,topicDetails"}, "id": {strings.Join(valid, ",")}, "maxResults": {strconv.Itoa(MaxRecentUploads)}}
 	body, err := a.c.Get(ctx, httpx.Call{Source: sources.YouTube, URL: a.o.BaseURL + "/videos?" + v.Encode(), BeforeNetwork: a.take(BucketUnits), Key: keySpec})
 	if err != nil {
 		return nil, err
@@ -297,7 +311,11 @@ func (a *Adapter) Videos(ctx context.Context, ids []string) (map[string]Video, e
 			Snippet struct {
 				Tags                 []string `json:"tags"`
 				DefaultAudioLanguage string   `json:"defaultAudioLanguage"`
+				CategoryID           string   `json:"categoryId"`
 			} `json:"snippet"`
+			TopicDetails struct {
+				Categories []string `json:"topicCategories"`
+			} `json:"topicDetails"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &vr); err != nil {
@@ -305,7 +323,8 @@ func (a *Adapter) Videos(ctx context.Context, ids []string) (map[string]Video, e
 	}
 	out := map[string]Video{}
 	for _, it := range vr.Items {
-		out[it.ID] = Video{Seconds: ParseISODuration(it.ContentDetails.Duration), Tags: it.Snippet.Tags, Lang: it.Snippet.DefaultAudioLanguage}
+		out[it.ID] = Video{Seconds: ParseISODuration(it.ContentDetails.Duration), Tags: it.Snippet.Tags, Lang: it.Snippet.DefaultAudioLanguage,
+			Gaming: it.Snippet.CategoryID == gamingCategory || slices.ContainsFunc(it.TopicDetails.Categories, gameTopic)}
 	}
 	return out, nil
 }

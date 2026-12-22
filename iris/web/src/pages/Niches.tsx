@@ -35,9 +35,7 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
   const [busy, setBusy] = useState(false)
   const [started, setStarted] = useState<RunStarted | null>(null)
   const on = niches.filter((n) => picked.has(n.id))
-  // A niche with one query is searched twice: 4 to 20 minute videos, and longer ones.
-  const q = on.reduce((s, n) => s + Math.max(2, (queries[n.id] ?? []).filter((x) => x.trim()).length), 0)
-  const calls = q * d.PagesPerQuery
+  const calls = (d.Searches[Math.min(on.length, d.MaxNiches)] ?? 0) * d.PagesPerQuery
 
   async function run(e: FormEvent) {
     e.preventDefault()
@@ -160,7 +158,7 @@ function NichePage({ d, reload, failed }: { d: NicheData; reload: () => Promise<
               <span className="msg">
                 {on.length
                   ? `At most ${calls} search calls${d.SearchLeft >= 0 ? ` of the ${d.SearchLeft} left today` : ''}${d.SearchLeft >= 0 && calls > d.SearchLeft ? '; the run waits for the reset at midnight Pacific and goes on by itself.' : '.'}${on.length > d.MaxNiches ? ` Tick at most ${d.MaxNiches}.` : ''}`
-                  : `Tick up to ${d.MaxNiches} niches. Each query uses ${d.PagesPerQuery} of YouTube's 100 daily search calls${d.SearchLeft >= 0 ? `; ${d.SearchLeft} are left today` : ''}.`}
+                  : `Tick up to ${d.MaxNiches} niches. One niche uses up to ${d.Searches[1] * d.PagesPerQuery} of YouTube's 100 daily search calls, and many niches at least ${2 * d.PagesPerQuery} each${d.SearchLeft >= 0 ? `; ${d.SearchLeft} are left today` : ''}.`}
               </span>
               {errors.form && (
                 <span className="msg err" role="alert">

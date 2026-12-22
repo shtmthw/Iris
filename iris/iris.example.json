@@ -43,6 +43,7 @@
     "recent_days": 90,
     "pages_per_query": 1,
     "recent_uploads": 10,
+    "watch_videos": 2,
     "min_uploads_per_month": 0,
     "reuse_within": "24h",
     "refresh_after": "600h",

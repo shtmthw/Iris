@@ -31,6 +31,7 @@ type Upload struct {
 	VideoID, Title, Description, PublishedAt string
 	Duration                                 string // ISO 8601, such as PT12M3S; "" = videos.list leaves it out
 	Lang                                     string // defaultAudioLanguage
+	Category, Topic                          string // categoryId, and one topicCategories link
 }
 
 // Hit is one search result.
@@ -234,7 +235,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			for _, ups := range s.Uploads {
 				for _, u := range ups {
 					if u.VideoID == id && u.Duration != "" {
-						items = append(items, map[string]any{"id": id, "contentDetails": map[string]any{"duration": u.Duration}, "snippet": map[string]any{"defaultAudioLanguage": u.Lang}})
+						items = append(items, map[string]any{"id": id, "contentDetails": map[string]any{"duration": u.Duration}, "snippet": map[string]any{"defaultAudioLanguage": u.Lang, "categoryId": u.Category},
+							"topicDetails": map[string]any{"topicCategories": []string{u.Topic}}})
 					}
 				}
 			}

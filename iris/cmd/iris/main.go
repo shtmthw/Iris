@@ -187,7 +187,7 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 		// and quota counter, and a daily refresh on the janitor ticker.
 		ls := leads.NewService(leads.Options{DataRoot: cfg.DataRoot, Leads: cfg.Leads, Topics: cfg.Topics,
 			YouTube: setup.LeadYouTube(&cfg, client), Quota: setup.YouTubeQuota(&cfg), Model: model, MaxTokens: cfg.LLM.MaxTokens,
-			LLMAvailable: p.Available, LLMCooling: p.LLMCoolingUntil, Log: log})
+			Watcher: setup.LeadWatcher(&cfg, reg, log), LLMAvailable: p.Available, LLMCooling: p.LLMCoolingUntil, Log: log})
 		if err := ls.Start(); err != nil {
 			return err
 		}

@@ -20,17 +20,16 @@ import (
 )
 
 // The verdict over every combination of answers, against the rule written
-// out again: reject on any required NO, match only with every required YES,
-// a style YES and at most one style NO, else unsure.
+// out again: reject on any NO, match only with every YES, else unsure.
 func TestVerdictEveryCombination(t *testing.T) {
 	as := []Answer{Yes, No, Unknown}
 	n := 0
-	for i := range 6561 { // 3^8
-		var v [8]Answer
-		for k, x := 0, i; k < 8; k, x = k+1, x/3 {
+	for i := range 243 { // 3^5
+		var v [5]Answer
+		for k, x := 0, i; k < 5; k, x = k+1, x/3 {
 			v[k] = as[x%3]
 		}
-		c := Checks{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]}
+		c := Checks{v[0], v[1], v[2], v[3], v[4]}
 		count := func(s []Answer, a Answer) (n int) {
 			for _, x := range s {
 				if x == a {
@@ -40,9 +39,9 @@ func TestVerdictEveryCombination(t *testing.T) {
 			return
 		}
 		want := VerdictUnsure
-		if count(v[:5], No) > 0 {
+		if count(v[:], No) > 0 {
 			want = VerdictReject
-		} else if count(v[:5], Yes) == 5 && count(v[5:], Yes) >= 1 && count(v[5:], No) < 2 {
+		} else if count(v[:], Yes) == 5 {
 			want = VerdictMatch
 		}
 		got, un := c.Verdict("Food", 0, []string{"Food"})
@@ -66,7 +65,7 @@ func TestVerdictEveryCombination(t *testing.T) {
 		}
 		n++
 	}
-	if n != 6561 {
+	if n != 243 {
 		t.Fatal(n)
 	}
 }
@@ -108,7 +107,7 @@ func TestSchemasNameTheKinds(t *testing.T) {
 	// Search any's queries survive the cleaning every run's queries get.
 	s := newEnv(t, t.TempDir(), world(t), nil).svc
 	ns, ferrs := s.CleanNiches(AnyNiches())
-	if ferrs != nil || !reflect.DeepEqual(ns, AnyNiches()) || AnyQueries() != 14 {
+	if ferrs != nil || !reflect.DeepEqual(ns, AnyNiches()) || AnyQueries() != 21 {
 		t.Fatalf("%v %+v", ferrs, ns)
 	}
 }
@@ -151,7 +150,7 @@ func TestValidateNicheCheck(t *testing.T) {
 }
 
 func filterAnswer(cid, niche, faceless string, fit any, reason string) string {
-	return fmt.Sprintf(`{"cid":%q,"niche":%q,"faceless":%q,"voiceover":"YES","scripted":"YES","edited_visuals":"YES","hook":"YES","segments":"YES","on_screen_text":"UNKNOWN","fit":%v,"style":"narrated docs","reason":%q}`, cid, niche, faceless, fit, reason)
+	return fmt.Sprintf(`{"cid":%q,"niche":%q,"faceless":%q,"voiceover":"YES","scripted":"YES","edited_visuals":"YES","fit":%v,"style":"narrated docs","reason":%q}`, cid, niche, faceless, fit, reason)
 }
 
 func TestValidateFilter(t *testing.T) {
@@ -164,7 +163,7 @@ func TestValidateFilter(t *testing.T) {
 	ok := filterAnswer("c1", "Food", "YES", 80, "x")
 	for _, bad := range []string{``, wrap(), wrap(ok, ok), wrap(filterAnswer("c9", "Food", "YES", 80, "x")), wrap(filterAnswer("c1", "Tech", "YES", 80, "x")),
 		wrap(filterAnswer("c1", "Food", "MAYBE", 80, "x")), wrap(filterAnswer("c1", "Food", "", 80, "x")), wrap(filterAnswer("c1", "Food", "YES", 101, "x")),
-		wrap(strings.Replace(ok, `"fit":80,`, "", 1)), wrap(strings.Replace(ok, `"hook":"YES",`, "", 1)), wrap(strings.Replace(ok, `"fit"`, `"keep":true,"fit"`, 1))} {
+		wrap(strings.Replace(ok, `"fit":80,`, "", 1)), wrap(strings.Replace(ok, `"scripted":"YES",`, "", 1)), wrap(strings.Replace(ok, `"fit"`, `"keep":true,"fit"`, 1))} {
 		if _, _, err := ValidateFilter(bad, 1, "n"); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
@@ -271,7 +270,7 @@ func TestFilteredRun(t *testing.T) {
 	if c := yt.Calls(); c["videos"] != 5 || len(yt.ForbiddenCalls()) != 0 {
 		t.Fatal(c, yt.ForbiddenCalls())
 	}
-	if e.q.Remaining("units") != 10000-1-5-5 || yt.Calls()["search"] != 2 {
+	if e.q.Remaining("units") != 10000-1-5-5 || yt.Calls()["search"] != 6 {
 		t.Fatal("video lengths count against the shared quota", e.q.Remaining("units"))
 	}
 	for _, c := range e.m.Calls() {
@@ -519,13 +518,13 @@ func TestAnyChannelCap(t *testing.T) {
 		}
 		return out
 	}
-	if r.State != Done || r.Counts.Channels != 9 || r.Counts.New != 9 || r.Pending != 17 || yt.Calls()["search"] != 14 || yt.Calls()["playlistItems"] != 9 {
+	if r.State != Done || r.Counts.Channels != 9 || r.Counts.New != 9 || r.Pending != 17 || yt.Calls()["search"] != 21 || yt.Calls()["playlistItems"] != 9 {
 		t.Fatalf("%+v %v", r, yt.Calls())
 	}
 	if k := perKind(1); k["Car and vehicle"] != 4 || k["Nature"] != 3 || k["Food"] != 2 {
 		t.Fatalf("shared over the niches: %v", k)
 	}
-	for i, want := range []struct{ channels, pending, search int }{{18, 8, 14}, {26, 0, 14}, {29, 0, 15}} {
+	for i, want := range []struct{ channels, pending, search int }{{18, 8, 21}, {26, 0, 21}, {29, 0, 22}} {
 		if _, err := e.svc.SearchMore(id); err != nil {
 			t.Fatal(i, err)
 		}
@@ -547,7 +546,7 @@ func TestAnyChannelCap(t *testing.T) {
 	}
 	// Under the cap nothing waits.
 	id, _, _ = e.svc.StartAny(DefaultAnyChannels)
-	if r := e.wait(id); r.MaxChannels != 30 || r.Pending != 0 || r.Counts.Channels != 26 {
+	if r := e.wait(id); r.MaxChannels != 150 || r.Pending != 0 || r.Counts.Channels != 26 {
 		t.Fatalf("%+v", r)
 	}
 }

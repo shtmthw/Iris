@@ -52,9 +52,9 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
     <InView as="article" className="lc" delay={Math.min(i, 8) * 0.04}>
       <div className="lc-top">
         {r.Scored ? (
-          <p className="lc-fit" title="How well the channel fits the niche, 0 to 100">
+          <p className="lc-fit" title="How clearly the channel is about the topic, 0 to 100">
             <b>{r.fit}</b>
-            <small>fit</small>
+            <small>topic</small>
           </p>
         ) : (
           <p className="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it.">
@@ -85,7 +85,7 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
       {r.verdict && (
         <p className={'lc-verdict ' + r.verdict}>
           <b>{r.verdict === 'match' ? 'Match' : 'Unsure'}</b> {r.kind}
-          {(r.unconfirmed?.length ?? 0) > 0 && ` · check: ${r.unconfirmed!.join(', ')}`}
+          {(r.unconfirmed?.length ?? 0) > 0 ? ` · check: ${r.unconfirmed!.join(', ')}` : r.watched ? ` · nobody on camera in ${r.watched} watched ${r.watched === 1 ? 'video' : 'videos'}` : ''}
         </p>
       )}
       {mail ? (
@@ -125,6 +125,20 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
         )}
       </div>
     </InView>
+  )
+}
+
+/** confirmed channels passed every check; the others are listed after them. */
+const confirmed = (r: LeadRow) => r.Scored && r.verdict !== 'unsure'
+
+function Cards({ rows, onAll }: { rows: LeadRow[]; onAll: (r: LeadRow) => void }) {
+  if (!rows.length) return null
+  return (
+    <div className="lgrid">
+      {rows.map((r, i) => (
+        <LeadCard key={r.channel_id} r={r} i={i} onAll={onAll} />
+      ))}
+    </div>
   )
 }
 
@@ -199,7 +213,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
   const p = R.progress
   const detail =
     word(d, 'run', R.state) +
-    (R.state === 'searching' && p.total ? `: query ${p.done + 1} of ${p.total}` : R.state === 'qualifying' && p.total ? `: ${p.done} of ${p.total} channels read` : R.state === 'scoring' && p.total ? `: ${p.done} of ${p.total} channels scored` : '') +
+    (R.state === 'searching' && p.total ? `: query ${p.done + 1} of ${p.total}` : R.state === 'qualifying' && p.total ? `: ${p.done} of ${p.total} channels read` : R.state === 'scoring' && p.total ? `: ${p.done} of ${p.total} channels scored` : R.state === 'watching' && p.total ? `: ${p.done} of ${p.total} channels watched` : '') +
     (R.message ? ` · ${R.message}` : '')
   const batches = (d.Batches ?? []).map((b) => ({ ...b, rows: (b.Rows ?? []).filter((r) => !filter || r.Class === filter) })).filter((b) => b.rows.length)
   const cls = d.Classes ?? {}
@@ -299,11 +313,13 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
                   Search {b.N} <span className="muted">· {b.rows.length} more {b.rows.length === 1 ? 'channel' : 'channels'}</span>
                 </h3>
               )}
-              <div className="lgrid">
-                {b.rows.map((r, i) => (
-                  <LeadCard key={r.channel_id} r={r} i={i} onAll={setAll} />
-                ))}
-              </div>
+              <Cards rows={b.rows.filter(confirmed)} onAll={setAll} />
+              {b.rows.some((r) => !confirmed(r)) && (
+                <h3 className="batchhead">
+                  Not confirmed <span className="muted">· {b.rows.filter((r) => !confirmed(r)).length} to check by hand</span>
+                </h3>
+              )}
+              <Cards rows={b.rows.filter((r) => !confirmed(r))} onAll={setAll} />
             </div>
           ))}
           {!(d.Batches ?? []).length && <p className="empty">{d.Terminal ? 'This run added no channels.' : 'Channels appear here when the run is done.'}</p>}
@@ -350,7 +366,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
             <table className="tbl stack counts-tbl">
               <thead>
                 <tr>
-                  {['Queries searched', 'Videos found', 'Channels found', 'New to the list', 'Left out', 'Scored', 'With email', 'Links only', 'Nothing'].map((h) => (
+                  {['Queries searched', 'Videos found', 'Channels found', 'New to the list', 'Left out', 'Scored', 'Watched', 'With email', 'Links only', 'Nothing'].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
                 </tr>
@@ -363,6 +379,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
                   <td data-label="New to the list">{R.counts.channels_new}</td>
                   <td data-label="Left out">{d.Dropped?.length ? d.Dropped.join(', ') : 0}</td>
                   <td data-label="Scored">{R.counts.scored}</td>
+                  <td data-label="Watched">{R.counts.watched ?? 0}</td>
                   <td data-label="With email">{R.counts.with_email}</td>
                   <td data-label="Links only">{R.counts.links_only}</td>
                   <td data-label="Nothing">{R.counts.nothing}</td>

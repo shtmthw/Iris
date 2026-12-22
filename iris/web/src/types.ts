@@ -374,6 +374,7 @@ export interface RunCounts {
   channels_new: number
   dropped: Record<string, number> | null
   scored: number
+  watched?: number
   with_email: number
   links_only: number
   nothing: number
@@ -417,6 +418,8 @@ export interface LeadCommon extends Common {
   SearchLeft: number
   MaxNiches: number
   MinFit: number
+  /** Searches[n] is how many searches a page of a run with n niches takes. */
+  Searches: number[]
   LLMOK: boolean
   LLMWhy: string
 }
@@ -428,7 +431,6 @@ export interface LeadsData extends LeadCommon {
   Files: NicheFileStatus[] | null
   Kinds: string[]
   AnyQueries: number
-  TypedQueries: number
   AnyChannels: number
   AnyChannelsMax: number
   Accept: string
@@ -452,6 +454,7 @@ export interface LeadRow {
   style: string
   kind?: string
   verdict?: string
+  watched?: number
   unconfirmed?: string[]
   emails: { address: string; type: string }[] | null
   URL: string

@@ -16,6 +16,8 @@ STEP 2. niche: the one niche most uploads are about, or "none".
 about a film is Movie and web series, about a company Business breakdown, about a fallen empire
 Geopolitics, about a real crime Storytelling. "It tells stories" is not enough for Storytelling if
 the real topic is something else, such as self-help, tech, video games, exams or crypto.
+Videos made from or about video games are "none" whatever they show: cars in GTA, Forza or a
+simulator, wars in a strategy game and stories in Minecraft or Roblox belong to no niche.
 
 STEP 3. Answer each check YES, NO or UNKNOWN.
 - faceless: nobody talks to the camera in most videos.
@@ -33,18 +35,16 @@ STEP 3. Answer each check YES, NO or UNKNOWN.
   faceless YES and wherever the text mentions narration, a script or a voice. NO for music-only,
   text-only, podcast, interview, gameplay, raw footage and clips of other people talking.
 - scripted: planned narration that explains a topic or tells a story with facts, names, dates or
-  numbers. NO for chat, reactions, streams, vlogs and unedited talk.
+  numbers. Countdowns, numbered points and "chapters" are evidence. NO for chat, reactions, streams,
+  vlogs and unedited talk.
 - edited_visuals: pictures change to match the narration: clips, photos, archive or film footage,
   screenshots, graphics, illustrations or AI images. NO for one still image or one uncut recording.
-- hook: titles or descriptions open with a surprising fact, a question, a mystery or a
-  contradiction.
-- segments: countdowns, numbered points or chapters. Numbers in titles and "chapters" are evidence.
-- on_screen_text: the text says that words, numbers, maps or graphics are shown.
 Answer UNKNOWN only when neither the format nor the text decides it. If your style names a host, a
 podcast, a course or a newsroom, faceless is NO.
 
 STEP 4. fit: an integer from 0 to 100, how clearly the recent uploads are about the topic searched
-for. 0 = unrelated, 50 = partly or sometimes, 90 or more = clearly and consistently.
+for. 0 = unrelated, 50 = partly or sometimes, 90 or more = clearly and consistently. A video game
+that shows the topic is unrelated to it, unless the topic itself is a video game.
 
 Do not judge subscriber count, views, language or video quality. Do not say whether to keep the
 channel; only answer the fields.

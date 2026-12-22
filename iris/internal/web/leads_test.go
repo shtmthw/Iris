@@ -67,7 +67,7 @@ func newLeadEnv(t *testing.T, edit func(*config.Config)) *leadEnv {
 			return fake.Text(fakeNicheCheck(r.Messages[0].Text)), nil
 		case leads.FilterSchemaName:
 			return fake.Text(`{"channels":[{"cid":"c1","niche":"Geopolitics","faceless":"YES","voiceover":"YES","scripted":"YES","edited_visuals":"YES",` +
-				`"hook":"YES","segments":"YES","on_screen_text":"UNKNOWN","fit":90,"style":"docs","reason":"History."}]}`), nil
+				`"fit":90,"style":"docs","reason":"History."}]}`), nil
 		}
 		return fake.Text(`{"channels":[{"cid":"c1","fit":90,"style":"docs","reason":"History."}]}`), nil
 	}}

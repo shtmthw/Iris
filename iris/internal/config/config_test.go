@@ -308,3 +308,38 @@ func TestFallbackConfig(t *testing.T) {
 		t.Fatal(w, err)
 	}
 }
+
+// Only Google's API watches videos, through the backend or the fallback
+// that points at it.
+func TestLeadWatch(t *testing.T) {
+	const google = "https://generativelanguage.googleapis.com/v1beta/openai"
+	c := Default()
+	c.Leads.Enabled = true
+	c.LLM.Backend, c.LLM.BaseURL, c.LLM.ScoreModel, c.LLM.LeadModel = "openai", google, "gemini-a", ""
+	if base, m, ok := c.LeadWatch(); !ok || m != "gemini-a" || base != "https://generativelanguage.googleapis.com/v1beta" {
+		t.Fatal(base, m, ok)
+	}
+	c.LLM.LeadModel = "gemini-b"
+	if _, m, _ := c.LeadWatch(); m != "gemini-b" {
+		t.Fatal(m)
+	}
+	c.Leads.WatchVideos = 0
+	if _, _, ok := c.LeadWatch(); ok {
+		t.Fatal("0 turns it off")
+	}
+	c.Leads.WatchVideos, c.LLM.BaseURL = 2, ""
+	if _, _, ok := c.LeadWatch(); ok {
+		t.Fatal("OpenAI itself can't watch YouTube")
+	}
+	c.LLM.Backend, c.LLM.Fallback = "openrouter", &LLMFallback{Backend: "openai", BaseURL: google, ScoreModel: "gemini-c"}
+	if _, m, ok := c.LeadWatch(); !ok || m != "gemini-c" {
+		t.Fatal(m, ok)
+	}
+	h, err := Load("../../iris.hosted.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, m, ok := h.LeadWatch(); !ok || m == "" {
+		t.Fatal("the hosted server must be able to watch")
+	}
+}

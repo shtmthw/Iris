@@ -19,6 +19,7 @@ Examples:
 - "how costco makes money": Business breakdown
 - "breaking bad explained": Movie and web series
 - "Plane": none (aircraft are not road vehicles)
+- "gta 5 cars", "minecraft stories": none (video games are in no niche)
 - "crypto trading", "gym workouts", "python tutorial", "history of mathematics": none
 
 Answer for every topic in the list exactly once, with its id.
