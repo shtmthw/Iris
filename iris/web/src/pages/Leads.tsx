@@ -208,7 +208,7 @@ function StartForm({ d }: { d: LeadsData }) {
         <>
           {mode === 'any' ? (
             <div>
-              <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches, watches parts of each channel’s videos and keeps the faceless ones that make your kind of video.</p>
+              <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches, watches a few seconds of each channel and keeps the faceless ones that make your kind of video.</p>
               <p className="hint">{d.Kinds.join(' · ')}</p>
               <div className="field" style={{ marginTop: 18 }}>
                 <span className="label">

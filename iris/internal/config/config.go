@@ -153,7 +153,7 @@ type Leads struct {
 	PagesPerQuery      int      `json:"pages_per_query"`       // 1 to 3 [DEFAULT 1]
 	Language           string   `json:"language"`              // two letters; the niche filter leaves channels in other languages out; "" keeps every language [DEFAULT "en"]
 	RecentUploads      int      `json:"recent_uploads"`        // 1 to 50 [DEFAULT 10]
-	WatchVideos        int      `json:"watch_videos"`          // 0 to 3 videos of each channel a Gemini model watches for someone on camera; 0 = judge by text only [DEFAULT 2]
+	WatchVideos        int      `json:"watch_videos"`          // 0 to 3 videos of each channel a Gemini model watches for someone on camera; 0 = judge by text only [DEFAULT 1]
 	MinUploadsPerMonth float64  `json:"min_uploads_per_month"` // [DEFAULT 0: nothing dropped]
 	ReuseWithin        Duration `json:"reuse_within"`          // [DEFAULT 24h]
 	RefreshAfter       Duration `json:"refresh_after"`         // under 30 days [DEFAULT 600h]
@@ -363,7 +363,7 @@ func Default() Config {
 		Topics: Topics{Enabled: true, MaxConcurrent: 1, MaxUploadBytes: 10 << 20, MaxTextRunes: 400_000, MaxSegments: 4000,
 			ChunkRunes: 60_000, MaxPerChunk: 40, MaxTopics: 50, MinImportance: 1, MaxBatchSearch: 10, MergeSimilar: true,
 			Formats: append([]string(nil), TopicFormats...)},
-		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, Language: "en", RecentUploads: 10, WatchVideos: 2, ReuseWithin: Duration(24 * time.Hour),
+		Leads: Leads{MaxConcurrent: 1, RecentDays: 90, PagesPerQuery: 1, Language: "en", RecentUploads: 10, WatchVideos: 1, ReuseWithin: Duration(24 * time.Hour),
 			RefreshAfter: Duration(600 * time.Hour), MaxNichesPerRun: 30, MaxNichesPerChunk: 30, MaxNiches: 60,
 			ScoreBatchSize: 10, ScoreConcurrency: 2, MinFitShown: 50, MaxEmails: 5, MaxLinks: 10},
 		LLM: LLM{Backend: "openrouter", ScoreEffort: "low", SteerEffort: "medium", TopicEffort: "medium", NicheEffort: "medium", MaxTokens: 16000,

@@ -55,7 +55,7 @@
     "pages_per_query": 1,
     "language": "en",
     "recent_uploads": 10,
-    "watch_videos": 2,
+    "watch_videos": 1,
     "min_uploads_per_month": 0,
     "reuse_within": "24h",
     "refresh_after": "600h",

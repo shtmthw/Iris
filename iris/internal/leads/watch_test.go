@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shtmthw/Iris/iris/internal/config"
 	"github.com/shtmthw/Iris/iris/internal/llm"
 	"github.com/shtmthw/Iris/iris/internal/llm/fake"
 	"github.com/shtmthw/Iris/iris/internal/sources/youtube"
@@ -130,7 +131,7 @@ func TestWatchRejectsHosts(t *testing.T) {
 		t.Fatal("one call for each channel", w.count())
 	}
 	for _, c := range w.calls {
-		if len(c.Clips) != 6 || c.Clips[0].Label != "v1" || c.Clips[3].Label != "v2" || c.Clips[0].Start != 12 || c.Clips[0].End != 27 || c.Clips[1].Start != 240 || c.Clips[2].Start != 450 {
+		if len(c.Clips) != 2 || c.Clips[0].Label != "v1" || c.Clips[1].Label != "v2" || c.Clips[0].Start != 297 || c.Clips[0].End != 302 || c.Clips[1].Start != 327 || c.Clips[1].End != 332 {
 			t.Fatalf("%+v", c.Clips)
 		}
 	}
@@ -360,6 +361,15 @@ func TestWatchVideosPicked(t *testing.T) {
 	}
 }
 
+// Exactly five seconds are watched, around the middle, whatever the length.
+func TestClips(t *testing.T) {
+	for secs, from := range map[float64]int{480: 237, 600.4: 297, 3601: 1798, 181: 88, 5: 0, 3: 0} {
+		if c := clips([]WatchVideo{{"a", secs}})[0]; c.Start != from || c.End-c.Start != 5 {
+			t.Errorf("%v s: %+v", secs, c)
+		}
+	}
+}
+
 func TestSeen(t *testing.T) {
 	ok := look{No, Yes, Yes, No}
 	host, dim := ok, ok
@@ -379,9 +389,10 @@ func TestSeen(t *testing.T) {
 		}
 	}
 	c := Checks{Faceless: No, Voiceover: Yes, Scripted: Unknown}
-	Seen{Faceless: Unknown, Voiceover: Unknown, EditedVisuals: No}.apply(&c)
-	if (c != Checks{Faceless: Unknown, Voiceover: Yes, Scripted: Unknown, EditedVisuals: No}) {
-		t.Fatalf("%+v", c)
+	c.EditedVisuals = Yes
+	Seen{Faceless: Unknown, Voiceover: No, EditedVisuals: No}.apply(&c)
+	if (c != Checks{Faceless: Unknown, Voiceover: Yes, Scripted: Unknown, EditedVisuals: Yes}) {
+		t.Fatalf("a few seconds without a voice or a cut take nothing back: %+v", c)
 	}
 	// Clips with a voice over them and no face: nothing else is asked of
 	// the videos. Text that says the talk is unscripted still counts.
@@ -433,11 +444,32 @@ func (f watchFunc) Watch(context.Context, llm.WatchRequest) (llm.Response, error
 }
 
 func TestWatchPromptGolden(t *testing.T) {
-	s, err := WatchSystem()
-	if err != nil {
-		t.Fatal(err)
+	golden(t, "watch_system.golden", WatchSystem)
+}
+
+// By default one clip of one video is watched for each channel, and a video
+// that can't be opened is replaced by the next one, not tried twice.
+func TestWatchOneVideo(t *testing.T) {
+	yt, ids := watchWorld(t, "corolla", "Clean", "Host", "Shut")
+	w := &fakeWatcher{host: map[string]bool{vid("Host", 0): true}, closed: map[string]bool{vid("Shut", 0): true, vid("Shut", 1): true}}
+	e := newEnv(t, t.TempDir(), yt, func(o *Options) {
+		o.Leads.WatchVideos, o.Leads.PagesPerQuery, o.Watcher = config.Default().Leads.WatchVideos, 1, w
+	})
+	e.m.Func = passAll
+	r := e.wait(e.start(e.check("corolla")...))
+	for _, title := range []string{"Clean", "Shut"} {
+		if l, _ := e.svc.Store().Get(ids[title]); l.Verdict != VerdictMatch || l.Watched != 1 {
+			t.Fatalf("%s: %+v", title, l)
+		}
 	}
-	golden(t, "watch_system.golden", s)
+	if r.Counts.New != 2 || r.Counts.Dropped[DropOnCamera] != 1 || w.count() != 1+1+3 {
+		t.Fatalf("%+v, %d calls", r.Counts, w.count())
+	}
+	for _, c := range w.calls {
+		if len(c.Clips) != 1 || c.Clips[0].End-c.Clips[0].Start != 5 {
+			t.Fatalf("%+v", c.Clips)
+		}
+	}
 }
 
 // The other reported bug: "car" lists GTA channels. They are left out of

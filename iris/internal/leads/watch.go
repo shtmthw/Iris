@@ -26,7 +26,9 @@ import (
 )
 
 const (
-	clipSeconds = 15
+	// clipSeconds is how much of a video is watched, from its middle (Matt,
+	// 2026-12-23).
+	clipSeconds = 5
 	// spareVideos are tried when a video can't be opened.
 	spareVideos      = 3
 	watchConcurrency = 4
@@ -37,10 +39,6 @@ const (
 	// be watched, such as a model that takes none.
 	maxWatchFailures = 6
 )
-
-// clipStarts are where a video's clips begin, as parts of its length: the
-// opening, where a host says hello, and two later stretches.
-var clipStarts = []float64{0.02, 0.4, 0.75}
 
 // WatchVideo is a recent upload that can be watched.
 type WatchVideo struct {
@@ -70,14 +68,13 @@ func watchVideos(vs []WatchVideo, want int) []WatchVideo {
 	return long
 }
 
-// clips are the stretches of the videos to watch, labelled v1, v2, ...
+// clips are the stretches of the videos to watch, one from the middle of
+// each, labelled v1, v2, ...
 func clips(vs []WatchVideo) []llm.Clip {
-	var out []llm.Clip
+	out := make([]llm.Clip, len(vs))
 	for i, v := range vs {
-		for _, at := range clipStarts {
-			from := int(at * v.Seconds)
-			out = append(out, llm.Clip{VideoID: v.ID, Label: videoLabel(i), Start: from, End: min(from+clipSeconds, int(v.Seconds))})
-		}
+		from := max(0, (int(v.Seconds)-clipSeconds)/2)
+		out[i] = llm.Clip{VideoID: v.ID, Label: videoLabel(i), Start: from, End: from + clipSeconds}
 	}
 	return out
 }
@@ -143,32 +140,38 @@ func seen(ls []look, at time.Time) Seen {
 	return s
 }
 
-// apply puts what was seen in place of what the text suggested. Whether
-// someone is on camera is only ever taken from the videos.
+// apply adds what was seen to what the text suggested. Whether someone is
+// on camera is only ever taken from the videos. A narrator or edited
+// pictures count when they are there, but not being there says nothing: a few
+// seconds can fall on a pause, a film's own dialogue or one long shot.
 func (s Seen) apply(c *Checks) {
 	c.Faceless = s.Faceless
-	if s.EditedVisuals != Unknown {
-		c.EditedVisuals = s.EditedVisuals
+	if s.EditedVisuals == Yes {
+		c.EditedVisuals = Yes
 	}
-	if s.Voiceover != Unknown {
-		c.Voiceover = s.Voiceover
-	}
-	if s.Voiceover == Yes && c.Scripted == Unknown {
-		c.Scripted = Yes // a narrator explaining over the pictures
+	if s.Voiceover == Yes {
+		c.Voiceover = Yes
+		if c.Scripted == Unknown {
+			c.Scripted = Yes // a narrator explaining over the pictures
+		}
 	}
 }
 
 var (
-	watchSystemTmpl = mustTmpl("watch_system.txt")
+	// WatchSystem is the system prompt for watching. Unlike the other
+	// prompts it doesn't repeat the schema: only Gemini watches, and it
+	// takes the schema as a field of the request.
+	WatchSystem = mustText("watch_system.txt")
 	// WatchSchema is the output schema for watching.
 	WatchSchema = mustSchema("watch_schema.json")
 )
 
-// WatchSystem renders the system prompt for watching.
-func WatchSystem() (string, error) {
-	var b strings.Builder
-	err := watchSystemTmpl.Execute(&b, map[string]any{"SchemaJSON": string(WatchSchema)})
-	return b.String(), err
+func mustText(name string) string {
+	b, err := promptFS.ReadFile("prompts/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
 
 // validateWatch decodes the answer for n videos: each label exactly once,
@@ -217,12 +220,9 @@ func validateWatch(text string, n int) ([]look, error) {
 // watchOnce shows the videos in one call, once more when the answer is
 // unusable.
 func (s *Service) watchOnce(ctx context.Context, vs []WatchVideo) ([]look, error) {
-	sys, err := WatchSystem()
-	if err != nil {
-		return nil, err
-	}
-	req := llm.WatchRequest{System: sys, Clips: clips(vs), JSONSchema: WatchSchema, MaxTokens: s.o.MaxTokens,
+	req := llm.WatchRequest{System: WatchSystem, Clips: clips(vs), JSONSchema: WatchSchema, MaxTokens: s.o.MaxTokens,
 		Text: fmt.Sprintf("Judge the %d %s above.", len(vs), plural(len(vs), "video", "videos"))}
+	var err error
 	for range 2 {
 		var resp llm.Response
 		if resp, err = s.o.Watcher.Watch(ctx, req); err != nil {
@@ -248,8 +248,12 @@ func refused(err error) bool {
 // can't be opened refuses the whole call. A host in the first one watched
 // is answer enough.
 func (s *Service) watchChannel(ctx context.Context, vs []WatchVideo, want int) (Seen, error) {
-	ls, err := s.watchOnce(ctx, vs[:min(want, len(vs))])
+	first := min(want, len(vs))
+	ls, err := s.watchOnce(ctx, vs[:first])
 	if refused(err) && len(vs) > 1 {
+		if first == 1 {
+			vs = vs[1:] // that one was tried alone already
+		}
 		for _, v := range vs {
 			var one []look
 			var oerr error

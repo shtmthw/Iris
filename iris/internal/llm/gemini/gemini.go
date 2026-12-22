@@ -26,9 +26,9 @@ import (
 const (
 	// Host serves both the native and the OpenAI-format API.
 	Host = "generativelanguage.googleapis.com"
-	// fps is how many frames a second of a clip the model sees: enough to
-	// see who is on screen at a quarter of the default's tokens and more.
-	fps = 0.5
+	// fps is how many frames a second of a clip the model sees. Clips are a
+	// few seconds long, so they need the API's default.
+	fps = 1
 
 	defaultTimeout = 120 * time.Second
 	maxRetries     = 2 // of a 408, a 5xx or a network failure

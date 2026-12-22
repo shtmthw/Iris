@@ -74,7 +74,7 @@ func TestWatchRequest(t *testing.T) {
 		t.Fatalf("%+v %v %d %d", r, err, in, out)
 	}
 	want := `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"user","parts":[{"text":"Video v1, from 1:05 to 1:20:"},` +
-		`{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"videoMetadata":{"startOffset":"65s","endOffset":"80s","fps":0.5}},{"text":"Judge them."}]}],` +
+		`{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"videoMetadata":{"startOffset":"65s","endOffset":"80s","fps":1}},{"text":"Judge them."}]}],` +
 		`"generationConfig":{"responseMimeType":"application/json","responseJsonSchema":{"type":"object"},"maxOutputTokens":900,"mediaResolution":"MEDIA_RESOLUTION_LOW"}}`
 	if g := s.calls[0]; g.body != want || g.path != "POST /v1beta/models/gemini-3.5-flash-lite:generateContent" || g.key != "key-one-0123456789" {
 		t.Fatalf("%s\n%s", g.path, g.body)
