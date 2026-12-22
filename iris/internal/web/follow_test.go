@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -52,6 +53,21 @@ func TestFollowUp(t *testing.T) {
 	if strings.Contains(page[:strings.Index(page, "</head>")], "@cars") {
 		t.Fatal("no email in the title")
 	}
+	// One address has its own mail button and no Mail all. No address stands
+	// in a link of the page: a draft's address is made on the click (LEADA.md A3).
+	if strings.Count(emails, `class="ib mail"`) != 2 || strings.Contains(emails, `class="chip mailall"`) || strings.Contains(links, `class="ib mail"`) {
+		t.Fatal("mail buttons", emails)
+	}
+	for _, m := range regexp.MustCompile(`(?:href|src|action)="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+		if strings.Contains(m[1], "@") || strings.Contains(m[1], "%40") || strings.HasPrefix(m[1], "mailto:") {
+			t.Fatal("email in a link", m[1])
+		}
+	}
+	e.follow(true, moreCh, "two@cars.test")
+	if b := do(e.h, "GET", "/follow-up", nil).Body.String(); strings.Count(b, `class="chip mailall" aria-label="Mail all Car and vehicle"`) != 1 {
+		t.Fatal("a niche with two emails has Mail all")
+	}
+	e.follow(false, moreCh, "two@cars.test")
 	// The run's page shows what is saved, and every page has the tab.
 	run := do(e.h, "GET", "/leads/runs/"+id, nil).Body.String()
 	if strings.Count(run, `aria-pressed="true" aria-label="Save this email`) < 2 || !strings.Contains(run, `data-v="two@cars.test" aria-pressed="false"`) {

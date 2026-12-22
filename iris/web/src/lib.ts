@@ -291,3 +291,26 @@ export function useArmed(ms = 5000): [boolean, () => boolean, () => void] {
 export function setTitle(t: string) {
   document.title = t ? `${t} · Iris` : 'Iris'
 }
+
+// ---- mail ----
+
+/** MailApp is where a Mail button opens a draft. */
+export type MailApp = 'gmail' | 'app'
+
+/** mailBatch is how many addresses one draft takes: longer addresses are cut by some browsers and mail apps. */
+export const mailBatch = 40
+
+/**
+ * openDraft opens a new email in the viewer's own mail. Several addresses go
+ * in BCC, so nobody sees the others. Iris sends nothing, and no page of it
+ * holds an address in a link: the draft's address is made on the click.
+ */
+export function openDraft(app: MailApp, to: string[]) {
+  const list = to.map(encodeURIComponent).join(',')
+  const field = to.length > 1 ? 'bcc' : 'to'
+  if (app === 'gmail') window.open(`https://mail.google.com/mail/?view=cm&fs=1&${field}=${list}`, '_blank', 'noopener,noreferrer')
+  else {
+    const plain = list.replaceAll('%40', '@') // some mail apps don't decode it
+    location.href = to.length > 1 ? `mailto:?bcc=${plain}` : `mailto:${plain}`
+  }
+}

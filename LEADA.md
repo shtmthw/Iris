@@ -34,7 +34,7 @@ Replace the second paragraph of `LEADS.md` 2 with:
 
 Replace the "Email addresses" and "Serving off localhost" bullets with:
 
-> - **Email addresses** are personal data. They live only in `leads.json` (0600), appear only on the Leads pages and in `GET /api/leads`, and MUST NOT be put in a page `<title>`, a URL, a query string, a redirect or a log line.
+> - **Email addresses** are personal data. They live only in `leads.json` (0600), appear only on the Leads pages and in `GET /api/leads`, and MUST NOT be put in a page `<title>`, a URL, a query string, a redirect or a log line. Since 2026-12-23 (Matt) a Mail button on Follow up opens a draft in the person's own mail, whose address holds the emails; it is made on the click and never stands in a page.
 > - **Serving:** local installs bind loopback only. The hosted server is public with no credentials, by Matt's decision (`HOSTING.md` 0 and 0.1). Its safeguards are in `HOSTING.md` 2.
 
 **Code impact:** make sure no route takes an email address in its path or query. `POST /api/leads/{channel_id}/emails` already takes it in the JSON body, so keep it there. The lead page's `<title>` is the channel title only.

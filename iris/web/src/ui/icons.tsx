@@ -49,6 +49,12 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M15.5 8.5V5.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" />
     </>
   ),
+  mail: (
+    <>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />
+      <path d="m4.5 7.5 7.5 6 7.5-6" />
+    </>
+  ),
   link: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
   upload: <path d="M12 15V4M7 8.5l5-5 5 5M4.5 20h15" />,
   doc: (

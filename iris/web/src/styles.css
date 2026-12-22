@@ -2607,39 +2607,118 @@ ol.rows > li.rowlink:hover {
 .savebar .err:empty {
   display: none;
 }
-.fu-title {
-  font-size: 24px;
+.fu-sec {
+  padding-top: 40px;
 }
-.fu-title .muted,
-.fu-group h3 .muted {
+.fu-head {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+.fu-title {
+  font-size: 22px;
+}
+.fu-title .muted {
   font-weight: 400;
 }
-.fu-group {
-  margin-bottom: 30px;
-}
-.fu-group h3 {
-  margin: 0 0 10px;
-  font-size: 15px;
-}
-.fu-row {
+.fu-mail {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 0;
 }
-.fu-main {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  margin-right: auto;
+.fu-mail .tog span {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
 }
-.fu-main code {
-  font: inherit;
+.fu-card {
+  margin-bottom: 14px;
+  padding: 6px 8px 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.fu-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px 8px 12px;
+}
+.fu-top h3 {
+  margin: 0 auto 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.fu-n {
+  display: inline-block;
+  min-width: 22px;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 550;
+  text-align: center;
+}
+.fu-top .chip {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.fu-top .fu-all {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.fu-top .fu-all:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.fu-all svg {
+  width: 14px;
+  height: 14px;
+}
+.fu-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fu-card li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 18px;
+  min-height: 40px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 10px;
+  font-size: 14.5px;
+  transition: background-color 0.2s;
+}
+.fu-card li:hover {
+  background: var(--bg);
+}
+.fu-card code {
+  font: inherit;
+  font-weight: 480;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
-.fu-main .small {
-  overflow-wrap: anywhere;
+.fu-ch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.fu-ch a {
+  color: inherit;
+  text-decoration: none;
+}
+.fu-ch a:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .fu-link {
   display: flex;
@@ -2648,19 +2727,62 @@ ol.rows > li.rowlink:hover {
 }
 .fu-link b {
   flex: none;
-  font-weight: 550;
+  width: 72px;
+  font-weight: 500;
   color: var(--muted);
 }
 .fu-link a {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.fu-row .chip {
-  flex: none;
-  height: 28px;
-  padding: 0 12px;
-  font-size: 13px;
+.fu-acts {
+  display: flex;
+  gap: 2px;
 }
-.fu-row .savebtn {
+.fu-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.fu-btn:hover {
   background: var(--chip);
+  color: var(--text);
+}
+.fu-btn.go {
+  color: var(--accent);
+}
+.fu-btn.go:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.fu-btn svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 720px) {
+  .fu-head .end {
+    margin-left: 0;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .fu-card li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 7px;
+  }
+  .fu-ch {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .fu-acts {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
 }

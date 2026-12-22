@@ -15,17 +15,15 @@
 <main class="wrap" id="page">
 <p class="err" id="err" role="alert"></p>
 <section class="fu" aria-labelledby="h-emails">
-  <div class="lhead"><h2 id="h-emails">Emails <span class="muted">{{.NEmails}}</span></h2>{{if .NEmails}}<button type="button" class="chip copyall">Copy all</button>{{end}}</div>
-  {{range .Emails}}<h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>
-  <ul class="fu-list">{{range .Rows}}<li><span><code>{{.Value}}</code><small class="muted"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}} · saved {{.At.Local.Format "Jan 2, 15:04"}}</small></span>
-    <button type="button" class="chip copy" data-copy="{{.Value}}" aria-label="Copy email">Copy</button><button type="button" class="save off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this email off Follow up" title="Take it off">{{template "icon" "close"}}</button></li>{{end}}</ul>
+  <div class="lhead"><h2 id="h-emails">Emails <span class="muted">{{.NEmails}}</span></h2>{{if .NEmails}}<div class="fu-end"><label for="mail-app" class="muted">Open drafts in</label> <select id="mail-app"><option value="gmail">Gmail</option><option value="app">Mail app</option></select><button type="button" class="chip copyall">Copy all</button></div>{{end}}</div>
+  {{range .Emails}}<div class="fu-card"><div class="fu-top"><h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>{{if gt (len .Rows) 1}}<button type="button" class="chip copyall" aria-label="Copy the emails of {{.Niche}}">Copy</button><button type="button" class="chip mailall" aria-label="Mail all {{.Niche}}" title="One draft with everyone in BCC, so they don't see each other">{{template "icon" "mail"}} Mail all</button>{{end}}</div>
+  <ul>{{range .Rows}}<li><code>{{.Value}}</code><span class="ch" title="Saved {{.At.Local.Format "Jan 2, 15:04"}}"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}}</span><span class="acts"><button type="button" class="ib mail" data-to="{{.Value}}" aria-label="Mail {{.Channel}}" title="Write to this address">{{template "icon" "mail"}}</button><button type="button" class="ib copy" data-copy="{{.Value}}" aria-label="Copy email" title="Copy">{{template "icon" "copy"}}</button><button type="button" class="ib off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this email off Follow up" title="Take it off">{{template "icon" "close"}}</button></span></li>{{end}}</ul></div>
   {{else}}<p class="empty">No emails saved yet. Open a lead run and press the plus next to an email.</p>{{end}}
 </section>
 <section class="fu" aria-labelledby="h-links">
   <div class="lhead"><h2 id="h-links">Links <span class="muted">{{.NLinks}}</span></h2>{{if .NLinks}}<button type="button" class="chip copyall">Copy all</button>{{end}}</div>
-  {{range .Links}}<h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>
-  <ul class="fu-list">{{range .Rows}}<li><span><span><b>{{.Name}}</b> <a href="{{.Value}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.Value}}">{{.Text}}</a></span><small class="muted"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a> · saved {{.At.Local.Format "Jan 2, 15:04"}}</small></span>
-    <button type="button" class="chip copy" data-copy="{{.Value}}" aria-label="Copy link">Copy</button><button type="button" class="save off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this link off Follow up" title="Take it off">{{template "icon" "close"}}</button></li>{{end}}</ul>
+  {{range .Links}}<div class="fu-card"><div class="fu-top"><h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>{{if gt (len .Rows) 1}}<button type="button" class="chip copyall" aria-label="Copy the links of {{.Niche}}">Copy</button>{{end}}</div>
+  <ul>{{range .Rows}}<li><span class="ln"><b>{{.Name}}</b> <a href="{{.Value}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.Value}}">{{.Text}}</a></span><span class="ch" title="Saved {{.At.Local.Format "Jan 2, 15:04"}}"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}}</span><span class="acts"><button type="button" class="ib copy" data-copy="{{.Value}}" aria-label="Copy link" title="Copy">{{template "icon" "copy"}}</button><button type="button" class="ib off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this link off Follow up" title="Take it off">{{template "icon" "close"}}</button></span></li>{{end}}</ul></div>
   {{else}}<p class="empty">No links saved yet. Open a lead run and press the plus next to a link.</p>{{end}}
 </section>
 </main>
@@ -33,17 +31,39 @@
 <script nonce="{{.Nonce}}">
 (function(){
   async function copy(b, text){
-    const was = b.textContent;
     try { await navigator.clipboard.writeText(text); } catch (e) {
       const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
     }
-    b.textContent = 'Copied'; setTimeout(() => b.textContent = was, 1500);
+    b.classList.add('copied'); setTimeout(() => b.classList.remove('copied'), 1500);
+    if (b.classList.contains('chip')) { const was = b.dataset.was || (b.dataset.was = b.textContent); b.textContent = 'Copied'; setTimeout(() => b.textContent = was, 1500); }
   }
+  // ---- mail: a draft in the person's own mail, made on the click. Several
+  // addresses go in BCC, at most BATCH in a draft. Iris sends nothing.
+  const BATCH = 40, app = document.getElementById('mail-app');
+  try { if (app && JSON.parse(localStorage.getItem('iris.mail')) === 'app') app.value = 'app'; } catch (e) {}
+  if (app) app.addEventListener('change', () => { try { localStorage.setItem('iris.mail', JSON.stringify(app.value)); } catch (e) {} });
+  function draft(to){
+    const list = to.map(encodeURIComponent).join(','), many = to.length > 1;
+    if (app.value === 'gmail') window.open('https://mail.google.com/mail/?view=cm&fs=1&' + (many ? 'bcc=' : 'to=') + list, '_blank', 'noopener,noreferrer');
+    else { const plain = list.replaceAll('%40', '@'); location.href = many ? 'mailto:?bcc=' + plain : 'mailto:' + plain; } // some mail apps don't decode it
+  }
+  const values = el => [...new Set([...el.querySelectorAll('.ib.copy')].map(x => x.dataset.copy))];
+  document.querySelectorAll('.mailall').forEach(b => {
+    const all = values(b.closest('.fu-card'));
+    if (all.length < 2) { b.remove(); return; }
+    for (let i = 0; i < all.length; i += BATCH) {
+      const part = all.slice(i, i + BATCH), x = i ? b.cloneNode(true) : b;
+      if (all.length > BATCH) { x.lastChild.textContent = ' Mail ' + (i + 1) + '–' + (i + part.length); x.setAttribute('aria-label', b.getAttribute('aria-label').replace('all', (i + 1) + ' to ' + (i + part.length) + ' of')); }
+      x.addEventListener('click', () => draft(part));
+      if (i) b.parentNode.appendChild(x);
+    }
+  });
   document.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.classList.contains('copyall')) copy(b, [...new Set([...b.closest('.fu').querySelectorAll('.copy')].map(x => x.dataset.copy))].join('\n'));
+    if (b.classList.contains('copyall')) copy(b, values(b.closest('.fu-card') || b.closest('.fu')).join('\n'));
     else if (b.classList.contains('copy')) copy(b, b.dataset.copy);
+    else if (b.classList.contains('mail')) draft([b.dataset.to]);
     else if (b.classList.contains('off')) {
       const err = document.getElementById('err'); err.textContent = ''; b.disabled = true;
       let r = null;
