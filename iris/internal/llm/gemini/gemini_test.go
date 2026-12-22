@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +18,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/llm"
 )
 
-const good = `{"candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true},{"text":"{\"a\":"},{"text":"1}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5000,"candidatesTokenCount":60,"thoughtsTokenCount":40}}`
+const good = `{"candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true},{"text":"{\"a\":"},{"text":"1}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1500,"candidatesTokenCount":60,"thoughtsTokenCount":40}}`
 
 type call struct{ path, key, body string }
 
@@ -63,21 +65,132 @@ func quotaErr(quotaID, delay string) string {
 		quotaID + `"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"` + delay + `"}]}}`
 }
 
-// The request has exactly the fields Google's reference names.
+// The requests have exactly the fields Google's reference names. Every plan
+// covers the video from start to end.
 func TestWatchRequest(t *testing.T) {
 	c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) { return 200, good })
 	var in, out int
 	c.o.OnUsage = func(_, _ string, i, o int) { in, out = i, o }
-	r, err := c.Watch(context.Background(), llm.WatchRequest{System: "sys", Text: "Judge them.", MaxTokens: 900, JSONSchema: json.RawMessage(`{"type":"object"}`),
-		Clips: []llm.Clip{{VideoID: "dQw4w9WgXcQ", Label: "v1", Start: 65, End: 80}}})
-	if err != nil || r.Message.Text != `{"a":1}` || r.StopReason != llm.StopEnd || in != 5000 || out != 100 {
+	req := llm.WatchRequest{System: "sys", Text: "Judge it.", MaxTokens: 900, JSONSchema: json.RawMessage(`{"type":"object"}`), VideoID: "dQw4w9WgXcQ", Seconds: 600}
+	r, err := c.Watch(context.Background(), req)
+	if err != nil || r.Message.Text != `{"a":1}` || r.StopReason != llm.StopEnd || in != 1500 || out != 100 {
 		t.Fatalf("%+v %v %d %d", r, err, in, out)
 	}
-	want := `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"user","parts":[{"text":"Video v1, from 1:05 to 1:20:"},` +
-		`{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"videoMetadata":{"startOffset":"65s","endOffset":"80s","fps":1}},{"text":"Judge them."}]}],` +
+	const file = `{"fileData":{"fileUri":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},"mediaProcessing":"STATIC","videoMetadata":`
+	want := `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"user","parts":[{"text":"Moments from the start to the end of the video:"},` +
+		file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667,"contentLayers":["FRAMES"]}},{"text":"A few seconds of its sound, from the middle:"},` +
+		file + `{"startOffset":"297s","endOffset":"302s","contentLayers":["AUDIO"]}},{"text":"Judge it."}]}],` +
 		`"generationConfig":{"responseMimeType":"application/json","responseJsonSchema":{"type":"object"},"maxOutputTokens":900,"mediaResolution":"MEDIA_RESOLUTION_LOW"}}`
 	if g := s.calls[0]; g.body != want || g.path != "POST /v1beta/models/gemini-3.5-flash-lite:generateContent" || g.key != "key-one-0123456789" {
 		t.Fatalf("%s\n%s", g.path, g.body)
+	}
+	for p, want := range map[plan]string{
+		framesOnly: `[{"text":"Moments from the start to the end of the video, without sound:"},` + file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667,"contentLayers":["FRAMES"]}}]`,
+		wholeVideo: `[{"text":"Moments from the start to the end of the video, with its sound:"},` + file + `{"startOffset":"0s","endOffset":"600s","fps":0.01667}}]`,
+		seconds: `[{"text":"At 0:12:"},` + file + `{"startOffset":"12s","endOffset":"13s","fps":1}},{"text":"At 2:30:"},` + file + `{"startOffset":"150s","endOffset":"151s","fps":1}},{"text":"At 5:00:"},` +
+			file + `{"startOffset":"300s","endOffset":"301s","fps":1}},{"text":"At 7:30:"},` + file + `{"startOffset":"450s","endOffset":"451s","fps":1}},{"text":"At 9:30:"},` + file + `{"startOffset":"570s","endOffset":"571s","fps":1}}]`,
+	} {
+		if b, _ := json.Marshal(p.parts(req)); string(b) != want {
+			t.Errorf("%s:\n%s", p, b)
+		}
+	}
+	for secs := 1; secs < 40000; secs += 7 { // never fewer frames than asked, and an fps the API takes
+		f := framesOnly.parts(llm.WatchRequest{Seconds: secs})[1].VideoMetadata.FPS
+		if n := f * float64(secs); n < frames || n > frames+1 || f <= 0 || f > 24 {
+			t.Fatal(secs, f)
+		}
+	}
+}
+
+// answer is a good answer that cost in input tokens.
+func answer(in int) string { return strings.Replace(good, "1500", strconv.Itoa(in), 1) }
+
+const badArg = `{"error":{"code":400,"message":"Unsupported field content_layers.","status":"INVALID_ARGUMENT"}}`
+
+// kind tells which plan a request follows.
+func kind(body string) plan {
+	switch {
+	case strings.Contains(body, "AUDIO"):
+		return framesAndSound
+	case strings.Contains(body, "FRAMES"):
+		return framesOnly
+	case strings.Contains(body, "At 0:"):
+		return seconds
+	}
+	return wholeVideo
+}
+
+// The client finds the cheapest plan that the model takes, by itself, and
+// stays with it.
+func TestWatchPlans(t *testing.T) {
+	const sound = 19000 // a ten-minute video's whole sound
+	for name, x := range map[string]struct {
+		refuse map[plan]bool // answered 400
+		cost   map[plan]int
+		calls  []plan // by three videos
+	}{
+		"as documented":              {nil, nil, []plan{framesAndSound, framesAndSound, framesAndSound}},
+		"no contentLayers":           {map[plan]bool{framesAndSound: true, framesOnly: true}, nil, []plan{framesAndSound, seconds, seconds, seconds}},
+		"sound not clipped":          {nil, map[plan]int{framesAndSound: sound}, []plan{framesAndSound, framesOnly, framesOnly}},
+		"contentLayers ignored":      {nil, map[plan]int{framesAndSound: sound, framesOnly: sound}, []plan{framesAndSound, framesOnly, seconds}},
+		"neither":                    {map[plan]bool{framesAndSound: true, framesOnly: true}, map[plan]int{seconds: 5 * sound, wholeVideo: sound}, []plan{framesAndSound, seconds, wholeVideo, wholeVideo}},
+		"one YouTube link at a time": {map[plan]bool{framesAndSound: true, framesOnly: true, seconds: true}, nil, []plan{framesAndSound, seconds, wholeVideo, wholeVideo, wholeVideo}},
+	} {
+		var s *server
+		c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(n int, _ string) (int, string) {
+			p := kind(s.calls[n-1].body)
+			if x.refuse[p] {
+				return 400, badArg
+			}
+			return 200, answer(max(1500, x.cost[p]))
+		})
+		var moves []string
+		c.o.OnPlan = func(p, why string) { moves = append(moves, p+" "+why) }
+		for range 3 {
+			if _, err := c.Watch(context.Background(), llm.WatchRequest{VideoID: "a", Seconds: 600}); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		var got []plan
+		for _, k := range s.calls {
+			got = append(got, kind(k.body))
+		}
+		if !slices.Equal(got, x.calls) || (len(moves) == 0) != (name == "as documented") {
+			t.Errorf("%s: %v %q", name, got, moves)
+		}
+	}
+}
+
+// A video nobody can watch changes no plan, and once a plan has worked a
+// refusal is about the video: no second try.
+func TestWatchPlanKeptForClosedVideos(t *testing.T) {
+	open := false
+	c, s, _, _ := setup(t, []string{"key-one-0123456789"}, func(int, string) (int, string) {
+		if open {
+			return 200, good
+		}
+		return 400, badArg
+	})
+	see := func() error { _, err := c.Watch(context.Background(), llm.WatchRequest{Seconds: 600}); return err }
+	if err := see(); err == nil || c.current() != framesAndSound || len(s.calls) != 3 {
+		t.Fatal(err, c.current(), len(s.calls))
+	}
+	open = true
+	see()
+	open = false
+	if err := see(); err == nil || c.current() != framesAndSound || len(s.calls) != 5 {
+		t.Fatal(err, c.current(), len(s.calls))
+	}
+}
+
+// Calls under way when the plan changes don't move it on again.
+func TestWatchPlanMovesOnce(t *testing.T) {
+	c, _, _, _ := setup(t, []string{"key-one-0123456789"}, nil)
+	for range 4 {
+		c.worked(framesAndSound, 20000)
+	}
+	if c.current() != framesOnly || c.proven {
+		t.Fatal(c.current())
 	}
 }
 
@@ -156,7 +269,7 @@ func TestWatchFailures(t *testing.T) {
 		status, calls         int
 	}{
 		{"a video it can't open", `{"error":{"code":403,"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}`, llm.CodeProvider, "caller does not have", 403, 1},
-		{"bad request", `{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}`, llm.CodeProvider, "invalid argument", 400, 1},
+		{"bad request", `{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}`, llm.CodeProvider, "invalid argument", 400, 3},
 		{"overloaded", `{"error":{"code":503,"message":"The model is overloaded."}}`, llm.CodeUnavailable, "overloaded", 503, 3},
 		{"bad key", `{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","details":[{"reason":"API_KEY_INVALID"}]}}`, llm.CodeAuth, "rejected", 400, 1},
 		{"blocked", `{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`, llm.CodeProvider, "PROHIBITED_CONTENT", 200, 1},

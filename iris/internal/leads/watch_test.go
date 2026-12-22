@@ -26,7 +26,7 @@ type fakeWatcher struct {
 	host   map[string]bool // someone presents on camera
 	game   map[string]bool
 	unsure map[string]bool
-	closed map[string]bool // can't be opened: the whole call is refused
+	closed map[string]bool // can't be opened
 	fail   func(n int) error
 	calls  []llm.WatchRequest
 }
@@ -40,29 +40,20 @@ func (f *fakeWatcher) Watch(_ context.Context, r llm.WatchRequest) (llm.Response
 			return llm.Response{}, err
 		}
 	}
-	var out []map[string]string
-	done := map[string]bool{}
-	for _, c := range r.Clips {
-		if f.closed[c.VideoID] {
-			return llm.Response{}, &llm.Error{Code: llm.CodeProvider, Status: 403, Message: "The caller does not have permission"}
-		}
-		if done[c.Label] {
-			continue
-		}
-		done[c.Label] = true
-		v := map[string]string{"video": c.Label, "shows": "x", "on_camera": "NO", "narrator": "YES", "edited": "YES", "video_game": "NO"}
-		if f.host[c.VideoID] {
-			v["on_camera"], v["narrator"] = "YES", "NO"
-		}
-		if f.game[c.VideoID] {
-			v["video_game"] = "YES"
-		}
-		if f.unsure[c.VideoID] {
-			v["on_camera"] = "UNKNOWN"
-		}
-		out = append(out, v)
+	if f.closed[r.VideoID] {
+		return llm.Response{}, &llm.Error{Code: llm.CodeProvider, Status: 403, Message: "The caller does not have permission"}
 	}
-	b, _ := json.Marshal(map[string]any{"videos": out})
+	v := map[string]string{"shows": "x", "on_camera": "NO", "narrator": "YES", "edited": "YES", "video_game": "NO"}
+	if f.host[r.VideoID] {
+		v["on_camera"], v["narrator"] = "YES", "NO"
+	}
+	if f.game[r.VideoID] {
+		v["video_game"] = "YES"
+	}
+	if f.unsure[r.VideoID] {
+		v["on_camera"] = "UNKNOWN"
+	}
+	b, _ := json.Marshal(v)
 	return fake.Text(string(b)), nil
 }
 
@@ -106,8 +97,10 @@ func passAll(_ context.Context, r llm.Request) (llm.Response, error) {
 	return fake.Text(`{"channels":[` + strings.Join(out, ",") + `]}`), nil
 }
 
-func watching(w llm.Watcher) func(*Options) {
-	return func(o *Options) { o.Leads.WatchVideos, o.Leads.PagesPerQuery, o.Watcher = 2, 1, w }
+func watching(w llm.Watcher) func(*Options) { return watchingN(2, w) }
+
+func watchingN(n int, w llm.Watcher) func(*Options) {
+	return func(o *Options) { o.Leads.WatchVideos, o.Leads.PagesPerQuery, o.Watcher = n, 1, w }
 }
 
 // The reported bug: a channel that every text check passes with 100 has a
@@ -127,18 +120,19 @@ func TestWatchRejectsHosts(t *testing.T) {
 	if clean.Verdict != VerdictMatch || clean.Watched != 2 || dim.Verdict != VerdictUnsure || !slices.Equal(dim.Unconfirmed, []string{"faceless"}) {
 		t.Fatalf("%+v\n%+v", clean, dim)
 	}
-	if w.count() != 6 {
-		t.Fatal("one call for each channel", w.count())
+	// Two videos each, one for the channel whose first has a host.
+	if w.count() != 11 {
+		t.Fatal(w.count())
 	}
 	for _, c := range w.calls {
-		if len(c.Clips) != 2 || c.Clips[0].Label != "v1" || c.Clips[1].Label != "v2" || c.Clips[0].Start != 297 || c.Clips[0].End != 302 || c.Clips[1].Start != 327 || c.Clips[1].End != 332 {
-			t.Fatalf("%+v", c.Clips)
+		if c.Seconds != 600 && c.Seconds != 660 {
+			t.Fatalf("the two shortest of the recent ones: %+v", c)
 		}
 	}
 	// The answers are remembered: the same channels in a new run cost no
 	// watching, and the rejected ones stay out.
 	r = e.wait(e.start(e.check("corolla")...))
-	if w.count() != 6 || r.Counts.New != 0 || r.Counts.Dropped[DropOnCamera] != 2 {
+	if w.count() != 11 || r.Counts.New != 0 || r.Counts.Dropped[DropOnCamera] != 2 {
 		t.Fatalf("%d %+v", w.count(), r.Counts)
 	}
 	e.clk.Advance(26 * 24 * time.Hour)
@@ -149,7 +143,7 @@ func TestWatchRejectsHosts(t *testing.T) {
 			}
 		}
 	})
-	if e.wait(e.start(e.check("corolla")...)); w.count() != 12 {
+	if e.wait(e.start(e.check("corolla")...)); w.count() != 22 {
 		t.Fatal("after 25 days they are watched again", w.count())
 	}
 }
@@ -175,8 +169,7 @@ func TestWatchRemovesOldLeads(t *testing.T) {
 	}
 }
 
-// One video that can't be opened refuses the whole call: the others are
-// tried alone, spares included.
+// A video that can't be opened is replaced by a spare one.
 func TestWatchClosedVideos(t *testing.T) {
 	yt, ids := watchWorld(t, "corolla", "Some", "None", "Hosted")
 	w := &fakeWatcher{closed: map[string]bool{vid("Some", 0): true, vid("Some", 2): true, vid("Hosted", 0): true}, host: map[string]bool{vid("Hosted", 1): true}}
@@ -191,7 +184,7 @@ func TestWatchClosedVideos(t *testing.T) {
 	if r.State != Done || some.Verdict != VerdictMatch || some.Watched != 2 || none.Verdict != VerdictUnsure || none.Watched != 0 || !slices.Equal(none.Unconfirmed, []string{"faceless"}) || r.Counts.Dropped[DropOnCamera] != 1 {
 		t.Fatalf("%+v\n%+v\n%+v", r, some, none)
 	}
-	if !hasNote(r, "leads_not_watched") || w.count() != 1+4+1+5+1+2 {
+	if !hasNote(r, "leads_not_watched") || w.count() != 4+5+2 {
 		t.Fatal(r.Notes, w.count())
 	}
 }
@@ -207,7 +200,7 @@ func TestWatchImpossible(t *testing.T) {
 		"no key":     {&fakeWatcher{fail: func(int) error { return &llm.Error{Code: llm.CodeAuth, Message: "OpenAI: no key configured"} }}, "no Google key can be used", 4},
 		"refused": {&fakeWatcher{fail: func(int) error {
 			return &llm.Error{Code: llm.CodeProvider, Status: 400, Message: "This model does not support video"}
-		}}, "HTTP 400: This model does not support video", 8 * 6},
+		}}, "HTTP 400: This model does not support video", 8 * 5},
 	} {
 		var titles []string
 		for i := range 20 {
@@ -243,7 +236,7 @@ func TestWatchLimited(t *testing.T) {
 		}
 		return nil
 	}
-	e = newEnv(t, t.TempDir(), yt, watching(w))
+	e = newEnv(t, t.TempDir(), yt, watchingN(1, w))
 	e.m.Func = passAll
 	r := e.wait(e.start(e.check("corolla")...))
 	if r.Counts.Watched != 6 || e.waits.Load() != 1 || w.count() != 8 || len(r.Notes) != 0 {
@@ -259,7 +252,7 @@ func TestWatchLimited(t *testing.T) {
 		}
 		return nil
 	}
-	e2 := newEnv(t, t.TempDir(), yt, watching(day))
+	e2 := newEnv(t, t.TempDir(), yt, watchingN(1, day))
 	e2.m.Func = passAll
 	r = e2.wait(e2.start(e2.check("corolla")...))
 	left := 0
@@ -300,7 +293,7 @@ func TestWatchStopAndResume(t *testing.T) {
 			}
 			return nil
 		}}
-		e := newEnv(t, data, yt, watching(w))
+		e := newEnv(t, data, yt, watchingN(1, w))
 		e.m.Func = passAll
 		e.onWait = func(ctx context.Context, _ time.Time) error {
 			once.Do(func() { close(reached) })
@@ -334,7 +327,7 @@ func TestWatchStopAndResume(t *testing.T) {
 			t.Fatal(r.State)
 		}
 		w2 := &fakeWatcher{}
-		e2 := newEnv(t, data, yt, watching(w2))
+		e2 := newEnv(t, data, yt, watchingN(1, w2))
 		if r := e2.wait(id); r.State != Done || r.Counts.Watched != 8 || w2.count() != 4 || len(e2.m.Calls()) != 0 {
 			t.Fatalf("%+v %d", r, w2.count())
 		}
@@ -358,15 +351,6 @@ func TestWatchVideosPicked(t *testing.T) {
 	}
 	if got := watchVideos(in[:2], 2); len(got) != 0 {
 		t.Fatal(got)
-	}
-}
-
-// Exactly five seconds are watched, around the middle, whatever the length.
-func TestClips(t *testing.T) {
-	for secs, from := range map[float64]int{480: 237, 600.4: 297, 3601: 1798, 181: 88, 5: 0, 3: 0} {
-		if c := clips([]WatchVideo{{"a", secs}})[0]; c.Start != from || c.End-c.Start != 5 {
-			t.Errorf("%v s: %+v", secs, c)
-		}
 	}
 }
 
@@ -408,15 +392,14 @@ func TestSeen(t *testing.T) {
 }
 
 func TestValidateWatch(t *testing.T) {
-	v := func(id, cam string) string {
-		return fmt.Sprintf(`{"video":%q,"shows":"x","on_camera":%q,"narrator":"yes ","edited":"YES","video_game":"NO"}`, id, cam)
+	v := func(cam string) string {
+		return fmt.Sprintf(`{"shows":"x","on_camera":%q,"narrator":"yes ","edited":"YES","video_game":"NO"}`, cam)
 	}
-	ls, err := validateWatch("```json\n{\"videos\":["+v("v2", "YES")+","+v("v1", "NO")+"]}\n```", 2)
-	if err != nil || ls[0].onCamera != No || ls[1].onCamera != Yes || ls[0].narrator != Yes {
-		t.Fatal(ls, err)
+	if l, err := validateWatch("```json\n" + v("NO") + "\n```"); err != nil || (l != look{No, Yes, Yes, No}) {
+		t.Fatal(l, err)
 	}
-	for _, bad := range []string{"", "{}", `{"videos":[` + v("v1", "NO") + `]}`, `{"videos":[` + v("v1", "NO") + "," + v("v1", "NO") + `]}`, `{"videos":[` + v("v1", "NO") + "," + v("v3", "NO") + `]}`, `{"videos":[` + v("v1", "MAYBE") + "," + v("v2", "NO") + `]}`} {
-		if _, err := validateWatch(bad, 2); err == nil {
+	for _, bad := range []string{"", "{}", v("MAYBE"), v(""), v("NO") + v("NO"), `{"shows":"x","on_camera":"NO"}`, strings.Replace(v("NO"), `"shows"`, `"keep":true,"shows"`, 1)} {
+		if _, err := validateWatch(bad); err == nil {
 			t.Error(bad)
 		}
 	}
@@ -426,7 +409,7 @@ func TestValidateWatch(t *testing.T) {
 		if n++; n == 1 {
 			return "sure!"
 		}
-		return `{"videos":[` + v("v1", "NO") + `]}`
+		return v("NO")
 	})}, now: time.Now}
 	if got, err := s.watchChannel(context.Background(), []WatchVideo{{"a", 600}}, 2); err != nil || n != 2 || got.Faceless != Yes || got.Videos != 1 {
 		t.Fatal(got, err, n)
@@ -447,7 +430,7 @@ func TestWatchPromptGolden(t *testing.T) {
 	golden(t, "watch_system.golden", WatchSystem)
 }
 
-// By default one clip of one video is watched for each channel, and a video
+// By default one video is watched for each channel, and a video
 // that can't be opened is replaced by the next one, not tried twice.
 func TestWatchOneVideo(t *testing.T) {
 	yt, ids := watchWorld(t, "corolla", "Clean", "Host", "Shut")
@@ -464,11 +447,6 @@ func TestWatchOneVideo(t *testing.T) {
 	}
 	if r.Counts.New != 2 || r.Counts.Dropped[DropOnCamera] != 1 || w.count() != 1+1+3 {
 		t.Fatalf("%+v, %d calls", r.Counts, w.count())
-	}
-	for _, c := range w.calls {
-		if len(c.Clips) != 1 || c.Clips[0].End-c.Clips[0].Start != 5 {
-			t.Fatalf("%+v", c.Clips)
-		}
 	}
 }
 

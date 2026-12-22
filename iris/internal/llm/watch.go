@@ -6,25 +6,20 @@ import (
 	"time"
 )
 
-// Clip is a stretch of a public YouTube video, in seconds.
-type Clip struct {
-	VideoID    string
-	Label      string // names the video in the prompt, such as "v1"
-	Start, End int
-}
-
-// WatchRequest asks a model about stretches of public YouTube videos.
+// WatchRequest asks a model about one public YouTube video.
 type WatchRequest struct {
 	System, Text string
-	Clips        []Clip
+	VideoID      string
+	Seconds      int // the video's length
 	JSONSchema   json.RawMessage
 	MaxTokens    int
 }
 
 // Watcher is a model that can watch YouTube videos: the provider reads them
-// from their links, and Iris fetches nothing from YouTube. A
-// *Error with CodeProvider means the provider refused this request (a video
-// it can't open); a *BusyError means no key can take calls before Until.
+// from their links, and Iris fetches nothing from YouTube. The watcher
+// chooses which moments the model sees. An *Error with CodeProvider means
+// the provider refused this video; a *BusyError means no key can take calls
+// before Until.
 type Watcher interface {
 	Watch(ctx context.Context, r WatchRequest) (Response, error)
 }

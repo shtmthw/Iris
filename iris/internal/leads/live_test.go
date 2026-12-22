@@ -245,7 +245,7 @@ func TestLiveWatch(t *testing.T) {
 	}
 	s := &Service{o: Options{Watcher: w, MaxTokens: cfg.LLM.MaxTokens}, now: time.Now}
 	for _, id := range ids {
-		ls, err := s.watchOnce(context.Background(), []WatchVideo{{id, vids[id].Seconds}})
-		t.Logf("%s (%.0f s, gaming %v): %+v %v", id, vids[id].Seconds, vids[id].Gaming, ls, err)
+		l, err := s.watchVideo(context.Background(), WatchVideo{id, vids[id].Seconds})
+		t.Logf("%s (%.0f s, gaming %v): %+v %v", id, vids[id].Seconds, vids[id].Gaming, l, err)
 	}
 }

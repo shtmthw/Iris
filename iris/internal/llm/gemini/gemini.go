@@ -9,11 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,11 +23,7 @@ import (
 
 const (
 	// Host serves both the native and the OpenAI-format API.
-	Host = "generativelanguage.googleapis.com"
-	// fps is how many frames a second of a clip the model sees. Clips are a
-	// few seconds long, so they need the API's default.
-	fps = 1
-
+	Host           = "generativelanguage.googleapis.com"
 	defaultTimeout = 120 * time.Second
 	maxRetries     = 2 // of a 408, a 5xx or a network failure
 	maxResponse    = 8 << 20
@@ -57,6 +51,7 @@ type Options struct {
 	Keys       *keys.Registry
 	Service    keys.Service // the ring that holds the Google keys
 	OnUsage    func(purpose, model string, in, out int)
+	OnPlan     func(plan, why string) // told when watching moves to another plan
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	Now        func() time.Time
@@ -72,6 +67,9 @@ type Client struct {
 	// reported to the key ring: the daily limit on YouTube videos must not
 	// stop the same key from scoring and cutting.
 	rest map[string]limit
+	// plan is how videos are shown now, and proven that it has worked.
+	plan   plan
+	proven bool
 }
 
 type limit struct {
@@ -111,16 +109,11 @@ type fileData struct {
 	FileURI string `json:"fileUri"`
 }
 
-type videoMetadata struct {
-	StartOffset string  `json:"startOffset"`
-	EndOffset   string  `json:"endOffset"`
-	FPS         float64 `json:"fps"`
-}
-
 type part struct {
-	Text          string         `json:"text,omitempty"`
-	FileData      *fileData      `json:"fileData,omitempty"`
-	VideoMetadata *videoMetadata `json:"videoMetadata,omitempty"`
+	Text            string         `json:"text,omitempty"`
+	FileData        *fileData      `json:"fileData,omitempty"`
+	MediaProcessing string         `json:"mediaProcessing,omitempty"`
+	VideoMetadata   *videoMetadata `json:"videoMetadata,omitempty"`
 }
 
 type content struct {
@@ -141,18 +134,9 @@ type request struct {
 	GenerationConfig  generationConfig `json:"generationConfig"`
 }
 
-func clock(sec int) string { return fmt.Sprintf("%d:%02d", sec/60, sec%60) }
-
-// build returns the JSON body for r: each clip after a line that names it,
-// then the text.
-func build(r llm.WatchRequest) ([]byte, error) {
-	var ps []part
-	for _, c := range r.Clips {
-		ps = append(ps, part{Text: fmt.Sprintf("Video %s, from %s to %s:", c.Label, clock(c.Start), clock(c.End))},
-			part{FileData: &fileData{FileURI: "https://www.youtube.com/watch?v=" + url.QueryEscape(c.VideoID)},
-				VideoMetadata: &videoMetadata{StartOffset: strconv.Itoa(c.Start) + "s", EndOffset: strconv.Itoa(c.End) + "s", FPS: fps}})
-	}
-	ps = append(ps, part{Text: r.Text})
+// build returns the JSON body for r under plan p.
+func build(r llm.WatchRequest, p plan) ([]byte, error) {
+	ps := append(p.parts(r), part{Text: r.Text})
 	body := request{Contents: []content{{Role: "user", Parts: ps}},
 		GenerationConfig: generationConfig{MaxOutputTokens: r.MaxTokens, MediaResolution: "MEDIA_RESOLUTION_LOW"}}
 	if r.System != "" {
@@ -166,7 +150,31 @@ func build(r llm.WatchRequest) ([]byte, error) {
 
 // Watch implements llm.Watcher.
 func (c *Client) Watch(ctx context.Context, r llm.WatchRequest) (llm.Response, error) {
-	body, err := build(r)
+	p := c.current()
+	resp, err := c.watch(ctx, r, p)
+	if err == nil {
+		c.worked(p, resp.InputTokens)
+		return resp, nil
+	}
+	// The plan may be what the model refuses, as long as it has never
+	// worked. If the video works another way, that was it; if not, it is
+	// the video.
+	var le *llm.Error
+	if errors.As(err, &le) && le.Status == http.StatusBadRequest && c.untried(p) {
+		for next := max(p+1, seconds); next <= wholeVideo; next++ {
+			if resp, err2 := c.watch(ctx, r, next); err2 == nil {
+				c.moveOn(p, next, "refused: "+le.Message)
+				c.worked(next, resp.InputTokens)
+				return resp, nil
+			}
+		}
+	}
+	return resp, err
+}
+
+// watch makes the call for r under plan p.
+func (c *Client) watch(ctx context.Context, r llm.WatchRequest, p plan) (llm.Response, error) {
+	body, err := build(r, p)
 	if err != nil {
 		return llm.Response{}, err
 	}

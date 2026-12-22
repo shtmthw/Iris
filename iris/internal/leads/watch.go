@@ -3,11 +3,12 @@ package leads
 // Watching the videos (Matt, 2026-12-23): "must be faceless". Titles and
 // descriptions rarely say that a presenter appears, so a channel with a
 // host could pass every text check and score 100. A model that can watch
-// YouTube videos is shown a few short clips of each channel the text checks
-// kept, and what it sees settles the matter: anyone presenting on camera in
-// any clip rejects the channel, and only a channel that was watched can be
-// a match. Google reads the videos from their links; Iris fetches nothing
-// from YouTube but the four Data API endpoints.
+// YouTube videos is shown moments from the start to the end of a recent
+// video of each channel the text checks kept, and what it sees settles the
+// matter: anyone presenting on camera in any of them rejects the channel, and
+// only a channel that was watched can be a match. Google reads the videos
+// from their links; Iris fetches nothing from YouTube but the four Data API
+// endpoints.
 
 import (
 	"context"
@@ -26,9 +27,6 @@ import (
 )
 
 const (
-	// clipSeconds is how much of a video is watched, from its middle (Matt,
-	// 2026-12-23).
-	clipSeconds = 5
 	// spareVideos are tried when a video can't be opened.
 	spareVideos      = 3
 	watchConcurrency = 4
@@ -67,19 +65,6 @@ func watchVideos(vs []WatchVideo, want int) []WatchVideo {
 	slices.SortStableFunc(long, func(a, b WatchVideo) int { return int(a.Seconds) - int(b.Seconds) })
 	return long
 }
-
-// clips are the stretches of the videos to watch, one from the middle of
-// each, labelled v1, v2, ...
-func clips(vs []WatchVideo) []llm.Clip {
-	out := make([]llm.Clip, len(vs))
-	for i, v := range vs {
-		from := max(0, (int(v.Seconds)-clipSeconds)/2)
-		out[i] = llm.Clip{VideoID: v.ID, Label: videoLabel(i), Start: from, End: from + clipSeconds}
-	}
-	return out
-}
-
-func videoLabel(i int) string { return fmt.Sprintf("v%d", i+1) }
 
 // Seen is what a channel's videos showed. It is kept in watched.json, so
 // a channel found again isn't watched again; it holds no YouTube data.
@@ -143,7 +128,7 @@ func seen(ls []look, at time.Time) Seen {
 // apply adds what was seen to what the text suggested. Whether someone is
 // on camera is only ever taken from the videos. A narrator or edited
 // pictures count when they are there, but not being there says nothing: a few
-// seconds can fall on a pause, a film's own dialogue or one long shot.
+// seconds of sound can fall on a pause or on a film's own dialogue.
 func (s Seen) apply(c *Checks) {
 	c.Faceless = s.Faceless
 	if s.EditedVisuals == Yes {
@@ -174,66 +159,43 @@ func mustText(name string) string {
 	return string(b)
 }
 
-// validateWatch decodes the answer for n videos: each label exactly once,
-// with YES, NO or UNKNOWN for every check.
-func validateWatch(text string, n int) ([]look, error) {
-	var out struct {
-		Videos []struct {
-			Video     string `json:"video"`
-			Shows     string `json:"shows"`
-			OnCamera  Answer `json:"on_camera"`
-			Narrator  Answer `json:"narrator"`
-			Edited    Answer `json:"edited"`
-			VideoGame Answer `json:"video_game"`
-		} `json:"videos"`
+// validateWatch decodes the answer for a video, with YES, NO or UNKNOWN for
+// every check.
+func validateWatch(text string) (look, error) {
+	var v struct {
+		Shows     string `json:"shows"`
+		OnCamera  Answer `json:"on_camera"`
+		Narrator  Answer `json:"narrator"`
+		Edited    Answer `json:"edited"`
+		VideoGame Answer `json:"video_game"`
 	}
-	if err := decodeOne(text, &out); err != nil {
-		return nil, err
+	if err := decodeOne(text, &v); err != nil {
+		return look{}, err
 	}
-	got := make([]*look, n)
-	for _, v := range out.Videos {
-		i := 0
-		for i < n && v.Video != videoLabel(i) {
-			i++
+	l := look{v.OnCamera, v.Narrator, v.Edited, v.VideoGame}
+	for _, a := range []*Answer{&l.onCamera, &l.narrator, &l.edited, &l.game} {
+		if *a = Answer(strings.ToUpper(strings.TrimSpace(string(*a)))); *a != Yes && *a != No && *a != Unknown {
+			return look{}, errors.New("a check that is not YES, NO or UNKNOWN")
 		}
-		if i == n || got[i] != nil {
-			return nil, errors.New("an unknown or repeated video")
-		}
-		l := &look{v.OnCamera, v.Narrator, v.Edited, v.VideoGame}
-		for _, a := range []*Answer{&l.onCamera, &l.narrator, &l.edited, &l.game} {
-			if *a = Answer(strings.ToUpper(strings.TrimSpace(string(*a)))); *a != Yes && *a != No && *a != Unknown {
-				return nil, errors.New("a check that is not YES, NO or UNKNOWN")
-			}
-		}
-		got[i] = l
 	}
-	ls := make([]look, n)
-	for i, l := range got {
-		if l == nil {
-			return nil, fmt.Errorf("no answer for %s", videoLabel(i))
-		}
-		ls[i] = *l
-	}
-	return ls, nil
+	return l, nil
 }
 
-// watchOnce shows the videos in one call, once more when the answer is
-// unusable.
-func (s *Service) watchOnce(ctx context.Context, vs []WatchVideo) ([]look, error) {
-	req := llm.WatchRequest{System: WatchSystem, Clips: clips(vs), JSONSchema: WatchSchema, MaxTokens: s.o.MaxTokens,
-		Text: fmt.Sprintf("Judge the %d %s above.", len(vs), plural(len(vs), "video", "videos"))}
+// watchVideo shows a video, once more when the answer is unusable.
+func (s *Service) watchVideo(ctx context.Context, v WatchVideo) (look, error) {
+	req := llm.WatchRequest{System: WatchSystem, Text: "Judge this video.", VideoID: v.ID, Seconds: int(v.Seconds), JSONSchema: WatchSchema, MaxTokens: s.o.MaxTokens}
 	var err error
 	for range 2 {
 		var resp llm.Response
 		if resp, err = s.o.Watcher.Watch(ctx, req); err != nil {
-			return nil, err
+			return look{}, err
 		}
-		var ls []look
-		if ls, err = validateWatch(resp.Message.Text, len(vs)); err == nil {
-			return ls, nil
+		var l look
+		if l, err = validateWatch(resp.Message.Text); err == nil {
+			return l, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %w", ErrUnscored, err)
+	return look{}, fmt.Errorf("%w: %w", ErrUnscored, err)
 }
 
 // refused reports that the provider would not take this request, most often
@@ -243,36 +205,26 @@ func refused(err error) bool {
 	return errors.As(err, &le) && le.Code == llm.CodeProvider
 }
 
-// watchChannel watches want of a channel's videos, in one call. When that
-// is refused each is tried alone, with the spare ones, since one video that
-// can't be opened refuses the whole call. A host in the first one watched
-// is answer enough.
+// watchChannel watches want of a channel's videos, and a spare one for each
+// that can't be opened. One with a host is answer enough.
 func (s *Service) watchChannel(ctx context.Context, vs []WatchVideo, want int) (Seen, error) {
-	first := min(want, len(vs))
-	ls, err := s.watchOnce(ctx, vs[:first])
-	if refused(err) && len(vs) > 1 {
-		if first == 1 {
-			vs = vs[1:] // that one was tried alone already
+	var ls []look
+	var last error
+	for _, v := range vs {
+		l, err := s.watchVideo(ctx, v)
+		if refused(err) {
+			last = err
+			continue
 		}
-		for _, v := range vs {
-			var one []look
-			var oerr error
-			if one, oerr = s.watchOnce(ctx, []WatchVideo{v}); oerr != nil {
-				if refused(oerr) {
-					continue
-				}
-				return Seen{}, oerr
-			}
-			if ls = append(ls, one...); len(ls) >= want || one[0].onCamera == Yes {
-				break
-			}
+		if err != nil {
+			return Seen{}, err
 		}
-		if len(ls) > 0 {
-			err = nil
+		if ls = append(ls, l); len(ls) >= want || l.onCamera == Yes {
+			break
 		}
 	}
-	if err != nil {
-		return Seen{}, err
+	if len(ls) == 0 {
+		return Seen{}, last
 	}
 	return seen(ls, s.now()), nil
 }

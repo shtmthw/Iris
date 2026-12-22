@@ -174,7 +174,11 @@ func LeadWatcher(cfg *config.Config, reg *keys.Registry, log *slog.Logger) llm.W
 	if !ok {
 		return nil
 	}
-	return gemini.New(gemini.Options{BaseURL: base, Model: model, Keys: reg, Service: keys.OpenAI, OnUsage: usageLog(log)})
+	o := gemini.Options{BaseURL: base, Model: model, Keys: reg, Service: keys.OpenAI, OnUsage: usageLog(log)}
+	if log != nil {
+		o.OnPlan = func(plan, why string) { log.Info("leads: videos are watched another way", "shown", plan, "why", why) }
+	}
+	return gemini.New(o)
 }
 
 // usageLog logs the tokens of each call: free models have daily token and
