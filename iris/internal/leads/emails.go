@@ -20,8 +20,8 @@ const (
 	// MaxWantEmails is the most emails a run can be asked for.
 	MaxWantEmails = 100
 	// EmailSearchCalls is how many of the 100 search calls a day a run may
-	// use to reach its number of emails.
-	EmailSearchCalls = 42
+	// use to reach its number of emails (Matt, 2026-12-23).
+	EmailSearchCalls = 50
 )
 
 func checkWantEmails(n int) request.FieldErrors {
@@ -91,15 +91,48 @@ func (r Run) judged(w *Work) int {
 	return n
 }
 
+// nextPages plans the next pages of the run's searches with at most room
+// search calls, and says how many it takes. When there isn't room for every
+// search, each niche gets its first one, then each its second, and so on.
+func (r Run) nextPages(room int) ([]QueryState, int) {
+	qs, pages := moreState(r), max(1, r.PagesPerQuery)
+	flat := r.searches()
+	order, rank, nth := make([]int, len(qs)), make([]int, len(qs)), map[int]int{}
+	for i := range qs {
+		qs[i].Until = qs[i].Pages
+		order[i], rank[i] = i, nth[flat[i].niche]
+		nth[flat[i].niche]++
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return rank[a] - rank[b] })
+	calls := 0
+	for _, i := range order {
+		q := &qs[i]
+		cost := pages
+		if q.Next == "" {
+			cost += q.Pages // read again from page 1
+		}
+		if q.Done || calls+cost > room {
+			continue
+		}
+		q.Until += pages
+		calls += cost
+	}
+	return qs, calls
+}
+
 // searchOn sends a run that has fewer emails than asked for back to the next
 // page of its searches. When it can't go on, it says why.
 func (s *Service) searchOn(r *Run, w *Work) bool {
 	if r.WantEmails == 0 || r.Counts.WithEmail >= r.WantEmails {
 		return false
 	}
-	calls := MoreCalls(*r)
+	room, left := s.emailCalls-r.SearchCalls, s.SearchCallsLeft()
+	if left >= 0 {
+		room = min(room, left)
+	}
+	next, calls := r.nextPages(room)
 	why := ""
-	switch left := s.SearchCallsLeft(); {
+	switch {
 	case slices.ContainsFunc(r.Notes[min(r.NotesBefore, len(r.Notes)):], func(n request.Note) bool {
 		return n.Code == request.CodeLeadsNotWatched && n.Level == request.Warn
 	}):
@@ -108,20 +141,18 @@ func (s *Service) searchOn(r *Run, w *Work) bool {
 		why = fmt.Sprintf("It checked the %d channels it was allowed to.", r.MaxChannels)
 	case r.SearchEnded:
 		why = "YouTube allows no more searches today (every Iris that uses the same key counts). Search for more goes on from here after midnight Pacific."
-	case calls == 0:
+	case MoreCalls(*r) == 0:
 		why = "YouTube has no more results for these searches. Other words for the niche find other channels."
-	case r.SearchCalls+calls > s.emailCalls:
+	case calls == 0 && (left < 0 || left >= s.emailCalls-r.SearchCalls):
 		why = fmt.Sprintf("It used its share of today's YouTube searches (%d). Search for more goes on from here.", r.SearchCalls)
-	case left >= 0 && calls > left:
+	case calls == 0:
 		why = "Too few YouTube searches are left today. Search for more goes on from here after midnight Pacific."
 	}
 	if why != "" {
 		addNote(r, request.Notef(request.Info, request.CodeLeadsEmails, "Found %d of the %d emails asked for. %s", r.Counts.WithEmail, r.WantEmails, why))
 		return false
 	}
-	for i := range r.Queries {
-		r.Queries[i].Until = r.Queries[i].Pages + max(1, r.PagesPerQuery)
-	}
+	r.Queries = next
 	r.SearchingOn = true
 	r.SearchCalls += calls
 	r.MaxSearchCalls += calls

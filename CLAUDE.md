@@ -107,7 +107,7 @@ Status: all unit, integration and dashboard tests pass with `-race`. First live 
 
 **Emails from creators' websites (2026-12-23).** `leads/sites.go` reads the own website of a lead with no email (`leads.read_websites`), with no AI: `robots.txt` obeyed, only plainly published addresses, only a site that is the creator's by name or by linking back, never link-in-bio pages, social networks or YouTube. 50 uploads are read for emails, but only `recent_uploads` are ever judged. Live on 2026-12-23, run before the AI, it found an email for 16 of the 64 channels whose site it read.
 
-**Emails first (2026-12-23).** `leads/emails.go`: a run looks for `leads.want_emails` emails (default 30, 0 = list every channel). Channels that publish none are dropped in Qualify, before any AI call, and `searchOn` sends the run back to Searching for the next pages until it has enough or has used 42 search calls. Live on 2026-12-23 ("car", 32 wanted): 1,327 channels read, 164 judged, 25 leads, all with an email, for about 153k tokens and 42 searches in 19 minutes; the run before spent as many tokens on 5 emails.
+**Emails first (2026-12-23).** `leads/emails.go`: a run looks for `leads.want_emails` emails (default 30, 0 = list every channel). Channels that publish none are dropped in Qualify, before any AI call, and `searchOn` sends the run back to Searching for the next pages until it has enough or has used 50 search calls. Search any works the same way, with no channel cap unless `want_emails` is 0. Live on 2026-12-23 ("car", 32 wanted): 1,327 channels read, 164 judged, 25 leads, all with an email, for about 153k tokens and 42 searches in 19 minutes; the run before spent as many tokens on 5 emails.
 
 ### Two LLM backends (`llm.fallback`, 2026-12-20)
 

@@ -33,18 +33,16 @@
     <div id="m-any" hidden>
       <p>Nothing to type: Iris searches all {{len .Kinds}} of your niches and keeps the channels that make your kind of video.</p>
       <p class="hint">{{join .Kinds " · "}}</p>
-      <div class="field"><label for="max-channels">Channels to check <span class="muted">(shared out over your niches; the rest wait for Search for more)</span></label>
-        <input type="number" id="max-channels" min="1" max="{{.AnyChannelsMax}}" inputmode="numeric" value="{{.AnyChannels}}"><div class="err" data-for="max_channels" role="alert"></div></div>
     </div>
     <div id="m-type">
       <div class="field" id="f-niches"><label for="niches">Niches <span class="muted">(one per line, up to {{.MaxNiches}}; each line is searched as written, and with “explained” and “documentary” added)</span></label>
         <textarea id="niches" rows="7" placeholder="car youtubers corolla bmw&#10;fall of empires explained" aria-describedby="err-niches kinds quota"></textarea>
         <div class="err" id="err-niches" data-for="niches" role="alert"></div>
         <p class="hint" id="kinds">Your niches: {{join .Kinds ", "}}. Other topics are searched too, and Iris tells you.</p></div>
-      <div class="field"><label for="want">Emails to find <span class="muted">(channels with no public email are skipped before the AI is used; 0 lists every channel)</span></label>
+      <div class="field"><label for="want">Emails to find <span class="muted">(channels with no public email are skipped before the AI is used; 0 lists every channel, or the first {{.AnyChannels}} with Search any)</span></label>
         <input type="number" id="want" min="0" max="{{.WantEmailsMax}}" inputmode="numeric" value="{{.WantEmails}}"><div class="err" data-for="want_emails" role="alert"></div></div>
-      <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls: <span id="q-n">0</span> searches<span id="q-pages"></span>.{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
-      <p class="hint" id="q-warn" hidden>That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>
+      <p class="quota" id="quota" aria-live="polite">This run uses at most <b id="q-max">0</b> YouTube search calls<span id="q-pages"></span>.{{if ge .SearchLeft 0}} This install has <b id="q-left">{{.SearchLeft}}</b> of 100 left today; the count resets at midnight Pacific.{{end}} Footage searches share the same YouTube quota.</p>
+      <p class="hint" id="q-warn" hidden></p>
     </div>
     <div id="m-file" hidden>
       <label class="drop" id="drop" for="file">
@@ -102,10 +100,11 @@
   function quota(){
     const n = mode() === 'any' ? +page.dataset.any : +searches[Math.min(maxN, new Set(lines().map(s => s.toLowerCase())).size)];
     const want = +$('want').value, one = n * pages;
-    const calls = want > 0 && one > 0 ? one * Math.max(1, Math.floor(+page.dataset.emailCalls / one)) : one;
-    $('q-n').textContent = n; $('q-max').textContent = calls;
-    $('q-pages').textContent = (calls > n ? ', and up to ' + calls / n + ' pages of each' : '') + (calls > one ? ' until it has ' + want + (want === 1 ? ' email' : ' emails') : '');
+    const calls = want > 0 && one > 0 ? Math.max(one, +page.dataset.emailCalls) : one;
+    $('q-max').textContent = calls;
+    $('q-pages').textContent = calls > one ? ': ' + one + ' to start, then more pages until it has ' + want + (want === 1 ? ' email' : ' emails') : '';
     $('q-warn').hidden = !(left >= 0 && calls > left);
+    $('q-warn').textContent = one > left ? 'That is more search calls than are left today: the run will wait for the reset and go on by itself.' : 'Only ' + left + ' are left today, so it may stop before it has them all. What it finds is kept.';
   }
   function setMode(m){
     f.querySelector('input[name=mode][value="' + m + '"]').checked = true;
@@ -144,7 +143,7 @@
       opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({niches: ls.map(l => ({label: l, queries: [l], about: ''})), want_emails: +$('want').value})};
     } else if (mode() === 'any') {
       url = '/api/leads/runs';
-      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true, max_channels: +$('max-channels').value, want_emails: +$('want').value})};
+      opts = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({any: true, want_emails: +$('want').value})};
     } else {
       const fd = new FormData(), x = file.files[0];
       if (!x) { showErrs({file: 'Choose a file.'}); return; }

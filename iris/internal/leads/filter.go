@@ -103,8 +103,8 @@ func (r Run) filtered() bool {
 	return len(r.Niches) > 0 && !slices.ContainsFunc(r.Niches, func(n Niche) bool { return n.Kind == "" })
 }
 
-// any reports a Search any run: only those have a cap on channels.
-func (r Run) any() bool { return r.MaxChannels > 0 }
+// any reports a Search any run.
+func (r Run) any() bool { return r.Any || r.MaxChannels > 0 }
 
 // kindsOf are the kinds a channel of the run may have: every niche of the
 // run, whichever one's query found it (a search for stories finds film
@@ -122,7 +122,9 @@ func (r Run) kindsOf(c WorkChannel) []string {
 }
 
 // Search any's cap on channels (Matt, 2026-12-22). The default was 30 until
-// he asked for many more results the next day.
+// he asked for many more results the next day. Since then only a run that
+// looks for no number of emails has it: the others read whatever they find,
+// as typed niches do, since the channels without an email cost no tokens.
 const (
 	DefaultAnyChannels = 150
 	MaxAnyChannels     = 500
@@ -133,12 +135,13 @@ const (
 const PendingFile = "pending.json"
 
 // StartAny queues a Search any run that has the AI check at most maxChannels
-// channels and looks for wantEmails emails, 0 for none in particular.
+// channels and looks for wantEmails emails, 0 for none in particular. With
+// emails to look for, maxChannels may be 0, for no cap.
 func (s *Service) StartAny(maxChannels, wantEmails int) (string, request.FieldErrors, error) {
-	if maxChannels < 1 || maxChannels > MaxAnyChannels {
+	if maxChannels < 0 || maxChannels > MaxAnyChannels || maxChannels == 0 && wantEmails == 0 {
 		return "", request.FieldErrors{"max_channels": fmt.Sprintf("Choose 1 to %d channels.", MaxAnyChannels)}, nil
 	}
-	return s.startRun(AnyNiches(), "", maxChannels, wantEmails)
+	return s.startRun(AnyNiches(), "", true, maxChannels, wantEmails)
 }
 
 // spread orders channels so that every niche gets its turn: the first

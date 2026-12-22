@@ -155,7 +155,6 @@ function StartForm({ d }: { d: LeadsData }) {
   const [focus, setFocus] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [busy, setBusy] = useState(false)
-  const [channels, setChannels] = useState(d.AnyChannels)
   const [want, setWant] = useState(d.WantEmails)
   const [started, setStarted] = useState<RunStarted | null>(null)
   const lines = useMemo(() => niches.split('\n').map((s) => s.trim()).filter(Boolean), [niches])
@@ -164,7 +163,7 @@ function StartForm({ d }: { d: LeadsData }) {
   const page = queries * d.PagesPerQuery
   const emails = Number.isFinite(want) ? want : d.WantEmails
   // A run that looks for emails goes on to the next pages until it has enough.
-  const calls = emails > 0 && page > 0 ? page * Math.max(1, Math.floor(d.EmailSearchCalls / page)) : page
+  const calls = emails > 0 && page > 0 ? Math.max(page, d.EmailSearchCalls) : page
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -180,7 +179,7 @@ function StartForm({ d }: { d: LeadsData }) {
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else if (mode === 'any') {
       setBusy(true)
-      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true, max_channels: Number.isFinite(channels) ? channels : d.AnyChannels, want_emails: emails })
+      r = await send<{ run_id?: string }>('POST', '/api/leads/runs', { any: true, want_emails: emails })
       if (r.ok && r.body.run_id) return navigate(`/leads/runs/${encodeURIComponent(r.body.run_id)}`)
     } else {
       if (!file) return setErrors({ file: 'Choose a file.' })
@@ -214,17 +213,6 @@ function StartForm({ d }: { d: LeadsData }) {
             <div>
               <p>Nothing to type: Iris searches all {d.Kinds.length} of your niches, looks through a video from each channel and keeps the faceless ones that make your kind of video.</p>
               <p className="hint">{d.Kinds.join(' · ')}</p>
-              <div className="field" style={{ marginTop: 18 }}>
-                <span className="label">
-                  Channels to check <span className="opt">(shared out over your niches; the rest wait for Search for more)</span>
-                </span>
-                <div>
-                  <Stepper value={channels} onChange={setChannels} label="channels" max={d.AnyChannelsMax} />
-                </div>
-                <p className="err" role="alert">
-                  {errors.max_channels}
-                </p>
-              </div>
             </div>
           ) : (
             <div className="field">
@@ -242,7 +230,7 @@ function StartForm({ d }: { d: LeadsData }) {
           )}
           <div className="field">
             <span className="label">
-              Emails to find <span className="opt">(channels with no public email are skipped before the AI is used; 0 lists every channel)</span>
+              Emails to find <span className="opt">(channels with no public email are skipped before the AI is used; 0 lists {mode === 'any' ? `the first ${d.AnyChannels} channels` : 'every channel'}, with or without one)</span>
             </span>
             <div>
               <Stepper value={want} onChange={setWant} label="emails" min={0} max={d.WantEmailsMax} />
@@ -252,10 +240,14 @@ function StartForm({ d }: { d: LeadsData }) {
             </p>
           </div>
           <p className="hint" id="quota" aria-live="polite">
-            This run uses at most <b>{calls}</b> YouTube search calls: {queries} searches{calls > queries ? `, and up to ${calls / queries} pages of each` : ''}{emails > 0 && calls > page ? ` until it has ${emails} ${emails === 1 ? 'email' : 'emails'}` : ''}.
+            This run uses at most <b>{calls}</b> YouTube search calls{calls > page ? `: ${page} to start, then more pages until it has ${emails} ${emails === 1 ? 'email' : 'emails'}` : ''}.
             {d.SearchLeft >= 0 && ` This install has ${d.SearchLeft} of 100 left today; the count resets at midnight Pacific.`} Footage searches share the same YouTube quota.
           </p>
-          {d.SearchLeft >= 0 && calls > d.SearchLeft && <p className="hint">That is more search calls than are left today: the run will wait for the reset and go on by itself.</p>}
+          {d.SearchLeft >= 0 && calls > d.SearchLeft && (
+            <p className="hint">
+              {page > d.SearchLeft ? 'That is more search calls than are left today: the run will wait for the reset and go on by itself.' : `Only ${d.SearchLeft} are left today, so it may stop before it has them all. What it finds is kept.`}
+            </p>
+          )}
         </>
       ) : (
         <>

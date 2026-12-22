@@ -246,7 +246,7 @@ func runCalls(most, pages, want int) []int {
 	out := typedSearches(most)
 	for n := range out {
 		if out[n] *= max(1, pages); want > 0 && n > 0 {
-			out[n] *= max(1, leads.EmailSearchCalls/out[n])
+			out[n] = max(out[n], leads.EmailSearchCalls)
 		}
 	}
 	return out
@@ -278,7 +278,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
 	data["Files"] = s.leads.NicheFiles()
 	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
-	data["AnyChannels"], data["AnyChannelsMax"] = leads.DefaultAnyChannels, leads.MaxAnyChannels
+	data["AnyChannels"] = leads.DefaultAnyChannels // only without a number of emails
 	data["WantEmails"], data["WantEmailsMax"], data["EmailSearchCalls"] = s.leads.Config().WantEmails, leads.MaxWantEmails, leads.EmailSearchCalls
 	data["Accept"] = strings.Join(s.leads.Extensions(), ",")
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
@@ -341,6 +341,9 @@ func (s *Server) leadRunData(run leads.Run) map[string]any {
 	data := s.leadCommon()
 	data["R"], data["Batches"], data["Total"], data["Classes"], data["Terminal"] = leadRunViews1(run), batches, total, classes, run.State.Terminal()
 	data["MoreCalls"] = calls
+	if calls > 0 && run.WantEmails > run.Counts.WithEmail {
+		data["MoreCalls"] = max(calls, leads.EmailSearchCalls) // it searches on
+	}
 	data["MorePending"] = min(run.Pending, run.MaxChannels) // read by the next Search for more, with no search call
 	data["CanMore"] = run.State == leads.Done && (calls > 0 || run.Pending > 0) && !s.leads.Running(run.ID)
 	data["Route"] = leadRoute(run)
@@ -453,7 +456,7 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		NicheFileID string        `json:"niche_file_id"`
 		Any         bool          `json:"any"`          // Search any: every niche, nothing typed
 		WantEmails  *int          `json:"want_emails"`  // emails to look for, 0 = list every channel; absent = leads.want_emails
-		MaxChannels *int          `json:"max_channels"` // with any: the most channels to read; absent = the default
+		MaxChannels *int          `json:"max_channels"` // with any: the most channels the AI checks; absent = no cap, or the default when want_emails is 0
 	}
 	if err := decodeStrict(r, &body); err != nil {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "The request could not be read."})
@@ -485,7 +488,10 @@ func (s *Server) leadRunStart(w http.ResponseWriter, r *http.Request) {
 		want = *body.WantEmails
 	}
 	if body.Any {
-		n := leads.DefaultAnyChannels
+		n := 0
+		if want == 0 {
+			n = leads.DefaultAnyChannels
+		}
 		if body.MaxChannels != nil {
 			n = *body.MaxChannels
 		}

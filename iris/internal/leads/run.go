@@ -123,6 +123,8 @@ type Run struct {
 	// Batch numbers the run's searches: 1 for the first, one more for
 	// each Search for more (0 in runs from before it, read as 1).
 	Batch int `json:"batch,omitempty"`
+	// Any: a Search any run. Runs from before it have MaxChannels set.
+	Any bool `json:"any,omitempty"`
 	// MaxChannels caps the channels each search reads (Search any), 0 for
 	// no cap; Pending is how many found ones wait in pending.json.
 	MaxChannels int `json:"max_channels,omitempty"`
@@ -519,12 +521,12 @@ func (s *Service) CleanNiches(in []Niche) ([]Niche, request.FieldErrors) {
 // StartRun validates and queues a run (LEADS.md 7.1) that looks for
 // wantEmails emails, 0 for none in particular.
 func (s *Service) StartRun(niches []Niche, fileID string, wantEmails int) (string, request.FieldErrors, error) {
-	return s.startRun(niches, fileID, 0, wantEmails)
+	return s.startRun(niches, fileID, false, 0, wantEmails)
 }
 
 // startRun is StartRun with a cap on the channels each search reads, 0 for
 // none.
-func (s *Service) startRun(niches []Niche, fileID string, maxChannels, wantEmails int) (string, request.FieldErrors, error) {
+func (s *Service) startRun(niches []Niche, fileID string, any bool, maxChannels, wantEmails int) (string, request.FieldErrors, error) {
 	ns, ferrs := s.CleanNiches(niches)
 	if ferrs != nil {
 		return "", ferrs, nil
@@ -539,7 +541,7 @@ func (s *Service) startRun(niches []Niche, fileID string, maxChannels, wantEmail
 	now := s.now().UTC()
 	r := &Run{ID: newID("run_"), CreatedAt: now, NicheFileID: fileID, Niches: ns, State: Queued, PagesPerQuery: pages,
 		PublishedAfter: now.AddDate(0, 0, -max(1, s.o.Leads.RecentDays)),
-		Counts:         Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, MaxChannels: maxChannels}
+		Counts:         Counts{Dropped: map[string]int{}}, Notes: []request.Note{}, Batch: 1, Any: any, MaxChannels: maxChannels}
 	if r.filtered() { // the others don't judge length
 		r.ByLength, r.PerNiche, r.WantEmails = true, perNiche(len(ns)), wantEmails
 		if r.any() {

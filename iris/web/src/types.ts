@@ -434,7 +434,6 @@ export interface LeadsData extends LeadCommon {
   Kinds: string[]
   AnyQueries: number
   AnyChannels: number
-  AnyChannelsMax: number
   WantEmails: number
   WantEmailsMax: number
   EmailSearchCalls: number

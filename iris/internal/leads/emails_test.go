@@ -177,6 +177,50 @@ func TestWantEmailsAny(t *testing.T) {
 	}
 }
 
+// Without a cap Search any goes on as typed niches do: every channel is
+// read, and the last searches of its share go to as many niches as they can.
+func TestWantEmailsAnyUncapped(t *testing.T) {
+	ns := AnyNiches()
+	yt := emailPages(t, ns[0].Queries[0], 9, 4, 1)
+	e := newEnv(t, t.TempDir(), yt, watchingN(1, &fakeWatcher{}))
+	e.svc.emailCalls = 24
+	e.m.Func = passAll
+	id, ferrs, err := e.svc.StartAny(0, 100)
+	if ferrs != nil || err != nil {
+		t.Fatal(ferrs, err)
+	}
+	r := e.wait(id)
+	if r.State != Done || r.Pending != 0 || r.Counts.Channels != 16 || r.Counts.Scored != 4 || r.SearchCalls != 24 {
+		t.Fatalf("%+v", r)
+	}
+	if _, ferrs, _ := e.svc.StartAny(0, 0); ferrs["max_channels"] == "" {
+		t.Fatal("listing every channel needs a cap: the AI would judge them all")
+	}
+}
+
+func TestNextPages(t *testing.T) {
+	r := Run{Niches: AnyNiches(), PerNiche: anySearches, PagesPerQuery: 1, Queries: make([]QueryState, AnyQueries())}
+	for i := range r.Queries {
+		r.Queries[i] = QueryState{Pages: 2, Next: "t", Until: 2}
+	}
+	r.Queries[3].Done, r.Queries[3].Next = true, "" // the second niche's first search
+	for room, want := range map[int]string{0: "", 6: "0 6 9 12 15 18", 8: "0 1 4 6 9 12 15 18", 99: "0 1 2 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20"} {
+		qs, calls := r.nextPages(room)
+		var got []string
+		for i, q := range qs {
+			if q.Until == 3 {
+				got = append(got, fmt.Sprint(i))
+			}
+		}
+		if strings.Join(got, " ") != want || calls != len(got) {
+			t.Errorf("room %d: %q, %d calls", room, got, calls)
+		}
+	}
+	if r.Queries[0].Until != 2 {
+		t.Fatal("the run's own plan must not change")
+	}
+}
+
 // Shut down in its second round, a run goes on from there.
 func TestWantEmailsResumes(t *testing.T) {
 	yt, data := emailWorld(t, "corolla", 6, 2), t.TempDir()

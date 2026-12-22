@@ -165,7 +165,7 @@ func TestLeadFilterPages(t *testing.T) {
 	e := newLeadEnv(t, nil)
 	body := do(e.h, "GET", "/leads", nil).Body.String()
 	for _, want := range []string{`value="any"`, "Search any", "Your niches: Car and vehicle, Storytelling, Geopolitics, Nature, Movie and web series, Business breakdown, Food. Other topics are searched too, and Iris tells you.",
-		`id="max-channels" min="1" max="500" inputmode="numeric" value="150"`, `data-any="21"`, `data-searches="0 6 12 `} {
+		`or the first 150 with Search any`, `data-any="21"`, `data-searches="0 6 12 `} {
 		if !strings.Contains(body, want) {
 			t.Errorf("classic page lacks %q", want)
 		}
@@ -179,11 +179,11 @@ func TestLeadFilterPages(t *testing.T) {
 	h := e.srv.Handler()
 	var d struct {
 		Kinds                                   []string
-		AnyQueries, AnyChannels, AnyChannelsMax int
+		AnyQueries, AnyChannels int
 		Searches                                []int
 	}
 	json.Unmarshal(do(h, "GET", "/api/ui/leads", nil).Body.Bytes(), &d)
-	if len(d.Kinds) != 7 || d.AnyQueries != 21 || d.AnyChannels != 150 || d.AnyChannelsMax != 500 || len(d.Searches) != 31 || d.Searches[1] != 6 {
+	if len(d.Kinds) != 7 || d.AnyQueries != 21 || d.AnyChannels != 150 || len(d.Searches) != 31 || d.Searches[1] != 6 {
 		t.Fatalf("%+v", d)
 	}
 	if b := do(h, "GET", "/api/ui/leads/runs/"+id, nil).Body.String(); !strings.Contains(b, `"verdict":"unsure"`) || !strings.Contains(b, `"unconfirmed":["faceless","8+ minute videos"]`) {
@@ -246,8 +246,8 @@ func TestLeadWantEmails(t *testing.T) {
 	const niche = `"niches":[{"label":"corolla","queries":["corolla"],"about":""}]`
 	for body, want := range map[string]int{`{` + niche + `}`: 0, `{` + niche + `,"want_emails":7}`: 7, `{"any":true,"want_emails":100}`: 100} {
 		s := startOK(t, e, body)
-		if r := e.waitRun(t, s.RunID); r.WantEmails != want {
-			t.Errorf("%s: %d", body, r.WantEmails)
+		if r := e.waitRun(t, s.RunID); r.WantEmails != want || r.MaxChannels != 0 {
+			t.Errorf("%s: %d emails, %d channels", body, r.WantEmails, r.MaxChannels)
 		}
 	}
 	for _, n := range []string{"-1", "101"} {
@@ -255,7 +255,7 @@ func TestLeadWantEmails(t *testing.T) {
 			t.Errorf("%s: %d %s", n, r.code, r.body)
 		}
 	}
-	if c := runCalls(10, 1, 30); c[0] != 0 || c[1] != 42 || c[6] != 36 {
+	if c := runCalls(10, 1, 30); c[0] != 0 || c[1] != 50 || c[6] != 50 {
 		t.Error(c)
 	}
 	if c := runCalls(2, 1, 0); c[1] != 6 {
