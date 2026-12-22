@@ -132,6 +132,15 @@ func (s *Server) uiLeadRoutes(mux *http.ServeMux) {
 		}
 		s.uiJSON(w, s.leadRunData(run))
 	})
+	mux.HandleFunc("GET /api/ui/follow-up", func(w http.ResponseWriter, r *http.Request) {
+		data, err := s.followData()
+		if err != nil {
+			s.log.Error("leads: list failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The list could not be read."})
+			return
+		}
+		s.uiJSON(w, data)
+	})
 	mux.HandleFunc("GET /api/ui/leads/niches/{id}", func(w http.ResponseWriter, r *http.Request) {
 		data, ok := s.nicheData(r.PathValue("id"))
 		if !ok {

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Follow up · Iris</title>{{template "favicon"}}{{template "style" .}}</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Iris</a>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads">Leads</a><a href="/follow-up" aria-current="page">Follow up</a></nav>
+  {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
+</div></header>
+<section class="sign" aria-label="Follow up"><div class="wrap">
+  <div class="pict">{{template "icon" "done"}}</div>
+  <div><h1>Follow up</h1><p class="detail">The emails and links you saved from leads, by niche.</p></div>
+  <p class="big">{{add .NEmails .NLinks}}<small>saved</small></p>
+</div></section>
+<main class="wrap" id="page">
+<p class="err" id="err" role="alert"></p>
+<section class="fu" aria-labelledby="h-emails">
+  <div class="lhead"><h2 id="h-emails">Emails <span class="muted">{{.NEmails}}</span></h2>{{if .NEmails}}<button type="button" class="chip copyall">Copy all</button>{{end}}</div>
+  {{range .Emails}}<h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>
+  <ul class="fu-list">{{range .Rows}}<li><span><code>{{.Value}}</code><small class="muted"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}} · saved {{.At.Local.Format "Jan 2, 15:04"}}</small></span>
+    <button type="button" class="chip copy" data-copy="{{.Value}}" aria-label="Copy email">Copy</button><button type="button" class="save off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this email off Follow up" title="Take it off">{{template "icon" "close"}}</button></li>{{end}}</ul>
+  {{else}}<p class="empty">No emails saved yet. Open a lead run and press the plus next to an email.</p>{{end}}
+</section>
+<section class="fu" aria-labelledby="h-links">
+  <div class="lhead"><h2 id="h-links">Links <span class="muted">{{.NLinks}}</span></h2>{{if .NLinks}}<button type="button" class="chip copyall">Copy all</button>{{end}}</div>
+  {{range .Links}}<h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>
+  <ul class="fu-list">{{range .Rows}}<li><span><span><b>{{.Name}}</b> <a href="{{.Value}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.Value}}">{{.Text}}</a></span><small class="muted"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a> · saved {{.At.Local.Format "Jan 2, 15:04"}}</small></span>
+    <button type="button" class="chip copy" data-copy="{{.Value}}" aria-label="Copy link">Copy</button><button type="button" class="save off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this link off Follow up" title="Take it off">{{template "icon" "close"}}</button></li>{{end}}</ul>
+  {{else}}<p class="empty">No links saved yet. Open a lead run and press the plus next to a link.</p>{{end}}
+</section>
+</main>
+{{template "footer" .}}
+<script nonce="{{.Nonce}}">
+(function(){
+  async function copy(b, text){
+    const was = b.textContent;
+    try { await navigator.clipboard.writeText(text); } catch (e) {
+      const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    b.textContent = 'Copied'; setTimeout(() => b.textContent = was, 1500);
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.classList.contains('copyall')) copy(b, [...new Set([...b.closest('.fu').querySelectorAll('.copy')].map(x => x.dataset.copy))].join('\n'));
+    else if (b.classList.contains('copy')) copy(b, b.dataset.copy);
+    else if (b.classList.contains('off')) {
+      const err = document.getElementById('err'); err.textContent = ''; b.disabled = true;
+      let r = null;
+      try { r = await fetch('/api/leads/follow', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({picks: [{channel_id: b.dataset.ch, value: b.dataset.v}], on: false})}); } catch (x) {}
+      if (r && (r.ok || r.status === 404)) { location.reload(); return; }
+      b.disabled = false;
+      err.textContent = r ? 'Iris could not take this off. Try again.' : 'Iris is not answering. Check that it is running, then try again.';
+    }
+  });
+})();
+</script>
+</body></html>

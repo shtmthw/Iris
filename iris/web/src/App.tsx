@@ -1,5 +1,6 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { createContext, useContext, useState } from 'react'
+import { FollowUp } from './pages/FollowUp'
 import { Home } from './pages/Home'
 import { LeadRun } from './pages/LeadRun'
 import { Leads } from './pages/Leads'
@@ -25,6 +26,7 @@ function Page() {
   if (path === '/scripts') return <Scripts />
   if ((p = match('/scripts/:id', path))) return <Script id={p.id} />
   if (path === '/leads') return <Leads />
+  if (path === '/follow-up') return <FollowUp />
   if ((p = match('/leads/runs/:id', path))) return <LeadRun id={p.id} />
   if ((p = match('/leads/niches/:id', path))) return <Niches id={p.id} />
   return <Missing what="page" back="/" backLabel="Find footage" />

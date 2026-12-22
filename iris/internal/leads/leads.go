@@ -53,14 +53,16 @@ type Lead struct {
 	// The niche filter's result: the channel's niche, VerdictMatch or
 	// VerdictUnsure, and for unsure what it could not confirm. Empty in
 	// leads scored before the filter.
-	Kind        string    `json:"kind,omitempty"`
-	Verdict     string    `json:"verdict,omitempty"`
-	Unconfirmed []string  `json:"unconfirmed,omitempty"`
-	Watched     int       `json:"watched,omitempty"` // how many of its videos the model watched
-	Emails      []Email   `json:"emails"`
-	Links       []Link    `json:"links"`
-	FetchedAt   time.Time `json:"fetched_at"`
-	FirstSeenAt time.Time `json:"first_seen_at"`
+	Kind        string   `json:"kind,omitempty"`
+	Verdict     string   `json:"verdict,omitempty"`
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
+	Watched     int      `json:"watched,omitempty"` // how many of its videos the model watched
+	Emails      []Email  `json:"emails"`
+	Links       []Link   `json:"links"`
+	// Follow is what was picked for the Follow up tab (follow.go).
+	Follow      []Followed `json:"follow,omitempty"`
+	FetchedAt   time.Time  `json:"fetched_at"`
+	FirstSeenAt time.Time  `json:"first_seen_at"`
 }
 
 // Scored reports whether the lead step has scored the lead. An unscored

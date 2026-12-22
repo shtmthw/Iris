@@ -461,6 +461,7 @@ export interface LeadRow {
   watched?: number
   unconfirmed?: string[]
   emails: { address: string; type: string; from: string }[] | null
+  follow?: { value: string }[] // saved to Follow up
   URL: string
   About: string
   Groups: { Kind: string; Name: string; Links: LeadLink[] | null; More: LeadLink[] | null }[] | null
@@ -482,6 +483,30 @@ export interface LeadRunData extends LeadCommon {
   Route: Step[]
   Dropped: string[] | null
   Notes: ShownNote[] | null
+}
+
+/** FollowRow is an email or link saved to Follow up. */
+export interface FollowRow {
+  ChannelID: string
+  Channel: string
+  ChannelURL: string
+  Value: string
+  Text: string
+  Name: string
+  Site: string
+  At: string
+}
+
+export interface FollowGroup {
+  Niche: string
+  Rows: FollowRow[]
+}
+
+export interface FollowData extends LeadCommon {
+  Emails: FollowGroup[]
+  Links: FollowGroup[]
+  NEmails: number
+  NLinks: number
 }
 
 export interface NicheData extends LeadCommon {

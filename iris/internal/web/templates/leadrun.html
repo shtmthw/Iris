@@ -4,7 +4,7 @@
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/">Iris</a>
-  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads" aria-current="page">Leads</a></nav>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}<a href="/leads" aria-current="page">Leads</a><a href="/follow-up">Follow up</a></nav>
   {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
 </div></header>
 {{$closed := or (eq .R.State "failed") (eq .R.State "cancelled")}}
@@ -34,9 +34,11 @@
     <button type="button" class="chip" aria-pressed="false" data-f="nothing">Nothing found <span>{{index .Classes "nothing"}}</span></button>
   </div>{{end}}
 </div>
+{{if .Total}}<div class="savebar"><p class="muted">Press {{template "icon" "plus"}} to save an email or link to <a href="/follow-up">Follow up</a>.</p>
+  <button type="button" class="chip" id="save-all" title="The email on every confirmed channel shown">Save all emails <span></span></button><p class="err" id="save-err" role="alert"></p></div>{{end}}
 {{range .Batches}}<div class="lbatchwrap">
   {{if gt .N 1}}<h3 class="lbatch">Search {{.N}} <span class="muted">· {{len .Rows}} more channel{{if ne (len .Rows) 1}}s{{end}}</span></h3>{{end}}
-  {{with .Confirmed}}<div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
+  {{with .Confirmed}}<div class="lgrid sure">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
   {{with .Open}}<h3 class="lbatch">Not confirmed <span class="muted">· {{len .}} to check by hand</span></h3>
   <div class="lgrid">{{range .}}{{template "lead-card" .}}{{end}}</div>{{end}}
 </div>{{else}}<p class="empty">{{if .Terminal}}This run added no channels.{{else}}Channels appear here as they are found.{{end}}</p>{{end}}
@@ -74,16 +76,16 @@
   <p class="lc-style"{{with .Style}} title="{{.}}"{{end}}>{{if .Style}}{{.Style}}{{else}}<span class="muted">No style given</span>{{end}}</p>
   {{if .Verdict}}<p class="muted">{{if eq .Verdict "match"}}<b>Match</b>{{else}}<b>Unsure</b>{{end}} {{.Kind}}{{if .Unconfirmed}} · check: {{join .Unconfirmed ", "}}{{else if .Watched}} · nobody on camera in {{.Watched}} watched video{{if ne .Watched 1}}s{{end}}{{end}}</p>{{end}}
   <div class="lc-cx">
-    {{if .Emails}}{{with index .Emails 0}}<p class="lc-mail"><code title="{{.Address}}">{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{with .Site}}<p class="lc-src">Found on {{.}}</p>{{end}}{{end}}{{else}}<p class="lc-mail none">No email found</p>{{end}}
-    <ul class="lc-links">{{range .Shown}}<li><b>{{.Name}}</b><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.URL}}">{{.Text}}</a></li>{{else}}<li class="hint">{{if not .Emails}}Nothing in the channel's descriptions. YouTube may show a business email on the About page.{{else}}No links in the descriptions.{{end}}</li>{{end}}</ul>
+    {{if .Emails}}{{with index .Emails 0}}<p class="lc-mail"><code title="{{.Address}}">{{.Address}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button><button type="button" class="save" data-ch="{{$.ChannelID}}" data-v="{{.Address}}" aria-pressed="{{$.Follows .Address}}" aria-label="Save this email to Follow up" title="Save this email to Follow up">{{template "icon" "plus"}}{{template "icon" "done"}}</button></p>{{with .Site}}<p class="lc-src">Found on {{.}}</p>{{end}}{{end}}{{else}}<p class="lc-mail none">No email found</p>{{end}}
+    <ul class="lc-links">{{range .Shown}}<li><b>{{.Name}}</b><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow" title="{{.URL}}">{{.Text}}</a><button type="button" class="save" data-ch="{{$.ChannelID}}" data-v="{{.URL}}" aria-pressed="{{$.Follows .URL}}" aria-label="Save this link to Follow up" title="Save this link to Follow up">{{template "icon" "plus"}}{{template "icon" "done"}}</button></li>{{else}}<li class="hint">{{if not .Emails}}Nothing in the channel's descriptions. YouTube may show a business email on the About page.{{else}}No links in the descriptions.{{end}}</li>{{end}}</ul>
   </div>
   <div class="lc-foot">
     <a href="{{.About}}" target="_blank" rel="noopener noreferrer">About page {{template "icon" "link"}}</a>
     {{if .Hidden}}<button type="button" class="chip all" data-for="cx-{{.ChannelID}}" data-title="{{.Title}}">Show all · {{.Hidden}} more</button>{{end}}
   </div>
   {{if .Hidden}}<template id="cx-{{.ChannelID}}">
-    {{range .Emails}}<p class="cx-mail"><code>{{.Address}}{{with .Site}} <small>found on {{.}}</small>{{end}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button></p>{{end}}
-    {{range .Groups}}<div class="cx-lk"><b>{{.Name}}</b><span>{{range .Links}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}{{range .More}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a>{{end}}</span></div>{{end}}
+    {{range .Emails}}<p class="cx-mail"><code>{{.Address}}{{with .Site}} <small>found on {{.}}</small>{{end}}</code><button type="button" class="chip copy" data-copy="{{.Address}}" aria-label="Copy email">Copy</button><button type="button" class="save" data-ch="{{$.ChannelID}}" data-v="{{.Address}}" aria-pressed="{{$.Follows .Address}}" aria-label="Save this email to Follow up" title="Save this email to Follow up">{{template "icon" "plus"}}{{template "icon" "done"}}</button></p>{{end}}
+    {{range .Groups}}<div class="cx-lk"><b>{{.Name}}</b><span>{{range .Links}}<span class="cx-one"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a><button type="button" class="save" data-ch="{{$.ChannelID}}" data-v="{{.URL}}" aria-pressed="{{$.Follows .URL}}" aria-label="Save this link to Follow up" title="Save this link to Follow up">{{template "icon" "plus"}}{{template "icon" "done"}}</button></span>{{end}}{{range .More}}<span class="cx-one"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer nofollow">{{linktext .URL}}</a><button type="button" class="save" data-ch="{{$.ChannelID}}" data-v="{{.URL}}" aria-pressed="{{$.Follows .URL}}" aria-label="Save this link to Follow up" title="Save this link to Follow up">{{template "icon" "plus"}}{{template "icon" "done"}}</button></span>{{end}}</span></div>{{end}}
   </template>{{end}}
 </article>{{end}}
 {{template "footer" .}}
@@ -106,6 +108,27 @@
     more.disabled = false; more.querySelector('span').textContent = 'Search for more';
     err.textContent = (j.errors && j.errors.form) || (r ? 'Iris could not start this. Try again.' : 'Iris is not answering. Check that it is running, then try again.');
   });
+  // ---- Follow up ----
+  const saveAll = document.getElementById('save-all');
+  const unsaved = () => [...document.querySelectorAll('.sure .lc:not([hidden]) .lc-mail .save[aria-pressed="false"]')];
+  function countUnsaved(){ if (saveAll) { const n = unsaved().length; saveAll.hidden = !n; saveAll.querySelector('span').textContent = n; } }
+  // The same email or link can stand on the card, in Show all and in its template.
+  function mark(ch, v, on){
+    const roots = [document, ...[...document.querySelectorAll('template')].map(t => t.content)];
+    roots.forEach(r => r.querySelectorAll('.save').forEach(b => { if (b.dataset.ch === ch && b.dataset.v === v) b.setAttribute('aria-pressed', String(on)); }));
+  }
+  async function follow(bs, on){
+    const err = document.getElementById('save-err'), picks = bs.map(b => ({channel_id: b.dataset.ch, value: b.dataset.v}));
+    err.textContent = '';
+    picks.forEach(p => mark(p.channel_id, p.value, on)); countUnsaved();
+    let r = null, j = {};
+    try { r = await fetch('/api/leads/follow', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({picks, on})}); j = await r.json().catch(() => ({})); } catch (e) {}
+    if (r && r.ok) return;
+    picks.forEach(p => mark(p.channel_id, p.value, !on)); countUnsaved();
+    err.textContent = (j.errors && j.errors.form) || (r ? 'Iris could not save this. Try again.' : 'Iris is not answering. Check that it is running, then try again.');
+  }
+  if (saveAll) saveAll.addEventListener('click', () => follow(unsaved(), true));
+  countUnsaved();
   const chips = document.querySelectorAll('.lfilter .chip');
   chips.forEach(c => c.addEventListener('click', () => {
     const f = c.dataset.f;
@@ -117,6 +140,7 @@
       b.hidden = n === 0; shown += n;
     });
     document.getElementById('none').hidden = shown > 0;
+    countUnsaved();
   }));
   const dlg = document.getElementById('cxd'), root = document.documentElement;
   // The page behind Show all doesn't scroll; closing it any way (Close,
@@ -131,6 +155,7 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (b && b.classList.contains('copy')) copy(b);
+    else if (b && b.classList.contains('save')) follow([b], b.getAttribute('aria-pressed') !== 'true');
     else if (b && b.classList.contains('all')) {
       const t = document.getElementById(b.dataset.for);
       document.getElementById('cxd-title').textContent = b.dataset.title;

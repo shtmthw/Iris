@@ -1795,6 +1795,9 @@ func (s *Service) dropSeen(w *Work) error {
 		return nil
 	}
 	return s.store.Remove(func(l Lead) bool {
+		if len(l.Follow) > 0 {
+			return false // picked by hand: a person decides on it
+		}
 		// A lead outside the niches may be there for its games.
 		return why[l.ChannelID] == DropOnCamera || why[l.ChannelID] == DropGames && l.Kind != KindOther
 	})

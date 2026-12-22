@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react'
 
-// A small router over the History API: Iris has seven pages, and each one
+// A small router over the History API: Iris has eight pages, and each one
 // is also a server route, so a reload or a shared link opens the same page.
 
 interface Loc {

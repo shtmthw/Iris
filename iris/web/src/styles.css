@@ -2528,3 +2528,139 @@ ol.rows > li.rowlink:hover {
     opacity: 0.7;
   }
 }
+
+/* ---- Follow up ---- */
+
+.savebtn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.savebtn:hover {
+  background: var(--chip-hover);
+  color: var(--text);
+}
+.savebtn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.savebtn svg {
+  width: 15px;
+  height: 15px;
+}
+.lc-links li,
+.cx-one {
+  align-items: center;
+}
+.lc-links .savebtn,
+.cx-one .savebtn {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  background: var(--chip);
+}
+.lc-links .savebtn[aria-pressed='true'],
+.cx-one .savebtn[aria-pressed='true'] {
+  background: var(--accent);
+}
+.lc-links .savebtn svg,
+.cx-one .savebtn svg {
+  width: 12px;
+  height: 12px;
+}
+.cx-one {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.cx-one a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.savebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 18px;
+}
+.savebar p svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+.savebar .chip {
+  margin-left: auto;
+}
+.savebar .err {
+  flex-basis: 100%;
+}
+.savebar .err:empty {
+  display: none;
+}
+.fu-title {
+  font-size: 24px;
+}
+.fu-title .muted,
+.fu-group h3 .muted {
+  font-weight: 400;
+}
+.fu-group {
+  margin-bottom: 30px;
+}
+.fu-group h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.fu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+}
+.fu-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  margin-right: auto;
+}
+.fu-main code {
+  font: inherit;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.fu-main .small {
+  overflow-wrap: anywhere;
+}
+.fu-link {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.fu-link b {
+  flex: none;
+  font-weight: 550;
+  color: var(--muted);
+}
+.fu-link a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fu-row .chip {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.fu-row .savebtn {
+  background: var(--chip);
+}

@@ -23,6 +23,7 @@ const paths: Record<string, React.ReactNode> = {
     </>
   ),
   finish: <path d="M5.5 21V4M5.5 4.5h11l-2.5 4 2.5 4h-11" />,
+  plus: <path d="M12 5v14M5 12h14" />,
   done: <path d="m4.5 12.5 5 5 10-11" />,
   failed: <path d="M6 6l12 12M18 6 6 18" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,

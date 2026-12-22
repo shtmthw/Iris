@@ -67,7 +67,7 @@ function Nav({ c }: { c: Common | null }) {
   const tabs = [
     { href: '/', label: 'Find footage', on: path === '/' || path.startsWith('/requests/') },
     ...(c?.ScriptsOn ? [{ href: '/scripts', label: 'From a script', on: path.startsWith('/scripts') }] : []),
-    ...(c?.LeadsOn ? [{ href: '/leads', label: 'Leads', on: path.startsWith('/leads') }] : []),
+    ...(c?.LeadsOn ? [{ href: '/leads', label: 'Leads', on: path.startsWith('/leads') }, { href: '/follow-up', label: 'Follow up', on: path === '/follow-up' }] : []),
   ]
   return (
     <LayoutGroup id="nav">

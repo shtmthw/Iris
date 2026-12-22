@@ -109,6 +109,8 @@ Status: all unit, integration and dashboard tests pass with `-race`. First live 
 
 **Emails first (2026-12-23).** `leads/emails.go`: a run looks for `leads.want_emails` emails (default 30, 0 = list every channel). Channels that publish none are dropped in Qualify, before any AI call, and `searchOn` sends the run back to Searching for the next pages until it has enough or has used 50 search calls. Search any works the same way, with no channel cap unless `want_emails` is 0. Live on 2026-12-23 ("car", 32 wanted): 1,327 channels read, 164 judged, 25 leads, all with an email, for about 153k tokens and 42 searches in 19 minutes; the run before spent as many tokens on 5 emails.
 
+**Follow up tab (2026-12-23).** `/follow-up` lists the emails and links picked on leads (`Lead.Follow` in `leads/follow.go`, `web/follow.go`, `POST /api/leads/follow`), in an Emails and a Links list by niche. They live on the lead, so they go with it under the 30-day rule. No statuses, nothing is sent.
+
 ### Two LLM backends (`llm.fallback`, 2026-12-20)
 
 `llm.fallback` adds a second OpenAI-format backend; `setup.Model` wraps both in `llm.Fallback` (`internal/llm/fallback.go`), which skips a primary with no key ready and retries any backend failure once on the fallback. The hosted server runs Google `gemini-3.5-flash-lite` (backend `openai`, Google's OpenAI-compatible `base_url`, the Google key in the key server's `openai` slot) for scoring and cutting, with OpenRouter free as the fallback (`nemotron-3.5-super-vl:free` scores, `google/gemma-4-26b-a4b-it:free` cuts). Neither free provider works alone (Gemini rate limits and 503s; OpenRouter's nemotron refuses frames; OpenRouter free has a daily quota per key). Details in `iris/README.md`.

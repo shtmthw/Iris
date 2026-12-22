@@ -1,8 +1,10 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { motion } from 'motion/react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { usePublish } from '../App'
-import { copyText, day, errorsOf, linkText, safeHref, send, setTitle, subs, typing, usePage, when, word } from '../lib'
+import { day, errorsOf, linkText, safeHref, send, setTitle, subs, typing, usePage, when, word } from '../lib'
 import type { LeadRow, LeadRunData } from '../types'
+import { Link } from '../router'
+import { Address, CopyChip, foundOn } from '../ui/contact'
 import { Arrow, Icon } from '../ui/icons'
 import { InView, Item, Reveal } from '../ui/motion'
 import { Big, Eyebrow, Loading, Missing, Notes, Offline, Route, Ticker } from '../ui/shell'
@@ -22,44 +24,24 @@ export function LeadRun({ id }: { id: string }) {
   return <RunPage d={d} reload={page.reload} failed={page.failed} />
 }
 
-function CopyChip({ text }: { text: string }) {
-  const [done, setDone] = useState(false)
+/** Follow is what is saved to Follow up, and the way to change it. */
+interface Follow {
+  has: (channel: string, value: string) => boolean
+  set: (picks: { channel_id: string; value: string }[], on: boolean) => void
+}
+const FollowCtx = createContext<Follow>({ has: () => false, set: () => {} })
+
+/** SaveButton saves one email or link to Follow up, or takes it off. */
+function SaveButton({ r, value, what }: { r: LeadRow; value: string; what: string }) {
+  const f = useContext(FollowCtx)
+  const on = f.has(r.channel_id, value)
+  const label = on ? `Take this ${what} off Follow up` : `Save this ${what} to Follow up`
   return (
-    <motion.button
-      type="button"
-      className="chip"
-      aria-label="Copy email"
-      whileTap={{ scale: 0.92 }}
-      onClick={async () => {
-        if (await copyText(text)) {
-          setDone(true)
-          setTimeout(() => setDone(false), 1500)
-        }
-      }}
-    >
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span key={String(done)} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.15 }}>
-          {done ? 'Copied' : 'Copy'}
-        </motion.span>
-      </AnimatePresence>
+    <motion.button type="button" className="savebtn" aria-pressed={on} aria-label={label} title={label} whileTap={{ scale: 0.85 }} onClick={() => f.set([{ channel_id: r.channel_id, value }], !on)}>
+      <Icon name={on ? 'done' : 'plus'} />
     </motion.button>
   )
 }
-
-/** Address is an email that breaks before its @ when it needs two lines. */
-function Address({ a }: { a: string }) {
-  const at = a.lastIndexOf('@')
-  return (
-    <code title={a}>
-      {a.slice(0, at)}
-      <wbr />
-      {a.slice(at)}
-    </code>
-  )
-}
-
-/** foundOn is the website an email came from, '' for one from YouTube. */
-const foundOn = (from: string) => (from?.startsWith('site:') ? from.slice(5) : '')
 
 function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) => void }) {
   const mail = r.emails?.[0]
@@ -108,6 +90,7 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
           <p className="lc-mail">
             <Address a={mail.address} />
             <CopyChip text={mail.address} />
+            <SaveButton r={r} value={mail.address} what="email" />
           </p>
           {foundOn(mail.from) && <p className="lc-src">Found on {foundOn(mail.from)}</p>}
         </div>
@@ -124,6 +107,7 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
                 <a href={safeHref(l.URL)} target="_blank" rel="noopener noreferrer nofollow" title={l.URL} className="ulink">
                   {l.Text}
                 </a>
+                <SaveButton r={r} value={l.URL} what="link" />
               </li>
             ))
         ) : (
@@ -198,6 +182,7 @@ function Contacts({ r, onClose }: { r: LeadRow | null; onClose: () => void }) {
                 <p className="lc-mail">
                   <Address a={e.address} />
                   <CopyChip text={e.address} />
+                  <SaveButton r={r} value={e.address} what="email" />
                 </p>
                 {foundOn(e.from) && <p className="lc-src">Found on {foundOn(e.from)}</p>}
               </div>
@@ -209,9 +194,12 @@ function Contacts({ r, onClose }: { r: LeadRow | null; onClose: () => void }) {
                   {[...(g.Links ?? []), ...(g.More ?? [])]
                     .filter((l) => safeHref(l.url))
                     .map((l) => (
-                      <a key={l.url} href={safeHref(l.url)} target="_blank" rel="noopener noreferrer nofollow" className="ulink">
-                        {linkText(l.url)}
-                      </a>
+                      <span key={l.url} className="cx-one">
+                        <a href={safeHref(l.url)} target="_blank" rel="noopener noreferrer nofollow" className="ulink">
+                          {linkText(l.url)}
+                        </a>
+                        <SaveButton r={r} value={l.url} what="link" />
+                      </span>
                     ))}
                 </span>
               </div>
@@ -240,6 +228,27 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
   const batches = (d.Batches ?? []).map((b) => ({ ...b, rows: (b.Rows ?? []).filter((r) => !filter || r.Class === filter) })).filter((b) => b.rows.length)
   const cls = d.Classes ?? {}
 
+  // ---- Follow up ----
+  // What was pressed here wins over the page's data, which may be older.
+  const [pressed, setPressed] = useState<Record<string, boolean>>({})
+  const [saveErr, setSaveErr] = useState('')
+  const key = (channel: string, value: string) => channel + ' ' + value
+  const stored = useMemo(() => new Set((d.Batches ?? []).flatMap((b) => (b.Rows ?? []).flatMap((r) => (r.follow ?? []).map((f) => key(r.channel_id, f.value))))), [d])
+  const follow: Follow = {
+    has: (c, v) => pressed[key(c, v)] ?? stored.has(key(c, v)),
+    set: async (picks, on) => {
+      setSaveErr('')
+      const mark = (to: boolean) => setPressed((p) => ({ ...p, ...Object.fromEntries(picks.map((x) => [key(x.channel_id, x.value), to])) }))
+      mark(on)
+      const r = await send('POST', '/api/leads/follow', { picks, on })
+      if (r.ok) return
+      mark(!on)
+      setSaveErr(errorsOf(r, 'Iris could not save this. Try again.').form ?? 'Iris could not save this. Try again.')
+    },
+  }
+  // The email each confirmed channel's card shows, when it isn't saved yet.
+  const unsaved = batches.flatMap((b) => b.rows.filter(confirmed)).flatMap((r) => (r.emails?.[0] && !follow.has(r.channel_id, r.emails[0].address) ? [{ channel_id: r.channel_id, value: r.emails[0].address }] : []))
+
   async function stop() {
     if (!window.confirm('Stop this run? The leads found so far are kept.')) return
     setStopMsg('Stopping…')
@@ -256,7 +265,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
   }
 
   return (
-    <>
+    <FollowCtx.Provider value={follow}>
       <Ticker label="Lead run" what={`Started ${when(R.created_at)} · ${R.Queries} ${R.Queries === 1 ? 'query' : 'queries'}`} live={!d.Terminal} />
       <Offline show={failed} />
       <div className="wrap">
@@ -328,6 +337,21 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
               </span>
             )}
           </div>
+          {d.Total > 0 && (
+            <div className="savebar">
+              <p className="muted small">
+                Press <Icon name="plus" /> to save an email or link to <Link href="/follow-up">Follow up</Link>.
+              </p>
+              {unsaved.length > 0 && (
+                <button type="button" className="chip" onClick={() => follow.set(unsaved, true)} title="The email on every confirmed channel shown">
+                  Save all emails <span className="n">{unsaved.length}</span>
+                </button>
+              )}
+              <p className="err" role="alert">
+                {saveErr}
+              </p>
+            </div>
+          )}
           {batches.map((b) => (
             <div key={b.N}>
               {b.N > 1 && (
@@ -424,6 +448,6 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
         </section>
       </div>
       <Contacts r={all} onClose={() => setAll(null)} />
-    </>
+    </FollowCtx.Provider>
   )
 }

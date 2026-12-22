@@ -44,6 +44,8 @@ func (s *Server) leadRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/leads/niches/{id}/cancel", s.nicheCancel)
 	mux.HandleFunc("DELETE /api/leads/niches/{id}", s.nicheDelete)
 	mux.HandleFunc("GET /api/leads", s.leadList)
+	mux.HandleFunc("GET /follow-up", s.orUI(s.followPage))
+	mux.HandleFunc("POST /api/leads/follow", s.followSet)
 	s.uiLeadRoutes(mux)
 }
 

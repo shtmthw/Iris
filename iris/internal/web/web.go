@@ -100,6 +100,7 @@ var funcs = template.FuncMap{
 	"keystate": keyState,
 	"inc":      func(i int) int { return i + 1 },
 	"sub":      func(a, b int) int { return a - b },
+	"add":      func(a, b int) int { return a + b },
 	"flagword": func(f string) string {
 		if w, ok := flagWords[f]; ok {
 			return w

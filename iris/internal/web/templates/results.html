@@ -4,7 +4,7 @@
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/">Iris</a>
-  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}{{if .LeadsOn}}<a href="/leads">Leads</a>{{end}}</nav>
+  <nav aria-label="Main"><a href="/">Find footage</a>{{if .ScriptsOn}}<a href="/scripts">From a script</a>{{end}}{{if .LeadsOn}}<a href="/leads">Leads</a><a href="/follow-up">Follow up</a>{{end}}</nav>
   {{with .Keys}}<span class="status">{{.Origin}}</span>{{end}}
 </div></header>
 <section class="sign{{if .Sign.Closed}} closed{{end}}" aria-label="Request status"><div class="wrap">
