@@ -46,6 +46,18 @@ function CopyChip({ text }: { text: string }) {
   )
 }
 
+/** Address is an email that breaks before its @ when it needs two lines. */
+function Address({ a }: { a: string }) {
+  const at = a.lastIndexOf('@')
+  return (
+    <code title={a}>
+      {a.slice(0, at)}
+      <wbr />
+      {a.slice(at)}
+    </code>
+  )
+}
+
 /** foundOn is the website an email came from, '' for one from YouTube. */
 const foundOn = (from: string) => (from?.startsWith('site:') ? from.slice(5) : '')
 
@@ -94,7 +106,7 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
       {mail ? (
         <div>
           <p className="lc-mail">
-            <code title={mail.address}>{mail.address}</code>
+            <Address a={mail.address} />
             <CopyChip text={mail.address} />
           </p>
           {foundOn(mail.from) && <p className="lc-src">Found on {foundOn(mail.from)}</p>}
@@ -184,7 +196,7 @@ function Contacts({ r, onClose }: { r: LeadRow | null; onClose: () => void }) {
             {(r.emails ?? []).map((e) => (
               <div key={e.address}>
                 <p className="lc-mail">
-                  <code>{e.address}</code>
+                  <Address a={e.address} />
                   <CopyChip text={e.address} />
                 </p>
                 {foundOn(e.from) && <p className="lc-src">Found on {foundOn(e.from)}</p>}
