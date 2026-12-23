@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +26,10 @@ func TestBusySourceNote(t *testing.T) {
 		sources.Commons: &busyAdapter{fakeAdapter{name: sources.Commons, types: video}},
 		sources.NASA:    &fakeAdapter{name: sources.NASA, types: video},
 	}
+	e.p.d.Sources = []request.SourceInfo{
+		{Name: sources.Commons, Display: "Wikimedia Commons", Supports: video, Enabled: true},
+		{Name: sources.NASA, Display: "NASA", Supports: video, Enabled: true},
+	}
 	e.p.Start()
 	defer e.p.Shutdown()
 	id, ferrs, err := e.p.Submit(request.Form{Description: "rice", SearchTerms: "rice", MediaTypes: []string{"video"}, Sources: []string{sources.Commons, sources.NASA}, IncludeDiscovery: ptr(false)})
@@ -41,7 +44,7 @@ func TestBusySourceNote(t *testing.T) {
 	st, _ := request.LoadStatus(filepath.Join(e.cfg.OutputRoot, id))
 	n := 0
 	for _, x := range st.Notes {
-		if x.Code == request.CodeSourceBusy && strings.HasSuffix(x.Message, "was too busy to search for video, so it was skipped. Search again in a few minutes to include it.") && strings.Contains(x.Message, "Commons") {
+		if x.Code == request.CodeSourceBusy && x.Message == "Wikimedia Commons was too busy to search for video, so it was skipped. Search again in a few minutes to include it." {
 			n++
 		}
 		if x.Code == request.CodeSourceFailed {
