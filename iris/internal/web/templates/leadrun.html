@@ -65,13 +65,14 @@
   <div class="cxd-head"><h2 id="cxd-title"></h2><button type="button" class="chip" id="cxd-close">Close</button></div>
   <div class="cxd-body" id="cxd-body"></div>
 </dialog>
-{{define "lead-card"}}<article class="lc" data-contact="{{.Class}}">
+{{define "lead-card"}}<article class="lc" data-contact="{{.Class}}"{{if .Mailed}} data-mailed="1"{{end}}>
   <div class="lc-top">
     {{if .Scored}}<p class="lc-fit" title="How clearly the channel is about the topic, 0 to 100"><b>{{.Fit}}</b><small>topic</small></p>{{else}}<p class="lc-fit lc-unscored" title="Not scored: the AI step failed for this channel. Its next run scores it."><b>–</b><small>not scored</small></p>{{end}}
     <div class="lc-name">
       <h3><a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="{{.Title}}">{{.Title}}</a></h3>
       <p class="muted">{{with .CustomURL}}{{.}} · {{end}}{{subs .SubscribersHidden .Subscribers}}{{with .Country}} · {{.}}{{end}}</p>
     </div>
+    {{if .Mailed}}<span class="mailed" title="Mailed from Follow up. New runs leave this channel out.">Mailed</span>{{end}}
   </div>
   <p class="lc-style"{{with .Style}} title="{{.}}"{{end}}>{{if .Style}}{{.Style}}{{else}}<span class="muted">No style given</span>{{end}}</p>
   {{if .Verdict}}<p class="muted">{{if eq .Verdict "match"}}<b>Match</b>{{else}}<b>Unsure</b>{{end}} {{.Kind}}{{if .Unconfirmed}} · check: {{join .Unconfirmed ", "}}{{else if .Watched}} · nobody on camera in {{.Watched}} watched video{{if ne .Watched 1}}s{{end}}{{end}}</p>{{end}}
@@ -110,7 +111,7 @@
   });
   // ---- Follow up ----
   const saveAll = document.getElementById('save-all');
-  const unsaved = () => [...document.querySelectorAll('.sure .lc:not([hidden]) .lc-mail .save[aria-pressed="false"]')];
+  const unsaved = () => [...document.querySelectorAll('.sure .lc:not([hidden]):not([data-mailed]) .lc-mail .save[aria-pressed="false"]')];
   function countUnsaved(){ if (saveAll) { const n = unsaved().length; saveAll.hidden = !n; saveAll.querySelector('span').textContent = n; } }
   // The same email or link can stand on the card, in Show all and in its template.
   function mark(ch, v, on){

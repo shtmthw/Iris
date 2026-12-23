@@ -46,6 +46,7 @@ func (s *Server) leadRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/leads", s.leadList)
 	mux.HandleFunc("GET /follow-up", s.orUI(s.followPage))
 	mux.HandleFunc("POST /api/leads/follow", s.followSet)
+	mux.HandleFunc("POST /api/leads/mailed", s.mailedSet)
 	s.uiLeadRoutes(mux)
 }
 
@@ -103,6 +104,8 @@ type leadRow struct {
 	// Scored is false when the lead step has not scored the lead: its fit
 	// shows as a dash, not 0.
 	Scored bool
+	// Mailed: a draft to it was opened from Follow up.
+	Mailed bool
 	// Shown are the links a card has room for; Hidden counts the emails
 	// and links only Show all lists.
 	Shown  []shownLink
@@ -314,6 +317,7 @@ func (s *Server) leadRunPage(w http.ResponseWriter, r *http.Request) {
 // leadRunData is what a lead run's page shows.
 func (s *Server) leadRunData(run leads.Run) map[string]any {
 	all, _ := s.leads.Store().All()
+	mailed, _ := s.leads.Mailed()
 	// Each search's leads come after the earlier searches', highest fit
 	// first within a search: Search for more appends.
 	var batches []leadBatch
@@ -330,6 +334,7 @@ func (s *Server) leadRunData(run leads.Run) map[string]any {
 			i = len(batches) - 1
 		}
 		r := rowOf(l)
+		r.Mailed = !mailed.Lead(l.ChannelID, l.Emails).IsZero()
 		batches[i].Rows = append(batches[i].Rows, r)
 		classes[r.Class]++
 		total++
@@ -369,9 +374,9 @@ func leadRunViews1(r leads.Run) leadRunView { return runViews([]leads.Run{r})[0]
 func droppedWords(m map[string]int) []string {
 	words := map[string]string{leads.DropUnavailable: "unavailable", leads.DropInactive: "inactive", leads.DropFetchFailed: "not readable", leads.DropNoMatch: "not matching",
 		leads.DropShort: "short videos only", leads.DropLanguage: "in another language", leads.DropGames: "video games", leads.DropOnCamera: "with someone on camera",
-		leads.DropNoEmail: "with no public email"}
+		leads.DropNoEmail: "with no public email", leads.DropMailed: "already mailed"}
 	var out []string
-	for _, k := range []string{leads.DropNoEmail, leads.DropOnCamera, leads.DropGames, leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
+	for _, k := range []string{leads.DropMailed, leads.DropNoEmail, leads.DropOnCamera, leads.DropGames, leads.DropNoMatch, leads.DropShort, leads.DropLanguage, leads.DropUnavailable, leads.DropInactive, leads.DropFetchFailed} {
 		if n := m[k]; n > 0 {
 			out = append(out, fmt.Sprintf("%d %s", n, words[k]))
 		}

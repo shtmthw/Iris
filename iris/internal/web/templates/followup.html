@@ -14,10 +14,11 @@
 </div></section>
 <main class="wrap" id="page">
 <p class="err" id="err" role="alert"></p>
+<p class="muted">Mailing a creator from here keeps the channel and the address out of new leads.</p>
 <section class="fu" aria-labelledby="h-emails">
   <div class="lhead"><h2 id="h-emails">Emails <span class="muted">{{.NEmails}}</span></h2>{{if .NEmails}}<div class="fu-end"><label for="mail-app" class="muted">Open drafts in</label> <select id="mail-app"><option value="gmail">Gmail</option><option value="app">Mail app</option></select><button type="button" class="chip copyall">Copy all</button></div>{{end}}</div>
-  {{range .Emails}}<div class="fu-card"><div class="fu-top"><h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>{{if gt (len .Rows) 1}}<button type="button" class="chip copyall" aria-label="Copy the emails of {{.Niche}}">Copy</button><button type="button" class="chip mailall" aria-label="Mail all {{.Niche}}" title="One draft with everyone in BCC, so they don't see each other">{{template "icon" "mail"}} Mail all</button>{{end}}</div>
-  <ul>{{range .Rows}}<li><code>{{.Value}}</code><span class="ch" title="Saved {{.At.Local.Format "Jan 2, 15:04"}}"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}}</span><span class="acts"><button type="button" class="ib mail" data-to="{{.Value}}" aria-label="Mail {{.Channel}}" title="Write to this address">{{template "icon" "mail"}}</button><button type="button" class="ib copy" data-copy="{{.Value}}" aria-label="Copy email" title="Copy">{{template "icon" "copy"}}</button><button type="button" class="ib off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this email off Follow up" title="Take it off">{{template "icon" "close"}}</button></span></li>{{end}}</ul></div>
+  {{range .Emails}}<div class="fu-card"><div class="fu-top"><h3>{{.Niche}} <span class="muted">{{len .Rows}}</span></h3>{{if gt (len .Rows) 1}}<button type="button" class="chip copyall" aria-label="Copy the emails of {{.Niche}}">Copy</button>{{end}}{{if gt .ToMail 1}}<button type="button" class="chip mailall" aria-label="Mail all {{.Niche}}" title="One draft with everyone in BCC, so they don't see each other">{{template "icon" "mail"}} {{if lt .ToMail (len .Rows)}}Mail the other {{.ToMail}}{{else}}Mail all{{end}}</button>{{end}}</div>
+  <ul>{{range .Rows}}<li{{if not .Mailed.IsZero}} class="was"{{end}}><code>{{.Value}}</code><span class="ch" title="Saved {{.At.Local.Format "Jan 2, 15:04"}}"><a href="{{.ChannelURL}}" target="_blank" rel="noopener noreferrer">{{.Channel}}</a>{{with .Site}} · found on {{.}}{{end}}</span><span class="acts">{{if not .Mailed.IsZero}}<span class="mailed" title="New runs leave this channel out">Mailed {{.Mailed.Local.Format "Jan 2"}} <button type="button" class="undo" data-ch="{{.ChannelID}}" data-v="{{.Value}}" title="Not sent? New runs may find it again." aria-label="Undo mailed for {{.Channel}}">Undo</button></span>{{end}}<button type="button" class="ib mail" data-ch="{{.ChannelID}}" data-to="{{.Value}}"{{if not .Mailed.IsZero}} data-was="1"{{end}} aria-label="Mail {{.Channel}}" title="Write to this address">{{template "icon" "mail"}}</button><button type="button" class="ib copy" data-copy="{{.Value}}" aria-label="Copy email" title="Copy">{{template "icon" "copy"}}</button><button type="button" class="ib off" data-ch="{{.ChannelID}}" data-v="{{.Value}}" aria-label="Take this email off Follow up" title="Take it off">{{template "icon" "close"}}</button></span></li>{{end}}</ul></div>
   {{else}}<p class="empty">No emails saved yet. Open a lead run and press the plus next to an email.</p>{{end}}
 </section>
 <section class="fu" aria-labelledby="h-links">
@@ -42,19 +43,28 @@
   const BATCH = 40, app = document.getElementById('mail-app');
   try { if (app && JSON.parse(localStorage.getItem('iris.mail')) === 'app') app.value = 'app'; } catch (e) {}
   if (app) app.addEventListener('change', () => { try { localStorage.setItem('iris.mail', JSON.stringify(app.value)); } catch (e) {} });
-  function draft(to){
-    const list = to.map(encodeURIComponent).join(','), many = to.length > 1;
+  const errBox = document.getElementById('err');
+  // Iris can't see whether the draft is sent: Undo takes the note back.
+  async function note(picks, on){
+    errBox.textContent = '';
+    let r = null;
+    try { r = await fetch('/api/leads/mailed', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({picks, on})}); } catch (e) {}
+    if (r && r.ok) { location.reload(); return; }
+    errBox.textContent = 'Iris could not note this as mailed, so it may come back in new leads.';
+  }
+  function draft(bs){
+    const to = [...new Set(bs.map(b => b.dataset.to))], list = to.map(encodeURIComponent).join(','), many = to.length > 1;
     if (app.value === 'gmail') window.open('https://mail.google.com/mail/?view=cm&fs=1&' + (many ? 'bcc=' : 'to=') + list, '_blank', 'noopener,noreferrer');
     else { const plain = list.replaceAll('%40', '@'); location.href = many ? 'mailto:?bcc=' + plain : 'mailto:' + plain; } // some mail apps don't decode it
+    note(bs.map(b => ({channel_id: b.dataset.ch, value: b.dataset.to})), true);
   }
   const values = el => [...new Set([...el.querySelectorAll('.ib.copy')].map(x => x.dataset.copy))];
   document.querySelectorAll('.mailall').forEach(b => {
-    const all = values(b.closest('.fu-card'));
-    if (all.length < 2) { b.remove(); return; }
+    const left = [...b.closest('.fu-card').querySelectorAll('.ib.mail:not([data-was])')], all = [...new Set(left.map(x => x.dataset.to))];
     for (let i = 0; i < all.length; i += BATCH) {
       const part = all.slice(i, i + BATCH), x = i ? b.cloneNode(true) : b;
       if (all.length > BATCH) { x.lastChild.textContent = ' Mail ' + (i + 1) + '–' + (i + part.length); x.setAttribute('aria-label', b.getAttribute('aria-label').replace('all', (i + 1) + ' to ' + (i + part.length) + ' of')); }
-      x.addEventListener('click', () => draft(part));
+      x.addEventListener('click', () => draft(left.filter(y => part.includes(y.dataset.to))));
       if (i) b.parentNode.appendChild(x);
     }
   });
@@ -63,7 +73,8 @@
     if (!b) return;
     if (b.classList.contains('copyall')) copy(b, values(b.closest('.fu-card') || b.closest('.fu')).join('\n'));
     else if (b.classList.contains('copy')) copy(b, b.dataset.copy);
-    else if (b.classList.contains('mail')) draft([b.dataset.to]);
+    else if (b.classList.contains('mail')) draft([b]);
+    else if (b.classList.contains('undo')) note([{channel_id: b.dataset.ch, value: b.dataset.v}], false);
     else if (b.classList.contains('off')) {
       const err = document.getElementById('err'); err.textContent = ''; b.disabled = true;
       let r = null;

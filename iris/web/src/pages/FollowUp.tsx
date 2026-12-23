@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { usePublish } from '../App'
-import { errorsOf, mailBatch, openDraft, safeHref, send, setTitle, usePage, useStored, when, type MailApp } from '../lib'
+import { day, errorsOf, mailBatch, openDraft, safeHref, send, setTitle, usePage, useStored, when, type MailApp } from '../lib'
 import { Link } from '../router'
 import type { FollowData, FollowGroup, FollowRow } from '../types'
 import { Address, CopyChip, CopyIcon } from '../ui/contact'
@@ -30,6 +30,19 @@ export function FollowUp() {
   const emails = left(d.Emails ?? [])
   const links = left(d.Links ?? [])
   const total = [...emails, ...links].reduce((n, g) => n + g.Rows.length, 0)
+
+  // Opens the draft first: a browser only lets a click open a window. Iris
+  // can't see whether it is sent, so the note can be undone.
+  async function mail(rows: FollowRow[]) {
+    openDraft(app, unique(rows))
+    await note(rows, true)
+  }
+  async function note(rows: FollowRow[], on: boolean) {
+    setErr('')
+    const res = await send('POST', '/api/leads/mailed', { picks: rows.map((r) => ({ channel_id: r.ChannelID, value: r.Value })), on })
+    if (!res.ok) setErr(errorsOf(res, 'Iris could not note this as mailed, so it may come back in new leads.').form ?? 'Iris could not note this as mailed, so it may come back in new leads.')
+    await page.reload()
+  }
 
   async function remove(r: FollowRow) {
     setErr('')
@@ -68,7 +81,8 @@ export function FollowUp() {
         <p className="err" role="alert">
           {err}
         </p>
-        <List title="Emails" groups={emails} remove={remove} mail={(to) => openDraft(app, to)}>
+        <p className="muted small">Mailing a creator from here keeps the channel and the address out of new leads.</p>
+        <List title="Emails" groups={emails} remove={remove} mail={mail} undo={(r) => note([r], false)}>
           <div className="fu-mail">
             <span className="muted small">Open drafts in</span>
             <ModeToggle
@@ -98,7 +112,7 @@ export function FollowUp() {
 /** unique are the rows' values, each once: two channels can share an address. */
 const unique = (rows: FollowRow[]) => [...new Set(rows.map((r) => r.Value))]
 
-function List({ title, groups, remove, mail, children }: { title: 'Emails' | 'Links'; groups: FollowGroup[]; remove: (r: FollowRow) => void; mail?: (to: string[]) => void; children?: ReactNode }) {
+function List({ title, groups, remove, mail, undo, children }: { title: 'Emails' | 'Links'; groups: FollowGroup[]; remove: (r: FollowRow) => void; mail?: (rows: FollowRow[]) => void; undo?: (r: FollowRow) => void; children?: ReactNode }) {
   const rows = groups.flatMap((g) => g.Rows)
   const one = title === 'Emails' ? 'email' : 'link'
   return (
@@ -131,7 +145,7 @@ function List({ title, groups, remove, mail, children }: { title: 'Emails' | 'Li
           <ul>
             <AnimatePresence initial={false}>
               {g.Rows.map((r) => (
-                <motion.li key={r.ChannelID + r.Value} layout="position" exit={{ opacity: 0 }}>
+                <motion.li key={r.ChannelID + r.Value} layout="position" exit={{ opacity: 0 }} className={r.Mailed ? 'was' : undefined}>
                   {one === 'email' ? (
                     <Address a={r.Value} />
                   ) : (
@@ -153,8 +167,16 @@ function List({ title, groups, remove, mail, children }: { title: 'Emails' | 'Li
                     {r.Site && ` · found on ${r.Site}`}
                   </span>
                   <span className="fu-acts">
+                    {r.Mailed && undo && (
+                      <span className="mailed" title="New runs leave this channel out">
+                        Mailed {day(r.Mailed).replace(/, \d{4}$/, '')}
+                        <button type="button" onClick={() => undo(r)} title="Not sent? New runs may find it again." aria-label={`Undo mailed for ${r.Channel}`}>
+                          Undo
+                        </button>
+                      </span>
+                    )}
                     {mail && (
-                      <button type="button" className="fu-btn go" aria-label={`Mail ${r.Channel}`} title="Write to this address" onClick={() => mail([r.Value])}>
+                      <button type="button" className="fu-btn go" aria-label={`Mail ${r.Channel}`} title="Write to this address" onClick={() => mail([r])}>
                         <Icon name="mail" />
                       </button>
                     )}
@@ -173,15 +195,16 @@ function List({ title, groups, remove, mail, children }: { title: 'Emails' | 'Li
   )
 }
 
-/** MailAll opens one draft to a whole niche, or one for each batch of a long one. */
-function MailAll({ rows, niche, mail }: { rows: FollowRow[]; niche: string; mail: (to: string[]) => void }) {
-  const all = unique(rows)
+/** MailAll opens one draft to those of a niche not mailed yet, or one for each batch of many. */
+function MailAll({ rows, niche, mail }: { rows: FollowRow[]; niche: string; mail: (rows: FollowRow[]) => void }) {
+  const left = rows.filter((r) => !r.Mailed)
+  const all = unique(left)
   if (all.length < 2) return null
   const parts: string[][] = []
   for (let i = 0; i < all.length; i += mailBatch) parts.push(all.slice(i, i + mailBatch))
   return parts.map((p, i) => (
-    <button key={i} type="button" className="chip fu-all" aria-label={`Mail ${parts.length > 1 ? `part ${i + 1} of ` : 'all '}${niche}`} title="One draft with everyone in BCC, so they don't see each other" onClick={() => mail(p)}>
-      <Icon name="mail" /> {parts.length > 1 ? `Mail ${i * mailBatch + 1}–${i * mailBatch + p.length}` : 'Mail all'}
+    <button key={i} type="button" className="chip fu-all" aria-label={`Mail ${parts.length > 1 ? `part ${i + 1} of ` : 'all '}${niche}`} title="One draft with everyone in BCC, so they don't see each other. Leaves out who was mailed." onClick={() => mail(left.filter((r) => p.includes(r.Value)))}>
+      <Icon name="mail" /> {parts.length > 1 ? `Mail ${i * mailBatch + 1}–${i * mailBatch + p.length}` : left.length < rows.length ? `Mail the other ${all.length}` : 'Mail all'}
     </button>
   ))
 }

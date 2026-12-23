@@ -127,3 +127,52 @@ func TestFollowUpRefuses(t *testing.T) {
 		t.Error("no tab while leads are off", fmt.Sprint(w.Code))
 	}
 }
+
+// Opening a draft marks the address: the row says so, Mail all leaves it
+// out, the run's card says so too, and Undo takes it back.
+func TestFollowUpMailed(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	id := e.doneRun(t)
+	by := []leads.FoundBy{{RunID: id, Niche: "x", Query: "x", Batch: 1}}
+	var picks []string
+	for i, ch := range []string{moreCh, evilCh, "UCthirdxxxxxxxxxxxxxxxxx"} {
+		mail := fmt.Sprintf("m%d@cars.test", i)
+		e.svc.Store().Merge([]leads.Upsert{{ChannelID: ch, Meta: &leads.Meta{Title: ch}, FoundBy: by, Score: &leads.Score{Fit: 90, Niche: "car", Kind: "Car and vehicle", Verdict: leads.VerdictMatch, Watched: 1},
+			Contacts: &leads.Contacts{Emails: []leads.Email{{Address: mail, From: leads.FromChannel}}}}})
+		picks = append(picks, ch, mail)
+	}
+	e.follow(true, picks...)
+	mailed := func(on bool, ps ...string) {
+		t.Helper()
+		b := fmt.Sprintf(`{"on":%v,"picks":[{"channel_id":%q,"value":%q}]}`, on, ps[0], ps[1])
+		if w := send(e.h, "POST", "/api/leads/mailed", "application/json", []byte(b), origin); w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	page := func() string { return do(e.h, "GET", "/follow-up", nil).Body.String() }
+	if b := page(); !strings.Contains(b, " Mail all</button>") || strings.Contains(b, `class="mailed"`) {
+		t.Fatal(b)
+	}
+	mailed(true, picks[0], picks[1])
+	if b := page(); !strings.Contains(b, " Mail the other 2</button>") || strings.Count(b, `class="undo"`) != 1 || strings.Count(b, `data-was="1"`) != 1 {
+		t.Fatal(b)
+	}
+	if b := do(e.h, "GET", "/leads/runs/"+id, nil).Body.String(); strings.Count(b, `data-mailed="1"`) != 1 || strings.Count(b, ">Mailed</span>") != 1 {
+		t.Fatal("the run's card")
+	}
+	mailed(true, picks[2], picks[3])
+	if b := page(); strings.Contains(b, `class="chip mailall"`) {
+		t.Fatal("one left: no Mail all")
+	}
+	mailed(false, picks[0], picks[1])
+	if b := page(); !strings.Contains(b, " Mail the other 2</button>") {
+		t.Fatal("undone")
+	}
+	e.srv.WithUI(true)
+	if b := do(e.srv.Handler(), "GET", "/api/ui/follow-up", nil).Body.String(); strings.Count(b, `"Mailed":"`) != 1 {
+		t.Fatal(b)
+	}
+	if w := send(e.h, "POST", "/api/leads/mailed", "application/json", []byte(`{"on":true,"picks":[{"channel_id":"`+moreCh+`","value":"typed@by.hand"}]}`), origin); w.Code != 404 {
+		t.Fatal("only what a lead publishes", w.Code)
+	}
+}

@@ -75,6 +75,11 @@ function LeadCard({ r, i, onAll }: { r: LeadRow; i: number; onAll: (r: LeadRow) 
             {r.country && ` · ${r.country}`}
           </p>
         </div>
+        {r.Mailed && (
+          <span className="mailed" title="Mailed from Follow up. New runs leave this channel out.">
+            Mailed
+          </span>
+        )}
       </div>
       <p className="lc-style" title={r.style || undefined}>
         {r.style || <span className="muted">No style given</span>}
@@ -247,7 +252,7 @@ function RunPage({ d, reload, failed }: { d: LeadRunData; reload: () => Promise<
     },
   }
   // The email each confirmed channel's card shows, when it isn't saved yet.
-  const unsaved = batches.flatMap((b) => b.rows.filter(confirmed)).flatMap((r) => (r.emails?.[0] && !follow.has(r.channel_id, r.emails[0].address) ? [{ channel_id: r.channel_id, value: r.emails[0].address }] : []))
+  const unsaved = batches.flatMap((b) => b.rows.filter(confirmed)).flatMap((r) => (r.emails?.[0] && !r.Mailed && !follow.has(r.channel_id, r.emails[0].address) ? [{ channel_id: r.channel_id, value: r.emails[0].address }] : []))
 
   async function stop() {
     if (!window.confirm('Stop this run? The leads found so far are kept.')) return

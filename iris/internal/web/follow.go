@@ -19,6 +19,7 @@ type followRow struct {
 	Name                           string // a link's platform
 	Site                           string // the website an email was found on
 	At                             time.Time
+	Mailed                         time.Time `json:",omitzero"` // when a draft to the address was opened
 }
 
 // followGroup is one niche of a list, newest first.
@@ -27,11 +28,26 @@ type followGroup struct {
 	Rows  []followRow
 }
 
+// ToMail is how many addresses of the group no draft was opened to yet.
+func (g followGroup) ToMail() int {
+	seen := map[string]bool{}
+	for _, r := range g.Rows {
+		if r.Mailed.IsZero() {
+			seen[r.Value] = true
+		}
+	}
+	return len(seen)
+}
+
 // maxPicks is how many emails and links one call may pick or drop.
 const maxPicks = 500
 
 func (s *Server) followData() (map[string]any, error) {
 	all, err := s.leads.Store().All()
+	if err != nil {
+		return nil, err
+	}
+	mailed, err := s.leads.Mailed()
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +66,7 @@ func (s *Server) followData() (map[string]any, error) {
 			r := followRow{ChannelID: l.ChannelID, Channel: l.Title, ChannelURL: leads.ChannelURL(l.ChannelID), Value: f.Value, Text: f.Value, Site: f.Site(), At: f.At}
 			if f.Email() {
 				nEmails++
+				r.Mailed = mailed.Email(f.Value)
 				add(&emails, l.List(), r)
 				continue
 			}
@@ -98,8 +115,20 @@ func (s *Server) followPage(w http.ResponseWriter, r *http.Request) {
 
 // followSet is POST /api/leads/follow: {"picks":[{"channel_id","value"}],
 // "on":true} saves emails and links to Follow up, and false takes them off.
-// They are in the body because no email goes in a URL (LEADA.md A3).
 func (s *Server) followSet(w http.ResponseWriter, r *http.Request) {
+	s.picks(w, r, s.leads.Store().SetFollow)
+}
+
+// mailedSet is POST /api/leads/mailed, with the same body: a draft was
+// opened to these addresses, so new runs leave their channels out; false
+// takes that back.
+func (s *Server) mailedSet(w http.ResponseWriter, r *http.Request) {
+	s.picks(w, r, s.leads.SetMailed)
+}
+
+// picks reads picked emails and links and hands them to set. They are in
+// the body because no email goes in a URL (LEADA.md A3).
+func (s *Server) picks(w http.ResponseWriter, r *http.Request, set func([]leads.Pick, bool) (int, error)) {
 	var body struct {
 		Picks []leads.Pick `json:"picks"`
 		On    *bool        `json:"on"`
@@ -112,9 +141,9 @@ func (s *Server) followSet(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, http.StatusBadRequest, map[string]string{"form": "That is too many at once."})
 		return
 	}
-	n, err := s.leads.Store().SetFollow(body.Picks, *body.On)
+	n, err := set(body.Picks, *body.On)
 	if err != nil {
-		s.log.Error("leads: follow up write failed", "err", err)
+		s.log.Error("leads: picks write failed", "err", err)
 		fieldErrs(w, http.StatusInternalServerError, map[string]string{"form": "Internal error."})
 		return
 	}

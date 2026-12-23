@@ -2686,7 +2686,7 @@ ol.rows > li.rowlink:hover {
 }
 .fu-card li {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 244px;
   align-items: center;
   gap: 4px 18px;
   min-height: 40px;
@@ -2737,6 +2737,7 @@ ol.rows > li.rowlink:hover {
 }
 .fu-acts {
   display: flex;
+  justify-content: flex-end;
   gap: 2px;
 }
 .fu-btn {
@@ -2784,5 +2785,50 @@ ol.rows > li.rowlink:hover {
   .fu-acts {
     grid-row: 1 / span 2;
     grid-column: 2;
+  }
+}
+
+.mailed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  align-self: center;
+  height: 24px;
+  margin-right: 6px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.lc-top .mailed {
+  align-self: flex-start;
+  margin: 0 0 0 auto;
+}
+.mailed button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.fu-card .was code,
+.fu-card .was .fu-ch {
+  opacity: 0.6;
+}
+@media (max-width: 720px) {
+  .fu-acts {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 150px;
+  }
+  .fu-acts .mailed {
+    margin-right: 0;
   }
 }

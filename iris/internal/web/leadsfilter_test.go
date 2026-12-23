@@ -178,9 +178,9 @@ func TestLeadFilterPages(t *testing.T) {
 	e.srv.WithUI(true)
 	h := e.srv.Handler()
 	var d struct {
-		Kinds                                   []string
+		Kinds                   []string
 		AnyQueries, AnyChannels int
-		Searches                                []int
+		Searches                []int
 	}
 	json.Unmarshal(do(h, "GET", "/api/ui/leads", nil).Body.Bytes(), &d)
 	if len(d.Kinds) != 7 || d.AnyQueries != 21 || d.AnyChannels != 150 || len(d.Searches) != 31 || d.Searches[1] != 6 {

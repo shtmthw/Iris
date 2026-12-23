@@ -62,6 +62,7 @@ const (
 	DropLanguage    = "other_language" // not in leads.language (niche filter)
 	DropGames       = "video_games"    // made from video games (niche filter)
 	DropOnCamera    = "on_camera"      // someone presents on camera in a video that was watched
+	DropMailed      = "mailed"         // mailed from Follow up already (mailed.go)
 	DropNoEmail     = "no_email"       // publishes no email, in a run that looks for them (emails.go)
 )
 
@@ -251,6 +252,7 @@ type Service struct {
 	nf    nicheFiles
 	// watched remembers what channels' videos showed.
 	watched *watchedFile
+	mailed  *mailedFile
 	siteGap time.Duration // between two requests to one website
 	// emailCalls is EmailSearchCalls; tests lower it.
 	emailCalls int
@@ -290,6 +292,7 @@ func NewService(o Options) *Service {
 		runs: map[string]*runCtx{}, queue: make(chan *runCtx, 1024), baseCtx: ctx, stop: cancel, pollGap: time.Minute}
 	s.store.now = o.Now
 	s.siteGap, s.emailCalls = 500*time.Millisecond, EmailSearchCalls
+	s.mailed = &mailedFile{path: filepath.Join(s.dir, MailedFile)}
 	s.watched = newWatchedFile(dir, time.Duration(l.RefreshAfter))
 	s.nf = nicheFiles{jobs: map[string]context.CancelFunc{}, queue: make(chan nicheJob, 256), dir: filepath.Join(dir, "niches"),
 		limits: extract.Limits{MaxTextRunes: o.Topics.MaxTextRunes, MaxSegments: o.Topics.MaxSegments}}
@@ -802,6 +805,9 @@ func (s *Service) failRun(r *Run, n request.Note) {
 // they are merged, unscored ones with "Not scored".
 func (s *Service) cancelRun(r *Run, w *Work) {
 	s.dropNoEmail(r, w)
+	if err := s.dropMailed(r, w); err != nil {
+		s.log.Error("leads: mailed read failed", "run", r.ID, "err", err)
+	}
 	ups := upserts(w, true)
 	if len(ups) > 0 {
 		n, err := s.store.Merge(ups)
@@ -1195,6 +1201,9 @@ func (s *Service) qualifyProgress(r *Run, w *Work) {
 // channels.list 50 at a time, then playlistItems.list per channel.
 // Channels fetched within reuse_within use their stored data.
 func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
+	if err := s.dropMailed(r, w); err != nil {
+		return err
+	}
 	now := s.now()
 	reuse := time.Duration(s.o.Leads.ReuseWithin)
 	fetched := s.store.FetchedAt()
@@ -1313,6 +1322,9 @@ func (s *Service) qualify(rc *runCtx, r *Run, w *Work) error {
 		}
 		if len(batch) == 0 {
 			if err := s.onlyWithEmail(rc, r, w); err != nil {
+				return err
+			}
+			if err := s.dropMailed(r, w); err != nil { // now by address too
 				return err
 			}
 			more, err := s.refill(r, w)
@@ -1761,6 +1773,9 @@ func (s *Service) extract(rc *runCtx, r *Run, w *Work) error {
 		return err
 	}
 	if err := s.readSites(rc, r, w); err != nil {
+		return err
+	}
+	if err := s.dropMailed(r, w); err != nil {
 		return err
 	}
 	ups := upserts(w, false)

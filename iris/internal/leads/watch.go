@@ -452,6 +452,9 @@ func unwatched(w *Work) (n int) {
 // on, so a rate limit never leaves it empty. Merging a lead again changes
 // nothing, so they are merged at every step and once more at the end.
 func (s *Service) publish(r *Run, w *Work) error {
+	if err := s.dropMailed(r, w); err != nil {
+		return err
+	}
 	done := &Work{}
 	for _, c := range w.Channels {
 		if c.Stage == stageQualified && (c.Reused && !c.NeedsScore || c.Score != nil && c.Score.Watched > 0) {

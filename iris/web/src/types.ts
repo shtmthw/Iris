@@ -462,6 +462,7 @@ export interface LeadRow {
   unconfirmed?: string[]
   emails: { address: string; type: string; from: string }[] | null
   follow?: { value: string }[] // saved to Follow up
+  Mailed: boolean // a draft to it was opened from Follow up
   URL: string
   About: string
   Groups: { Kind: string; Name: string; Links: LeadLink[] | null; More: LeadLink[] | null }[] | null
@@ -495,6 +496,7 @@ export interface FollowRow {
   Name: string
   Site: string
   At: string
+  Mailed?: string // when a draft to it was opened
 }
 
 export interface FollowGroup {
