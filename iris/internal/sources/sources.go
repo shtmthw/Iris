@@ -166,6 +166,10 @@ type Query struct {
 	MaxSourceDuration float64 // seconds
 }
 
+// ErrBusy means a source refused a search because it has too much to do,
+// after the adapter asked again for a while.
+var ErrBusy = errors.New("source_busy")
+
 // ErrBadResponse means a source answered with something that isn't the
 // JSON it documents (NARA answers HTML without its key header). The search
 // gets note source_bad_response.

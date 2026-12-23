@@ -50,6 +50,7 @@ const (
 	CodeDVIDSRemoved       = "dvids_removed"        // DVIDS took a video down; its local files were deleted
 	CodeDVIDSUpdated       = "dvids_updated"        // DVIDS changed a used video's title or credits
 	CodeNARAUnexpectedHost = "nara_unexpected_host" // a NARA file is on a host not in DownloadHosts
+	CodeSourceBusy         = "source_busy"          // a source had too much to do, for longer than the retries
 	CodeSourceBadResponse  = "source_bad_response"  // a source answered with something other than its JSON
 	CodeDiskLow            = "disk_low"             // a download skipped: the disk is below min_free_disk (HOSTING.md 2.6)
 	// TOPICS.md 10: scripts share the note list.

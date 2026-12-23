@@ -2,6 +2,7 @@ package commons
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,12 +85,12 @@ func TestSearchVideos(t *testing.T) {
 }
 
 // A busy search answers 200 with an error that passes in seconds: it is
-// asked again, and gives up after three.
+// asked again for a while, and what is lost then is known as busy.
 func TestBusySearchRetried(t *testing.T) {
 	for _, c := range []struct {
 		busy, want int64
 		ok         bool
-	}{{1, 2, true}, {9, 3, false}} {
+	}{{1, 2, true}, {4, 5, true}, {9, 5, false}} {
 		var hits atomic.Int64
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if hits.Add(1) <= c.busy {
@@ -103,6 +104,9 @@ func TestBusySearchRetried(t *testing.T) {
 		srv.Close()
 		if (err == nil) != c.ok || (len(cs) > 0) != c.ok || hits.Load() != c.want {
 			t.Errorf("%+v: %d results, %v, %d calls", c, len(cs), err, hits.Load())
+		}
+		if !c.ok && !errors.Is(err, sources.ErrBusy) {
+			t.Error("the pipeline can't tell it was busy:", err)
 		}
 	}
 }

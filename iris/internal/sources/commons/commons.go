@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/url"
 	"path"
 	"sort"
@@ -18,6 +19,12 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/textx"
 )
+
+// busyTries is how often a busy search is asked: 2, 4, 8 and 16 s apart, 30 s
+// in all. Commons drops searches when its traffic spikes, those of servers
+// first. Three tries in 6 s still lost searches on the hosted server
+// (2026-12-23). The other sources search meanwhile.
+const busyTries = 5
 
 // DefaultAPI is the Commons API endpoint.
 const DefaultAPI = "https://commons.wikimedia.org/w/api.php"
@@ -43,7 +50,7 @@ type Options struct {
 	// PIPELINE.md 5.3. Confirmed live 2026-12-13: video searches return only
 	// WebM/Ogg, image searches JPEG/PNG. Results are filtered in Go either way.
 	FiletypeKeyword bool
-	BusyWait        time.Duration // before asking a busy search again, doubled once [DEFAULT 2 s]
+	BusyWait        time.Duration // before asking a busy search again, doubled each time [DEFAULT 2 s]
 }
 
 // Adapter is the Commons adapter.
@@ -126,7 +133,7 @@ func (a *Adapter) query(ctx context.Context, v url.Values) (apiResp, error) {
 		return json.Unmarshal(body, &r) == nil && r.Error == nil
 	}}
 	var r apiResp
-	for attempt := range 3 {
+	for attempt := range busyTries {
 		body, err := a.c.Get(ctx, call)
 		if err != nil {
 			return apiResp{}, err
@@ -137,14 +144,18 @@ func (a *Adapter) query(ctx context.Context, v url.Values) (apiResp, error) {
 		}
 		// "cirrussearch-too-busy-error" and the like pass in seconds, and
 		// come inside a 200 answer.
-		if r.Error == nil || attempt == 2 || !strings.Contains(r.Error.Code, "too-busy") {
+		if r.Error == nil || attempt == busyTries-1 || !strings.Contains(r.Error.Code, "too-busy") {
 			break
 		}
 		select {
-		case <-time.After(a.o.BusyWait << attempt):
+		// Up to a quarter more, so that several requests don't ask in step.
+		case <-time.After(a.o.BusyWait<<attempt + rand.N(a.o.BusyWait<<attempt/4+1)):
 		case <-ctx.Done():
 			return apiResp{}, ctx.Err()
 		}
+	}
+	if r.Error != nil && strings.Contains(r.Error.Code, "too-busy") {
+		return apiResp{}, fmt.Errorf("commons: API error %s: %w", r.Error.Code, sources.ErrBusy)
 	}
 	if r.Error != nil {
 		return apiResp{}, fmt.Errorf("commons: API error %s", r.Error.Code)

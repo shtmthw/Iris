@@ -423,6 +423,8 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 		case name == sources.NationalArchive && (errors.Is(errs[i], quota.ErrExhausted) ||
 			errors.As(errs[i], &al) && time.Until(al.Until) > keys.LongHint):
 			r.note(request.Warn, request.CodeSourceQuota, "The National Archives' monthly query allowance is used up until the 1st; the National Archives was skipped.")
+		case errors.Is(errs[i], sources.ErrBusy):
+			r.note(request.Warn, request.CodeSourceBusy, "%s was too busy to search for %s, so it was skipped. Search again in a few minutes to include it.", display[name], j.mt)
 		case errors.Is(errs[i], sources.ErrBadResponse):
 			r.note(request.Warn, request.CodeSourceBadResponse, "%s answered with something other than its usual data; it was skipped.", display[name])
 		case errors.As(errs[i], &al):
