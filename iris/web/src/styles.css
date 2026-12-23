@@ -2415,11 +2415,13 @@ a.run:hover .open .arr {
   display: grid;
   grid-template-columns: 90px minmax(0, 1fr);
   gap: 12px;
+  align-items: baseline;
   font-size: 14px;
 }
-.cx-lk span {
+/* Only the list itself: each .cx-one in it is a row with its button. */
+.cx-lk > span {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 .cx-lk a {

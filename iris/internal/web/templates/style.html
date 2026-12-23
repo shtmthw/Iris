@@ -414,11 +414,11 @@ html.noscroll,html:has(dialog.cxd[open]){overflow:hidden;scrollbar-gutter:stable
 .lc-src{margin:4px 0 0;font-size:13px;color:var(--muted)}
 .cx-mail small{font-weight:400;color:var(--muted)}
 .cx-mail{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;padding:5px 5px 5px 12px;border-radius:6px;background:var(--ground)}
-.cx-mail code{min-width:0;font:inherit;font-weight:600;overflow-wrap:anywhere}
+.cx-mail code{flex:1;min-width:0;font:inherit;font-weight:600;overflow-wrap:anywhere}
 .cx-mail .chip{flex:none;height:28px;padding:0 12px;font-size:13px;background:var(--card)}
 .cx-lk{display:grid;grid-template-columns:9ch minmax(0,1fr);gap:10px;align-items:baseline}
 .cx-lk b{font-size:12px;font-weight:600;color:var(--muted)}
-.cx-lk span{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cx-lk>span{display:flex;flex-direction:column;gap:6px;min-width:0}
 .cx-lk a{font-weight:500;overflow-wrap:anywhere}
 .rundetails{margin-top:44px;padding-top:16px;border-top:1px solid var(--line)}
 .rundetails summary{cursor:pointer;font-weight:600}
