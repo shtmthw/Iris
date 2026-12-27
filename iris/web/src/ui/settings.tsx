@@ -27,7 +27,7 @@ export function defaultSettings(d: Defaults, sources: SourceRow[] | null): Setti
   return {
     video: true,
     image: false,
-    maxVideo: d.MaxResults.video ?? 10,
+    maxVideo: d.MaxResults.video ?? 5,
     maxImage: d.MaxResults.image ?? 20,
     picked,
     orientation: d.Orientation || 'any',

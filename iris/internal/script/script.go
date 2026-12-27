@@ -56,6 +56,9 @@ const (
 	RunsFile     = "runs.json"
 )
 
+// PastedTitle is the title of a text pasted without one.
+const PastedTitle = "Pasted text"
+
 // Field limits.
 const (
 	MaxTitle    = 120
@@ -110,6 +113,12 @@ type Status struct {
 	// server had stopped while it was being worked on.
 	Resumes int `json:"resumes,omitempty"`
 }
+
+// Pauses before a failed model call is made again, and the longest a script
+// waits in all for rate-limited keys [DEFAULT].
+var modelPauses = []time.Duration{5 * time.Second, 20 * time.Second}
+
+const modelKeyWait = 10 * time.Minute
 
 // maxResumes is how often a script is started again after a restart. One
 // that keeps stopping the server is marked interrupted instead [DEFAULT].
@@ -339,7 +348,7 @@ func (s *Service) Create(u Upload) (string, FieldErrors, error) {
 	if title == "" {
 		title = strings.TrimSuffix(base, filepath.Ext(base))
 		if title == "" {
-			title = "Pasted text"
+			title = PastedTitle
 		}
 		title = textx.Cut(title, MaxTitle)
 	}
@@ -615,7 +624,13 @@ func (s *Service) findTopics(j *job, sc Script, text TextDoc) (topics.Doc, []req
 		}
 	}
 	t := s.o.Topics
-	f := &topics.Finder{Model: s.o.Model, Log: s.log,
+	// A free model's limit passes in seconds or minutes: wait for it, as a
+	// footage search does, rather than fail the script. Live on 2026-12-27 a
+	// 20 s limit failed one, because the fallback happened to time out.
+	patient := &llm.Patient{Model: s.o.Model, Pauses: modelPauses, KeyWait: modelKeyWait, OnWait: func(until time.Time) {
+		s.log.Info("script: waiting for an LLM key", "script", j.id, "until", until)
+	}}
+	f := &topics.Finder{Model: patient, Log: s.log,
 		Opt:      topics.Options{ChunkRunes: t.ChunkRunes, MaxPerChunk: t.MaxPerChunk, MaxTopics: t.MaxTopics, MinImportance: t.MinImportance, MaxTokens: s.o.MaxTokens, ExactMergeOnly: !t.MergeSimilar},
 		Progress: func(done, total int) { s.setProgress(j, done, total) }}
 	s.setProgress(j, 0, len(topics.Chunk(text.Segments, max(1, t.ChunkRunes))))
@@ -974,7 +989,10 @@ func Form(sc Script, t topics.Topic, st Settings) request.Form {
 	if len(mts) == 0 {
 		mts = DefaultMediaTypes
 	}
-	desc := t.Description + "\nContext: " + sc.Title
+	desc := t.Description
+	if sc.Title != PastedTitle { // the title of a text pasted without one says nothing
+		desc += "\nContext: " + sc.Title
+	}
 	return request.Form{
 		Description: textx.Cut(desc, request.MaxDescription), SearchTerms: t.SearchTerms,
 		MediaTypes: mts, Sources: st.Sources, Orientation: st.Orientation, MinShortSide: st.MinShortSide,

@@ -354,7 +354,7 @@ func Default() Config {
 		PageSize:               30,
 		CommonsFiletypeKeyword: true,
 		Form: FormDefaults{Orientation: "any", VideoMinShortSide: 720, ImageMinShortSide: 1280, ClipMin: 3, ClipMax: 15,
-			VideoMaxResults: 10, ImageMaxResults: 20, ClipsPerAsset: 2},
+			VideoMaxResults: 5, ImageMaxResults: 20, ClipsPerAsset: 2},
 		MaxConcurrentRequests: 1,
 		MaxSourceDuration:     1800,
 		MaxScoredPerType:      150,

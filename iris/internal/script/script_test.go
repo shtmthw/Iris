@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/script/extract/extracttest"
 	"github.com/shtmthw/Iris/iris/internal/topics"
 )
+
+func init() { modelPauses = []time.Duration{time.Millisecond, time.Millisecond} }
 
 // secret is script text that must never reach a log line.
 const secret = "CONFIDENTIAL-CLIENT-PITCH"
@@ -270,6 +273,9 @@ func TestSearchBuildsRequests(t *testing.T) {
 		t.Fatal(got, ferrs, err)
 	}
 	f := e.sub.forms[0]
+	if g := Form(Script{Title: PastedTitle}, topics.Topic{Description: "Fishing boats at sea"}, Settings{}); g.Description != "Fishing boats at sea" {
+		t.Errorf("a pasted text's stand-in title is in the request: %q", g.Description)
+	}
 	if f.Description != "Wide shots of a harbour at sunrise.\nContext: Ep 3" || f.SearchTerms != "harbour dawn boats" ||
 		strings.Join(f.MediaTypes, ",") != "video" || f.Origin != nil {
 		t.Errorf("form %+v", f)
@@ -362,6 +368,36 @@ func TestCancelDeleteRecover(t *testing.T) {
 	}
 	if st, _ := e.svc.status(queued); st.State != Failed || st.Notes[len(st.Notes)-1].Code != request.CodeInterrupted {
 		t.Errorf("%+v", st)
+	}
+}
+
+// A key limit that passes soon is waited out; one that lasts hours, or a bad
+// key, still fails the script at once.
+func TestScriptWaitsForTheModel(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  *llm.Error
+		want State
+	}{
+		{"short limit", &llm.Error{Code: llm.CodeRateLimited, Message: "limited", Until: time.Now()}, Done},
+		{"overloaded", &llm.Error{Code: llm.CodeUnavailable, Status: 503}, Done},
+		{"daily limit", &llm.Error{Code: llm.CodeRateLimited, Message: "limited", Until: time.Now().Add(9 * time.Hour)}, Failed},
+		{"bad key", &llm.Error{Code: llm.CodeAuth, Status: 401}, Failed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			var calls atomic.Int32
+			e.model.Func = func(_ context.Context, r llm.Request) (llm.Response, error) {
+				if calls.Add(1) == 1 {
+					return llm.Response{}, c.err
+				}
+				return threeTopics(r)
+			}
+			st := e.wait(t, e.upload(t, Upload{Data: []byte("Boats leave the harbour at dawn."), Pasted: true}))
+			if st.State != c.want || c.want == Failed && calls.Load() != 1 {
+				t.Fatalf("%s after %d calls: %+v", st.State, calls.Load(), st.Notes)
+			}
+		})
 	}
 }
 

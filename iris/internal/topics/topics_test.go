@@ -126,6 +126,25 @@ func TestCleanTerms(t *testing.T) {
 	}
 }
 
+// Whatever the model writes, a topic is short: a few words for a label, a
+// line for a description, three words to search with.
+func TestTopicsAreShort(t *testing.T) {
+	ts, err := Validate(answer(
+		map[string]any{"label": "Weary fishermen hauling their nets beside the crumbling stone harbour", "description": "Weary fishermen hauling their heavy nets beside the crumbling stone harbour while seagulls circle overhead in the grey dawn light.",
+			"search_terms": "fishermen at the harbour hauling nets dawn", "kind": "action", "literal": true, "segments": []string{}, "importance": 3},
+		map[string]any{"label": "Seagulls", "description": "Seagulls flying over a harbour.", "search_terms": "seagulls flying", "kind": "nature", "literal": true, "segments": []string{}, "importance": 2},
+	), nil, nil, 40)
+	if err != nil || len(ts) != 2 {
+		t.Fatal(ts, err)
+	}
+	if l := ts[0]; l.Label != "Weary fishermen hauling their nets" || l.Description != l.Label || l.SearchTerms != "fishermen harbour hauling" {
+		t.Errorf("%+v", l)
+	}
+	if g := ts[1]; g.Label != "Seagulls" || g.Description != "Seagulls flying over a harbour." || g.SearchTerms != "seagulls flying" {
+		t.Errorf("a short topic was changed: %+v", g)
+	}
+}
+
 func topicJSON(label, terms string, imp int, segs ...string) map[string]any {
 	if segs == nil {
 		segs = []string{}

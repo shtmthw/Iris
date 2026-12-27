@@ -51,12 +51,20 @@ const SchemaName = "script_topics"
 // Kinds are the topic kinds, in the schema's order.
 var Kinds = []string{"subject", "place", "action", "event", "object", "nature", "concept"}
 
-// Field limits (TOPICS.md 4.5).
+// Field limits of a topic. TOPICS.md 4.5 had 60 and 300 characters and 8
+// search words: topics came back as whole sentences with two or three shots
+// in each, which no clip could show, and with five search words that stock
+// sites had to match all of (Matt, 2026-12-27: shorter and simpler).
 const (
-	MaxLabel       = 60
-	MaxDescription = 300
-	MaxTermChars   = 100
-	MaxTermWords   = 8
+	MaxLabel       = 40
+	MaxDescription = 100
+	// MaxDescriptionWords: a description over it gives way to the label.
+	MaxDescriptionWords = 12
+	MaxTopicTerms       = 3
+	// MaxTermChars and MaxTermWords are CleanTerms' limits. Lead searches
+	// go through it too.
+	MaxTermChars = 100
+	MaxTermWords = 8
 	// Overlap is how many segments of the previous chunk start the next [DEFAULT 2].
 	Overlap = 2
 )
@@ -381,17 +389,17 @@ func Validate(text string, allowed map[string]bool, order map[string]int, maxPer
 		if r.Label == nil || r.Description == nil || r.SearchTerms == nil || r.Kind == nil || r.Literal == nil || r.Segments == nil || r.Importance == nil {
 			return nil, errors.New("topic with a missing field")
 		}
-		t := Topic{Label: textx.Plain(*r.Label, MaxLabel)}
+		t := Topic{Label: cutAtWord(textx.Plain(*r.Label, 10*MaxLabel), MaxLabel)}
 		if t.Label == "" {
 			continue
 		}
-		t.Description = textx.Plain(*r.Description, MaxDescription)
-		if t.Description == "" {
-			t.Description = t.Label
+		t.Description = textx.Plain(*r.Description, 10*MaxDescription)
+		if t.Description == "" || utf8.RuneCountInString(t.Description) > MaxDescription || len(strings.Fields(t.Description)) > MaxDescriptionWords {
+			t.Description = t.Label // half a sentence would ask for the wrong shot
 		}
-		t.SearchTerms = CleanTerms(*r.SearchTerms)
+		t.SearchTerms = shortTerms(CleanTerms(*r.SearchTerms))
 		if t.SearchTerms == "" {
-			t.SearchTerms = CleanTerms(request.DeriveTerms(t.Label))
+			t.SearchTerms = shortTerms(CleanTerms(request.DeriveTerms(t.Label)))
 		}
 		t.Kind = *r.Kind
 		if !slices.Contains(Kinds, t.Kind) {
@@ -461,14 +469,32 @@ func CleanTerms(s string) string {
 			break
 		}
 	}
-	out := strings.Join(words, " ")
-	if utf8.RuneCountInString(out) > MaxTermChars {
-		out = textx.Cut(out, MaxTermChars)
-		if i := strings.LastIndexByte(out, ' '); i > 0 {
-			out = out[:i]
-		}
+	return cutAtWord(strings.Join(words, " "), MaxTermChars)
+}
+
+// shortTerms cuts cleaned search terms to MaxTopicTerms words, dropping
+// words such as "a" and "on" before the others.
+func shortTerms(s string) string {
+	words := strings.Fields(s)
+	if len(words) <= MaxTopicTerms {
+		return s
 	}
-	return out
+	if d := strings.Fields(request.DeriveTerms(s)); len(d) > 0 {
+		words = d
+	}
+	return strings.Join(words[:min(len(words), MaxTopicTerms)], " ")
+}
+
+// cutAtWord cuts s to at most n runes, at the last space before that.
+func cutAtWord(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	s = textx.Cut(s, n)
+	if i := strings.LastIndexByte(s, ' '); i > 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 // NormLabel is the label key used to merge topics and make ids: lowercase,
