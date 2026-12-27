@@ -149,7 +149,13 @@ jobs:
       - name: Iris
         shell: bash
         working-directory: iris
-        run: go vet ./... && go test ${{ matrix.race }} -count=1 ./...
+        # The pipeline tests cut real clips, several at a time, so they run
+        # after the others: beside them on a 4-core Windows runner, lead tests
+        # that wait at most 10 s for a run timed out (2026-12-27).
+        run: |
+          go vet ./...
+          go test ${{ matrix.race }} -count=1 $(go list ./... | grep -v '/internal/pipeline$')
+          go test ${{ matrix.race }} -count=1 ./internal/pipeline
 
       - name: key server
         run: cargo test --manifest-path keyserver/Cargo.toml
