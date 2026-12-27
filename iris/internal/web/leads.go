@@ -280,7 +280,7 @@ func (s *Server) leadsData() (map[string]any, error) {
 		active = active || !rv.State.Terminal()
 	}
 	data := s.leadCommon()
-	data["Total"], data["Runs"], data["Active"] = len(all), runs, active
+	data["Total"], data["Runs"], data["Active"] = leadsInRuns(all, runs), runs, active
 	data["Files"] = s.leads.NicheFiles()
 	data["Kinds"], data["AnyQueries"] = leads.KindNames(), leads.AnyQueries()
 	data["AnyChannels"] = leads.DefaultAnyChannels // only without a number of emails
@@ -289,6 +289,20 @@ func (s *Server) leadsData() (map[string]any, error) {
 	data["Exts"] = strings.Join(s.leads.Extensions(), " ")
 	data["MaxMB"] = s.leads.MaxUploadBytes() >> 20
 	return data, nil
+}
+
+// leadsInRuns counts the leads the listed runs show, each once. A lead
+// outlives its runs in leads.json (a new run updates it, and Follow up picks
+// live on it), so counting them all said "317 leads" above "No runs yet"
+// after the runs were deleted.
+func leadsInRuns(all []leads.Lead, runs []leadRunView) int {
+	n := 0
+	for _, l := range all {
+		if slices.ContainsFunc(runs, func(rv leadRunView) bool { return l.Batch(rv.ID) > 0 }) {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Server) leadRunID(w http.ResponseWriter, r *http.Request) (leads.Run, bool) {

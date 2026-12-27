@@ -464,3 +464,43 @@ func TestUnscoredLeadNotHiddenByFit(t *testing.T) {
 		t.Fatal("row")
 	}
 }
+
+// The number on the Leads page is the leads its runs show: a lead two runs
+// found counts once, and one whose runs are gone doesn't count. The lead
+// itself stays.
+func TestLeadsPageCountsItsRuns(t *testing.T) {
+	e := newLeadEnv(t, nil)
+	total := func() (n int) {
+		t.Helper()
+		var d struct{ Total int }
+		w := do(e.h, "GET", "/api/ui/leads", nil)
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || w.Code != 200 {
+			t.Fatal(w.Code, err)
+		}
+		return d.Total
+	}
+	a, b := e.doneRun(t), e.doneRun(t)
+	if n := total(); n != 1 {
+		t.Fatalf("two runs with the same lead: %d", n)
+	}
+	if _, err := e.svc.Store().Merge([]leads.Upsert{{ChannelID: moreCh, Meta: &leads.Meta{Title: "Gone", FetchedAt: time.Now()}, FoundBy: []leads.FoundBy{{RunID: "run_gone", Niche: "x", Query: "x"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := total(); n != 1 {
+		t.Fatalf("with a lead from a deleted run: %d", n)
+	}
+	for i, id := range []string{a, b} { // as iris clean -lead-runs does
+		if err := os.RemoveAll(filepath.Join(e.cfg.DataRoot, "leads", "runs", id)); err != nil {
+			t.Fatal(err)
+		}
+		if n := total(); n != 1-i {
+			t.Fatalf("after deleting run %d: %d", i+1, n)
+		}
+	}
+	if all, err := e.svc.Store().All(); err != nil || len(all) != 2 {
+		t.Fatalf("%d leads kept, %v", len(all), err)
+	}
+	if w := do(e.h, "GET", "/leads", nil); !strings.Contains(w.Body.String(), `<p class="big">0<small>leads</small></p>`) {
+		t.Fatal("the template page counts differently")
+	}
+}
