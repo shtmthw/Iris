@@ -41,6 +41,11 @@ type Status struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 	Progress       Progress  `json:"progress"`
 	Notes          []Note    `json:"notes"`
+	// Paused is set when the server stopped on purpose while the request
+	// was unfinished; Resumes counts the times it was picked up again after
+	// the server stopped by itself (a crash, or killed for memory).
+	Paused  bool `json:"paused,omitempty"`
+	Resumes int  `json:"resumes,omitempty"`
 }
 
 // StatusFile owns one request's status.json and rewrites it atomically on
@@ -58,6 +63,27 @@ func NewStatusFile(dir, requestID string) (*StatusFile, error) {
 	s := &StatusFile{path: filepath.Join(dir, "status.json"), now: time.Now,
 		st: Status{RequestID: requestID, State: Queued, StageStartedAt: now, UpdatedAt: now, Notes: []Note{}}}
 	return s, s.write()
+}
+
+// OpenStatusFile continues the status of a request from an earlier process
+// and writes it.
+func OpenStatusFile(dir string, st Status) (*StatusFile, error) {
+	if st.Notes == nil {
+		st.Notes = []Note{}
+	}
+	s := &StatusFile{path: filepath.Join(dir, "status.json"), now: time.Now, st: st}
+	return s, s.write()
+}
+
+// Pause marks an unfinished request as stopped with the server.
+func (s *StatusFile) Pause() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.State.Terminal() {
+		return nil
+	}
+	s.st.Paused = true
+	return s.write()
 }
 
 // LoadStatus reads a status.json.

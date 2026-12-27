@@ -347,8 +347,16 @@ func TestCancelDeleteRecover(t *testing.T) {
 	if err := e.svc.Delete("../data"); !errors.Is(err, ErrNotFound) {
 		t.Error(err)
 	}
-	// An unfinished script found at startup is marked interrupted.
+	// An unfinished script found at startup is worked on again...
 	writeJSON(e.svc.path(queued, StatusFile), Status{ScriptID: queued, State: FindingTopics})
+	if n := e.svc.Recover(); n != 0 {
+		t.Fatalf("%d marked failed", n)
+	}
+	if st := e.wait(t, queued); st.State != Done || st.Resumes != 1 {
+		t.Fatalf("%+v", st)
+	}
+	// ...unless that has happened too often.
+	writeJSON(e.svc.path(queued, StatusFile), Status{ScriptID: queued, State: FindingTopics, Resumes: maxResumes})
 	if n := e.svc.Recover(); n != 1 {
 		t.Fatalf("recovered %d", n)
 	}

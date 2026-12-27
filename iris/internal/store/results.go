@@ -20,6 +20,8 @@ type Counts struct {
 	Kept       int  `json:"kept"`
 	Downloaded int  `json:"downloaded"`
 	Clips      *int `json:"clips,omitempty"` // video only
+	// Wanted is how many clips (video) or images the request asked for.
+	Wanted int `json:"wanted,omitempty"`
 }
 
 // RequestSummary is the request part of results.json.
@@ -111,7 +113,7 @@ func Build(in Inputs) Results {
 	}
 	counts := map[sources.MediaType]*Counts{}
 	for _, mt := range in.Request.MediaTypes {
-		counts[mt] = &Counts{Kept: in.Outcomes.Kept[mt], Downloaded: in.Outcomes.Downloaded[mt]}
+		counts[mt] = &Counts{Wanted: in.Request.MaxResults[mt], Kept: in.Outcomes.Kept[mt], Downloaded: in.Outcomes.Downloaded[mt]}
 	}
 	for _, c := range in.Candidates.Candidates {
 		if k := counts[c.MediaType]; k != nil {

@@ -12,7 +12,7 @@ import (
 func TestDownloadSkippedWhenDiskLow(t *testing.T) {
 	f := &Fetcher{DiskLow: func() bool { return true }} // DL is nil: reaching it would panic
 	_, _, err := f.download(context.Background(), sources.Candidate{ID: "a_1", Source: sources.Pexels}, nil,
-		[]sources.Rendition{{URL: "https://example.org/v.mp4"}}, nil, nil, 1<<20)
+		[]sources.Rendition{{URL: "https://example.org/v.mp4"}}, nil, nil, 1<<20, 0)
 	var de *DropError
 	if !errors.As(err, &de) || de.Reason != ReasonDiskLow {
 		t.Fatalf("got %v", err)

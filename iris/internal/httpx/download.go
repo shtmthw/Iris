@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/keys"
@@ -30,6 +31,7 @@ var (
 	ErrTooLarge        = errors.New("file is larger than the size cap")
 	ErrUnsupportedFile = errors.New("unsupported_file")
 	ErrTooManyRedirect = errors.New("too many redirects")
+	ErrTooSlow         = errors.New("the download was too slow")
 )
 
 // HostError is ErrHostNotAllowed naming the refused host (never the URL),
@@ -45,6 +47,15 @@ const MaxRedirects = 5
 // DownloadTimeout bounds one download, start to finish. [DEFAULT]
 const DownloadTimeout = 30 * time.Minute
 
+// A download that brings less than SlowBytes in any SlowWindow is given up,
+// so the next candidate gets its place: one host sending 30 KB/s once held a
+// finished search for minutes, and could have for the whole DownloadTimeout.
+// It is 50 KB/s [DEFAULT].
+const (
+	SlowWindow = 30 * time.Second
+	SlowBytes  = 1_500_000
+)
+
 // DownloaderOptions configure a Downloader.
 type DownloaderOptions struct {
 	UserAgent   string
@@ -56,17 +67,20 @@ type DownloaderOptions struct {
 	// Proxy decides whether a request goes through an outbound proxy.
 	// Default http.ProxyFromEnvironment.
 	Proxy func(*http.Request) (*url.URL, error)
+	// SlowWindow replaces the constant in tests.
+	SlowWindow time.Duration
 }
 
 // Downloader fetches untrusted remote files safely.
 type Downloader struct {
-	ua      string
-	allow   http.RoundTripper // allowlist mode
-	guarded http.RoundTripper // SSRF guard at dial time, no proxy
-	proxied http.RoundTripper // SSRF guard by resolution, through the proxy
-	proxy   func(*http.Request) (*url.URL, error)
-	sems    map[string]chan struct{}
-	log     *slog.Logger
+	slowWindow time.Duration
+	ua         string
+	allow      http.RoundTripper // allowlist mode
+	guarded    http.RoundTripper // SSRF guard at dial time, no proxy
+	proxied    http.RoundTripper // SSRF guard by resolution, through the proxy
+	proxy      func(*http.Request) (*url.URL, error)
+	sems       map[string]chan struct{}
+	log        *slog.Logger
 }
 
 // NewDownloader returns a Downloader.
@@ -90,14 +104,18 @@ func NewDownloader(o DownloaderOptions) *Downloader {
 	}
 	plain := (&net.Dialer{Timeout: DefaultConnectTimeout}).DialContext
 	guard := (&net.Dialer{Timeout: DefaultConnectTimeout, Control: guardControl}).DialContext
+	if o.SlowWindow <= 0 {
+		o.SlowWindow = SlowWindow
+	}
 	d := &Downloader{
-		ua:      o.UserAgent,
-		allow:   o.Transport,
-		guarded: base(guard, nil),
-		proxied: base(plain, o.Proxy),
-		proxy:   o.Proxy,
-		sems:    map[string]chan struct{}{},
-		log:     o.Logger,
+		slowWindow: o.SlowWindow,
+		ua:         o.UserAgent,
+		allow:      o.Transport,
+		guarded:    base(guard, nil),
+		proxied:    base(plain, o.Proxy),
+		proxy:      o.Proxy,
+		sems:       map[string]chan struct{}{},
+		log:        o.Logger,
 	}
 	if d.allow == nil {
 		d.allow = base(plain, o.Proxy)
@@ -119,6 +137,9 @@ type Target struct {
 	Kinds    []Kind   // accepted sniffed kinds
 	Dir      *os.Root // destination directory (Download only)
 	Name     string   // file name without extension, e.g. the asset id (Download only)
+	// Patience, when set, gives a download up that at its present speed
+	// needs longer than this for the rest of the file (Download only).
+	Patience time.Duration
 }
 
 // Result is a finished download.
@@ -276,18 +297,56 @@ func copyCapped(dst io.Writer, src io.Reader, max int64) (int64, error) {
 	return n, nil
 }
 
+// counter counts the bytes written through it.
+type counter struct{ n *atomic.Int64 }
+
+func (c counter) Write(p []byte) (int, error) { c.n.Add(int64(len(p))); return len(p), nil }
+
+// watchSpeed gives a download up when a whole window brought too little of
+// it, or when the rest would take longer than patience (0 = any time). Call
+// the returned function when the download has ended.
+func (d *Downloader) watchSpeed(got, size *atomic.Int64, patience time.Duration, giveUp context.CancelCauseFunc) func() {
+	t := time.NewTicker(d.slowWindow)
+	done := make(chan struct{})
+	go func() {
+		defer t.Stop()
+		last := int64(0)
+		for {
+			select {
+			case <-t.C:
+				n := got.Load()
+				inWindow := n - last
+				rest := float64(max(0, size.Load()-n))
+				if inWindow < SlowBytes || patience > 0 && rest/float64(inWindow)*float64(d.slowWindow) > float64(patience) {
+					giveUp(ErrTooSlow)
+					return
+				}
+				last = n
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
 // Download saves t.URL into t.Dir as <Name>.<sniffed ext>, via <Name>.part.
 func (d *Downloader) Download(ctx context.Context, t Target) (Result, error) {
 	if t.Dir == nil || !nameRe.MatchString(t.Name) {
 		return Result{}, errors.New("httpx: download needs a directory and a generated name")
 	}
-	ctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
-	defer cancel()
 	release, err := d.acquire(ctx, t.Source)
 	if err != nil {
 		return Result{}, err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
+	defer cancel()
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
+	var got atomic.Int64
+	var size atomic.Int64 // of the whole file; 0 until known
+	defer d.watchSpeed(&got, &size, t.Patience, giveUp)()
 
 	resp, err := d.open(ctx, t)
 	if err != nil {
@@ -295,6 +354,7 @@ func (d *Downloader) Download(ctx context.Context, t Target) (Result, error) {
 	}
 	defer resp.Body.Close()
 
+	size.Store(max(0, resp.ContentLength))
 	part := t.Name + ".part"
 	f, err := t.Dir.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -309,7 +369,7 @@ func (d *Downloader) Download(ctx context.Context, t Target) (Result, error) {
 	}()
 	hw := &headWriter{}
 	sum := sha256.New()
-	n, err := copyCapped(io.MultiWriter(f, hw, sum), resp.Body, t.MaxBytes)
+	n, err := copyCapped(io.MultiWriter(f, hw, sum, counter{&got}), resp.Body, t.MaxBytes)
 	if err == nil {
 		// A cancel can race the end of the body (the server ends the
 		// stream as the client resets it): a cancelled download is never
@@ -317,6 +377,9 @@ func (d *Downloader) Download(ctx context.Context, t Target) (Result, error) {
 		err = ctx.Err()
 	}
 	if err != nil {
+		if errors.Is(context.Cause(ctx), ErrTooSlow) {
+			return Result{}, ErrTooSlow
+		}
 		return Result{}, unwrapURLErr(err)
 	}
 	if err := f.Sync(); err != nil {

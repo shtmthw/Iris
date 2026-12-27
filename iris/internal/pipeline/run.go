@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shtmthw/Iris/credits"
@@ -17,8 +18,10 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/images"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/llm"
+	"github.com/shtmthw/Iris/iris/internal/memory"
 	"github.com/shtmthw/Iris/iris/internal/quota"
 	"github.com/shtmthw/Iris/iris/internal/request"
+	"github.com/shtmthw/Iris/iris/internal/safe"
 	"github.com/shtmthw/Iris/iris/internal/score"
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/sources/youtube"
@@ -36,13 +39,27 @@ type run struct {
 	cancel  context.CancelCauseFunc
 	started bool
 
-	mu       sync.Mutex // guards the fields below and the writes of outcomes.json, dropped.json, results.json and image credits
+	model    llm.Model // the pipeline's, waiting out its bad moments
+	resumed  bool      // the plan is from before a restart
+	waitOnce sync.Once // the llm_wait note is written once
+
+	mu       sync.Mutex // guards the fields below and the writes of the request's JSON files and image credits
 	outcomes store.Outcomes
 	drops    []filter.Drop
 	exact    map[string]int
+	plan     plan
+	tries    map[string]int // starts of each video and picture, over restarts
+	cands    []sources.Candidate
+	scores   []score.Score
+	progress map[sources.MediaType]request.Progress
+	faults   int // internal failures so far
 
-	hostsNoted map[string]bool // unexpected NARA download hosts already noted
-	diskLowOnce sync.Once         // the disk_low note is written once
+	hostsNoted  map[string]bool // unexpected NARA download hosts already noted
+	diskLowOnce sync.Once       // the disk_low note is written once
+	cutOnce     sync.Once       // the first cut sets the state
+	limitOnce   sync.Once       // the limit_reached note is written once
+	modelOnce   sync.Once       // so is the one for a model that keeps failing
+	modelFails  atomic.Int32    // cut loops in a row that ended in a model failure
 }
 
 // errAllSourcesFailed fails a request whose every search failed.
@@ -94,7 +111,15 @@ func (p *Pipeline) execute(r *run) {
 	r.started = true
 	p.mu.Unlock()
 	defer p.forget(r.req.ID)
-	err := r.stages()
+	err := safe.Do(p.log, "request", r.stages)
+	if err != nil && r.stopping() {
+		// The next start goes on from here.
+		if perr := r.status.Pause(); perr != nil {
+			p.log.Error("status write failed", "request", r.req.ID, "err", perr)
+		}
+		p.log.Info("request paused for a restart", "request", r.req.ID)
+		return
+	}
 	if r.req.Has(sources.Video) && p.clip != nil {
 		if cerr := p.clip.CloseRequest(r.req.ID); cerr != nil {
 			p.log.Warn("clipcut CloseRequest failed", "request", r.req.ID, "err", cerr)
@@ -112,9 +137,16 @@ func (p *Pipeline) execute(r *run) {
 	default:
 		code, msg := classify(err)
 		p.log.Error("request failed", "request", r.req.ID, "code", code, "err", err)
+		if n := r.delivered(); n > 0 {
+			// A failure late in the run doesn't take back what it made.
+			r.note(request.Warn, code, "%s The search ended early; what was finished is here.", msg)
+			r.setState(request.Done)
+			break
+		}
 		r.note(request.Error, code, "%s", msg)
 		r.setState(request.Failed)
 	}
+	r.dropPlan()
 	r.cancel(context.Canceled)
 }
 
@@ -144,8 +176,17 @@ func classify(err error) (string, string) {
 }
 
 func (r *run) stages() error {
+	if !r.resumed {
+		if err := r.prepare(r.ctx); err != nil {
+			return err
+		}
+	}
+	return r.deliver(r.ctx)
+}
+
+// prepare searches, filters, scores and chooses, and saves the plan.
+func (r *run) prepare(ctx context.Context) error {
 	cfg := r.p.d.Cfg
-	ctx := r.ctx
 
 	// Search.
 	r.setState(request.Searching)
@@ -154,6 +195,9 @@ func (r *run) stages() error {
 		return err
 	}
 	cands, drops := filter.Dedupe(cands)
+	r.mu.Lock()
+	r.cands = cands
+	r.mu.Unlock()
 	if err := store.Write(r.dir, store.CandidatesFile, store.CandidatesDoc{RequestID: r.req.ID, Candidates: cands}); err != nil {
 		return err
 	}
@@ -166,24 +210,9 @@ func (r *run) stages() error {
 
 	// Licence filter and deterministic filters, per media type.
 	r.setState(request.Filtering)
-	kept, drops := filter.Licences(cands, cfg.ClientMode, cfg.KeepUnknownLicenceVideos, cfg.KeepUnknownLicenceImages)
-	if err := r.addDrops(drops...); err != nil {
-		return err
-	}
 	byType := map[sources.MediaType][]sources.Candidate{}
 	for _, mt := range r.req.MediaTypes {
-		var of []sources.Candidate
-		for _, c := range kept {
-			if c.MediaType == mt {
-				of = append(of, c)
-			}
-		}
-		of, drops = filter.Apply(of, filter.Params{MediaType: mt, Orientation: r.req.Orientation, MinShortSide: r.req.MinShortSide[mt],
-			ClipMin: r.req.ClipLength.Min, MaxSourceDuration: cfg.MaxSourceDuration})
-		if err := r.addDrops(drops...); err != nil {
-			return err
-		}
-		of, drops = filter.Cap(of, cfg.MaxScoredPerType, cfg.SourcePriority)
+		of, drops := r.filter(mt, cands, cfg.MaxScoredPerType)
 		if err := r.addDrops(drops...); err != nil {
 			return err
 		}
@@ -201,11 +230,7 @@ func (r *run) stages() error {
 		}
 	}
 	r.setState(request.Scoring)
-	scorer := &score.Scorer{Model: r.p.d.Model, BatchSize: cfg.ScoreBatchSize, Concurrency: cfg.ScoreConcurrency, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log}
-	if cfg.ScoreWithThumbnails && r.p.d.Model.Vision(llm.PurposeScore) {
-		scorer.Thumbs = r.p.thumbs
-	}
-	var allScores []score.Score
+	scorer := r.scorer()
 	sels := map[sources.MediaType]score.Selection{}
 	for _, mt := range r.req.MediaTypes {
 		cs := byType[mt]
@@ -213,47 +238,30 @@ func (r *run) stages() error {
 			continue
 		}
 		res, err := scorer.Score(ctx, mt, r.req.Description, cs)
-		allScores = append(allScores, res.Scores...)
-		if werr := store.Write(r.dir, store.ScoresFile, store.ScoresDoc{RequestID: r.req.ID, Scores: allScores}); werr != nil {
-			return werr
+		if err != nil {
+			r.addScores(res.Scores)
+			return err
 		}
 		if res.FailedBatches > 0 {
 			r.note(request.Warn, request.CodeScoreBatchFailed, "%d of %d %s scoring batches failed and were scored 0.", res.FailedBatches, res.Batches, mt)
 		}
-		if err != nil {
+		if sels[mt], err = r.choose(ctx, scorer, mt, cs, res.Scores); err != nil {
 			return err
 		}
-		params := score.SelectParams{KeepThreshold: cfg.KeepThreshold, SourcePriority: cfg.SourcePriority,
-			MaxDiscovery: cfg.MaxDiscovery, IncludeDiscovery: r.req.IncludeDiscovery && mt == sources.Video}
-		if mt == sources.Video && r.p.d.Model.Vision(llm.PurposeSteer) {
-			params.Reserve = cfg.NoClipsBackfill
-		}
-		sels[mt] = score.Select(cs, res.Scores, params)
-		if cfg.CheckThumbnails > 0 && scorer.Thumbs == nil && r.p.d.Model.Vision(llm.PurposeScore) {
-			looker := *scorer
-			looker.Thumbs = r.p.thumbs
-			n, err := looker.Look(ctx, mt, r.req.Description, sels[mt].Ranked, cfg.CheckThumbnails, cfg.KeepThreshold, res.Scores)
-			switch {
-			case ctx.Err() != nil:
-				return ctx.Err()
-			case err != nil: // the text scores stand
-				r.p.log.Warn("thumbnail check failed", "request", r.req.ID, "media_type", mt, "err", err)
-			case n > 0:
-				copy(allScores[len(allScores)-len(res.Scores):], res.Scores)
-				before := len(sels[mt].Ranked)
-				sels[mt] = score.Select(cs, res.Scores, params)
-				r.p.log.Info("thumbnails checked", "request", r.req.ID, "media_type", mt, "checked", n, "kept_before", before, "kept", len(sels[mt].Ranked))
-			}
+		if err := r.addScores(res.Scores); err != nil {
+			return err
 		}
 	}
-	if err := store.Write(r.dir, store.ScoresFile, store.ScoresDoc{RequestID: r.req.ID, Scores: nonNilScores(allScores)}); err != nil {
+	if err := r.addScores(nil); err != nil { // scores.json exists even with nothing to score
 		return err
 	}
 
-	// Select: record kept counts and the discovery list.
+	// Record kept counts and the discovery list. When too few items look
+	// good, search with other words before spending downloads on the rest.
 	r.mu.Lock()
 	for mt, sel := range sels {
 		r.outcomes.Kept[mt] = len(sel.Ranked)
+		r.plan.Ranked[mt] = sel.Ranked
 		if mt == sources.Video {
 			for _, d := range sel.Discovery {
 				r.outcomes.Discovery = append(r.outcomes.Discovery, discovery(d))
@@ -265,20 +273,37 @@ func (r *run) stages() error {
 	if err != nil {
 		return err
 	}
+	for _, mt := range r.req.MediaTypes {
+		if have, want := r.strong(sels[mt].Ranked), r.req.MaxResults[mt]; have < want {
+			if more := r.widen(ctx, mt, have, want); len(more) > 0 {
+				if err := r.extend(mt, more); err != nil {
+					return err
+				}
+				r.mu.Lock()
+				r.plan.Ranked[mt] = merge(nil, r.plan.Ranked[mt])
+				r.mu.Unlock()
+			}
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return r.savePlan()
+}
 
-	// Video and image branches run at the same time.
+// deliver runs the video and image branches at the same time. One that fails
+// doesn't stop the other.
+func (r *run) deliver(ctx context.Context) error {
 	r.setState(request.Fetching)
-	bctx, bcancel := context.WithCancelCause(ctx)
-	defer bcancel(nil)
+	errs := make([]error, len(r.req.MediaTypes))
 	var wg sync.WaitGroup
-	for _, mt := range r.req.MediaTypes {
-		sel := sels[mt]
-		if len(sel.Ranked) == 0 {
+	for i, mt := range r.req.MediaTypes {
+		r.mu.Lock()
+		ranked, links := len(r.plan.Ranked[mt]), len(r.outcomes.Discovery)
+		r.mu.Unlock()
+		if ranked == 0 {
 			word := map[sources.MediaType]string{sources.Video: "video", sources.Image: "images"}[mt]
-			if mt == sources.Video && len(sel.Discovery) > 0 {
+			if mt == sources.Video && links > 0 {
 				r.note(request.Info, request.CodeNoMatches, "No downloadable video matched well enough; only YouTube links were found.")
 			} else {
 				r.note(request.Info, request.CodeNoMatches, "No %s matched the request well enough.", word)
@@ -286,24 +311,25 @@ func (r *run) stages() error {
 			continue
 		}
 		wg.Add(1)
-		go func(mt sources.MediaType, ranked []score.Ranked) {
+		go func() {
 			defer wg.Done()
-			var err error
+			branch := r.imageBranch
 			if mt == sources.Video {
-				err = r.videoBranch(bctx, ranked)
-			} else {
-				err = r.imageBranch(bctx, ranked)
+				branch = r.videoBranch
 			}
-			if err != nil && !errors.Is(err, context.Canceled) {
-				bcancel(err)
-			}
-		}(mt, sel.Ranked)
+			errs[i] = safe.Do(r.p.log, string(mt)+" branch", func() error { return branch(ctx) })
+		}()
 	}
 	wg.Wait()
-	if cause := context.Cause(bctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return ctx.Err()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nonNilScores(s []score.Score) []score.Score {
@@ -333,7 +359,6 @@ type searchJob struct {
 
 // search runs every chosen adapter for every chosen media type at once.
 func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
-	cfg := r.p.d.Cfg
 	display := map[string]string{}
 	for _, s := range r.p.d.Sources {
 		display[s.Name] = s.Display
@@ -361,10 +386,11 @@ func (r *run) search(ctx context.Context) ([]sources.Candidate, error) {
 		wg.Add(1)
 		go func(i int, j searchJob) {
 			defer wg.Done()
-			q := sources.Query{RequestID: r.req.ID, Terms: r.req.SearchTerms, MediaType: j.mt,
-				Orientation: r.req.Orientation, Limit: cfg.PageSize, ClientMode: cfg.ClientMode,
-				MinShortSide: r.req.MinShortSide[j.mt], ClipMin: r.req.ClipLength.Min, MaxSourceDuration: cfg.MaxSourceDuration}
-			results[i], errs[i] = j.adapter.Search(ctx, q)
+			q := r.query(j.mt, r.req.SearchTerms)
+			errs[i] = safe.Do(r.p.log, "search "+j.adapter.Name(), func() (err error) {
+				results[i], err = j.adapter.Search(ctx, q)
+				return err
+			})
 			// Derived terms that found nothing are retried shorter, as a
 			// person would. Typed terms are searched as typed, and YouTube
 			// is never retried (each search costs 100 quota units).
@@ -453,20 +479,30 @@ func (p *Pipeline) thumbs(ctx context.Context, c sources.Candidate) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	return images.ForModel(data, kind, 384, 40_000_000)
+	leave, err := p.d.Gate.Enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	var budget int64
+	if p.d.Gate != nil {
+		budget = memory.DecodeBudget
+	}
+	var out []byte
+	err = safe.Do(p.log, "thumbnail", func() (err error) {
+		out, err = images.ForModel(data, kind, 384, 40_000_000, budget)
+		return err
+	})
+	return out, err
 }
 
 // backfill hands out ranked indices until want items succeeded or the list
-// runs out; failed items are replaced from further down. A video counts as
-// pending between its download and its cut; a cut with no clips frees its
-// slot again, up to retries times.
+// runs out; failed items are replaced from further down.
 type backfill struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
 	next, n  int
 	ok, busy int
-	pending  int
-	retries  int
 	want     int
 	stopped  bool
 }
@@ -484,7 +520,7 @@ func (b *backfill) take() (int, bool) {
 		if b.stopped || b.ok >= b.want || b.next >= b.n {
 			return 0, false
 		}
-		if b.ok+b.busy+b.pending < b.want {
+		if b.ok+b.busy < b.want {
 			i := b.next
 			b.next++
 			b.busy++
@@ -504,29 +540,6 @@ func (b *backfill) done(success bool) {
 	b.cond.Broadcast()
 }
 
-// fetched marks a download that now waits for its cut.
-func (b *backfill) fetched() {
-	b.mu.Lock()
-	b.busy--
-	b.pending++
-	b.mu.Unlock()
-	b.cond.Broadcast()
-}
-
-// cut settles a pending video. A cut with no clips frees its slot for the
-// next ranked video while retries are left; otherwise it counts as done.
-func (b *backfill) cut(clips bool) {
-	b.mu.Lock()
-	b.pending--
-	if clips || b.retries <= 0 {
-		b.ok++
-	} else {
-		b.retries--
-	}
-	b.mu.Unlock()
-	b.cond.Broadcast()
-}
-
 func (b *backfill) stop() {
 	b.mu.Lock()
 	b.stopped = true
@@ -534,10 +547,35 @@ func (b *backfill) stop() {
 	b.cond.Broadcast()
 }
 
-func (b *backfill) progress() (int, int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return min(b.ok+b.pending, b.want), b.want
+// setProgress records one media type's progress; the status shows the sum.
+// Each branch used to overwrite the other's numbers.
+func (r *run) setProgress(mt sources.MediaType, done, want int) {
+	r.mu.Lock()
+	r.progress[mt] = request.Progress{Done: done, Total: want}
+	var sum request.Progress
+	for _, p := range r.progress {
+		sum.Done, sum.Total = sum.Done+p.Done, sum.Total+p.Total
+	}
+	r.mu.Unlock()
+	r.status.SetProgress(sum.Done, sum.Total)
+}
+
+// maxFaults is how many internal failures a request puts up with, each at
+// the cost of one video or picture. One disk or process error used to end
+// the whole request [DEFAULT].
+const maxFaults = 3
+
+// fault counts an internal failure and returns it once there were too many.
+func (r *run) fault(what, id string, err error) error {
+	r.mu.Lock()
+	r.faults++
+	n := r.faults
+	r.mu.Unlock()
+	r.p.log.Error("internal failure", "request", r.req.ID, "in", what, "id", id, "count", n, "err", err)
+	if n >= maxFaults {
+		return err
+	}
+	return nil
 }
 
 func (r *run) params(mt sources.MediaType) fetch.Params {
@@ -618,8 +656,45 @@ type ready struct {
 	res fetch.VideoResult
 }
 
-// videoBranch fetches up to MaxResults videos and runs one cutter loop per asset.
-func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
+// videoBranch fetches and cuts videos until the request has the clips it
+// asked for, the good matches run out, or the model stops answering.
+func (r *run) videoBranch(ctx context.Context) error {
+	want := r.req.MaxResults[sources.Video]
+	tg := newClipTarget(want, r.req.ClipsPerAsset, r.p.d.Cfg.NoClipsBackfill)
+	r.mu.Lock()
+	for _, n := range r.exact { // from before a restart
+		tg.clips += n
+	}
+	r.mu.Unlock()
+	shared := &cutter.Shared{ExactClips: r.exactClips}
+	ranked := r.left(sources.Video)
+	for {
+		tg.round(len(ranked))
+		if err := r.videoRound(ctx, ranked, tg, shared); err != nil {
+			return err
+		}
+		if !tg.short() {
+			break
+		}
+		have, _ := tg.count()
+		if ranked = r.widenUntil(ctx, sources.Video, have, want); len(ranked) == 0 {
+			break
+		}
+		if err := r.extend(sources.Video, ranked); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	have, _ := tg.count()
+	r.shortfall(sources.Video, have, want)
+	return nil
+}
+
+// videoRound works through one ranked list: fetchers download, and cutters
+// run one steering loop per video.
+func (r *run) videoRound(ctx context.Context, ranked []score.Ranked, tg *clipTarget, shared *cutter.Shared) error {
 	cfg := r.p.d.Cfg
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -628,10 +703,7 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 			cancel(err)
 		}
 	}
-	shared := &cutter.Shared{ExactClips: r.exactClips}
-	bf := newBackfill(len(ranked), r.req.MaxResults[sources.Video])
-	bf.retries = cfg.NoClipsBackfill
-	stopWatch := context.AfterFunc(ctx, bf.stop)
+	stopWatch := context.AfterFunc(ctx, tg.stop)
 	defer stopWatch()
 	readyCh := make(chan ready)
 
@@ -642,29 +714,28 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 			defer fetchers.Done()
 			for {
 				if shared.LimitReached() {
-					bf.stop()
+					tg.stop()
 				}
-				i, ok := bf.take()
+				i, ok := tg.take()
 				if !ok {
 					return
 				}
 				rk := ranked[i]
-				res, err := r.p.fetcher.Video(ctx, r.params(sources.Video), rk.Candidate, r.p.d.Adapters[rk.Candidate.Source])
+				res, again, err := r.fetchVideo(ctx, rk, i+1 < len(ranked))
 				if err != nil {
-					bf.done(false)
-					var de *fetch.DropError
-					if errors.As(err, &de) && de.Reason == fetch.ReasonProbeFailed {
-						fail(r.setVideoOutcome(rk, store.OutcomeProbeFailed, false))
-					}
-					fail(r.fetchDrop(rk.Candidate, err))
+					tg.drop()
+					fail(err)
 					continue
 				}
-				bf.fetched()
+				if res.Asset.ID == "" { // dropped
+					tg.drop()
+					continue
+				}
 				// Resolve may have filled credits and flags (DVIDS).
 				rk.Candidate = res.Candidate
-				done, want := bf.progress()
-				r.status.SetProgress(done, want)
-				fail(r.setVideoOutcome(rk, store.OutcomePending, true))
+				if !again {
+					fail(r.setVideoOutcome(rk, store.OutcomePending, true))
+				}
 				select {
 				case readyCh <- ready{rk, res}:
 				case <-ctx.Done():
@@ -675,12 +746,10 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 	}
 	go func() { fetchers.Wait(); close(readyCh) }()
 
-	loop := &cutter.Loop{Model: r.p.d.Model, Clipcut: r.p.clip, MaxRounds: cfg.CutMaxRounds, MaxFrames: cfg.CutMaxFrames,
-		MaxFramesPerCall: cfg.CutMaxFramesPerCall, ClipsPerAsset: r.req.ClipsPerAsset, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log,
+	loop := cutter.Loop{Model: r.model, Clipcut: r.p.clip, MaxRounds: cfg.CutMaxRounds, MaxFrames: cfg.CutMaxFrames,
+		MaxFramesPerCall: cfg.CutMaxFramesPerCall, ClipMin: r.req.ClipLength.Min, ClipMax: r.req.ClipLength.Max, MaxTokens: cfg.LLM.MaxTokens, Log: r.p.log,
 		KeyPinWait: time.Duration(cfg.Keys.SteerPinWait)}
 	var cutters sync.WaitGroup
-	var cutOnce sync.Once
-	var limitOnce sync.Once
 	for w := 0; w < max(1, cfg.CutConcurrency); w++ {
 		cutters.Add(1)
 		go func() {
@@ -689,46 +758,13 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 				if ctx.Err() != nil {
 					continue // drain
 				}
-				cutOnce.Do(func() { r.setState(request.Cutting) })
-				a := cutter.Asset{ID: it.res.Asset.ID, Title: it.res.Asset.Title, Source: it.res.Asset.Source, Probe: it.res.Probe,
-					Score: it.rk.Score.Score, Reason: it.rk.Score.Reason}
-				out, err := loop.Run(ctx, r.req.ID, r.req.Description, a, shared)
-				if err != nil {
-					bf.cut(true)
-					fail(err)
-					continue
-				}
-				r.p.log.Info("cut loop finished", "request", r.req.ID, "asset", a.ID, "stop", out.Stop, "rounds", out.Rounds, "frames", out.FramesSent, "summary", out.Summary)
-				outcome := store.OutcomeCut
-				if r.exactClips(a.ID) == 0 {
-					outcome = store.OutcomeNoClips
-					if out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens || out.Stop == cutter.StopKeySwitchFailed {
-						outcome = store.OutcomeLoopFailed
-					}
-				}
-				switch {
-				case out.Stop == cutter.StopKeySwitchFailed:
-					r.note(request.Warn, request.CodeCutKeySwitchFailed, "Cutting stopped for one video: its conversation moved to another API key, which the LLM backend refused. Clips made so far were kept.")
-				case out.KeySwitched:
-					r.note(request.Info, request.CodeCutKeySwitched, "Cutting one video moved to another API key while its key was rate limited.")
-				}
-				if out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens {
-					r.note(request.Warn, request.CodeCutLoopStopped, "Cutting stopped early for one video (%s).", out.Stop)
-				}
-				if out.Stop == cutter.StopLimit {
-					bf.stop() // no replacement could be cut either
-					limitOnce.Do(func() {
-						r.note(request.Warn, request.CodeLimitReached, "The request reached clipcut's cut limit; remaining videos were not cut.")
-					})
-				}
-				note := ""
-				if outcome != store.OutcomeCut {
-					note = out.Summary
-				}
-				fail(r.setVideoOutcomeNote(it.rk, outcome, false, note))
-				// Only a video the model found no match in is replaced; a
-				// failed loop (rate limit, refusal) would likely fail again.
-				bf.cut(outcome != store.OutcomeNoClips)
+				r.cutOnce.Do(func() { r.setState(request.Cutting) })
+				l := loop
+				l.ClipsPerAsset = tg.grant()
+				n, err := r.cutVideo(ctx, &l, it, shared, tg)
+				tg.cut(l.ClipsPerAsset, n)
+				r.setProgress(sources.Video, first(tg.count()), tg.want)
+				fail(err)
 			}
 		}()
 	}
@@ -739,17 +775,169 @@ func (r *run) videoBranch(ctx context.Context, ranked []score.Ranked) error {
 	return ctx.Err()
 }
 
+func first(a, _ int) int { return a }
+
+// fetchVideo downloads and probes one video, or finds the one downloaded
+// before a restart (again). hurry says others are waiting. A dropped
+// candidate gives an empty result.
+func (r *run) fetchVideo(ctx context.Context, rk score.Ranked, hurry bool) (res fetch.VideoResult, again bool, err error) {
+	p := r.params(sources.Video)
+	p.Hurry = hurry
+	c := rk.Candidate
+	if r.resumed {
+		if res, ok := r.p.fetcher.Downloaded(ctx, p, c); ok {
+			return res, true, nil
+		}
+	}
+	err = safe.Do(r.p.log, "fetch", func() (err error) {
+		res, err = r.p.fetcher.Video(ctx, p, c, r.p.d.Adapters[c.Source])
+		return err
+	})
+	if err == nil {
+		return res, false, nil
+	}
+	if ctx.Err() != nil {
+		return fetch.VideoResult{}, false, ctx.Err()
+	}
+	var de *fetch.DropError
+	if !errors.As(err, &de) {
+		if err := r.fault("fetch", c.ID, err); err != nil {
+			return fetch.VideoResult{}, false, err
+		}
+		return fetch.VideoResult{}, false, r.addDrops(filter.NewDrop(c, fetch.ReasonDownloadFailed, "internal"))
+	}
+	if de.Reason == fetch.ReasonProbeFailed {
+		if err := r.setVideoOutcome(rk, store.OutcomeProbeFailed, false); err != nil {
+			return fetch.VideoResult{}, false, err
+		}
+	}
+	return fetch.VideoResult{}, false, r.fetchDrop(c, err)
+}
+
+// cutVideo runs the steering loop on one video, records what became of it
+// and returns how many clips it gave. An error ends the request.
+func (r *run) cutVideo(ctx context.Context, loop *cutter.Loop, it ready, shared *cutter.Shared, tg *clipTarget) (int, error) {
+	a := cutter.Asset{ID: it.res.Asset.ID, Title: it.res.Asset.Title, Source: it.res.Asset.Source, Probe: it.res.Probe,
+		Score: it.rk.Score.Score, Reason: it.rk.Score.Reason}
+	if !r.try(a.ID) {
+		return 0, r.setVideoOutcomeNote(it.rk, store.OutcomeLoopFailed, false, "The server stopped twice while working on this video, so it was skipped.")
+	}
+	before := r.exactClips(a.ID)
+	var out cutter.Outcome
+	err := safe.Do(r.p.log, "cut", func() (err error) {
+		out, err = loop.Run(ctx, r.req.ID, r.req.Description, a, shared)
+		return err
+	})
+	n := r.exactClips(a.ID) - before
+	if ctx.Err() != nil {
+		if r.stopping() {
+			r.untry(a.ID)
+		}
+		return n, ctx.Err()
+	}
+	if err != nil {
+		// What was cut before the failure counts.
+		outcome := store.OutcomeLoopFailed
+		if n > 0 {
+			outcome = store.OutcomeCut
+		}
+		if oerr := r.setVideoOutcomeNote(it.rk, outcome, false, ""); oerr != nil {
+			return n, oerr
+		}
+		if errors.Is(err, cutter.ErrInternal) || errors.Is(err, safe.ErrPanic) {
+			return n, r.fault("cut", a.ID, err)
+		}
+		return n, err // the model: a bad key, no credits, or limited for too long
+	}
+	r.p.log.Info("cut loop finished", "request", r.req.ID, "asset", a.ID, "stop", out.Stop, "rounds", out.Rounds, "frames", out.FramesSent, "asked", loop.ClipsPerAsset, "clips", n, "summary", out.Summary)
+	broke := out.Stop == cutter.StopRefusal || out.Stop == cutter.StopLLMError || out.Stop == cutter.StopMaxTokens
+	outcome, note := store.OutcomeCut, ""
+	if r.exactClips(a.ID) == 0 {
+		outcome, note = store.OutcomeNoClips, out.Summary
+		if broke || out.Stop == cutter.StopKeySwitchFailed {
+			outcome = store.OutcomeLoopFailed
+		}
+	}
+	switch {
+	case out.Stop == cutter.StopKeySwitchFailed:
+		r.note(request.Warn, request.CodeCutKeySwitchFailed, "Cutting stopped for one video: its conversation moved to another API key, which the LLM backend refused. Clips made so far were kept.")
+	case out.KeySwitched:
+		r.note(request.Info, request.CodeCutKeySwitched, "Cutting one video moved to another API key while its key was rate limited.")
+	}
+	if broke {
+		r.note(request.Warn, request.CodeCutLoopStopped, "Cutting stopped early for one video (%s).", out.Stop)
+	}
+	if out.Stop == cutter.StopLLMError {
+		if r.modelFails.Add(1) >= maxModelFails {
+			tg.stop()
+			r.modelOnce.Do(func() {
+				r.note(request.Warn, request.CodeLLMUnavailable, "The AI model failed on %d videos in a row, so no more were cut.", maxModelFails)
+			})
+		}
+	} else {
+		r.modelFails.Store(0)
+	}
+	if out.Stop == cutter.StopLimit {
+		tg.stop() // no replacement could be cut either
+		r.limitOnce.Do(func() {
+			r.note(request.Warn, request.CodeLimitReached, "The request reached clipcut's cut limit; remaining videos were not cut.")
+		})
+	}
+	return n, r.setVideoOutcomeNote(it.rk, outcome, false, note)
+}
+
+// maxModelFails is how many cut loops in a row may end because the model's
+// calls fail, each after its own retries, before the rest are left [DEFAULT].
+const maxModelFails = 3
+
 // imageBranch fetches and finishes up to MaxResults images.
-func (r *run) imageBranch(ctx context.Context, ranked []score.Ranked) error {
-	cfg := r.p.d.Cfg
+func (r *run) imageBranch(ctx context.Context) error {
 	if !r.req.Has(sources.Video) {
 		r.setState(request.Finishing)
 	}
+	want := r.req.MaxResults[sources.Image]
+	have := func() int {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.outcomes.Images)
+	}
+	ranked := r.left(sources.Image)
+	for {
+		if err := r.imageRound(ctx, ranked, want-have()); err != nil {
+			return err
+		}
+		if have() >= want {
+			break
+		}
+		if ranked = r.widenUntil(ctx, sources.Image, have(), want); len(ranked) == 0 {
+			break
+		}
+		if err := r.extend(sources.Image, ranked); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if have() == 0 {
+		r.note(request.Info, request.CodeNoMatches, "No images could be downloaded.")
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return images.WriteCredits(r.dir, r.req.ID, nil)
+	}
+	r.shortfall(sources.Image, have(), want)
+	return nil
+}
+
+func (r *run) imageRound(ctx context.Context, ranked []score.Ranked, want int) error {
+	r.mu.Lock()
 	rank := map[string]int{}
-	for i, rk := range ranked {
+	for i, rk := range r.plan.Ranked[sources.Image] {
 		rank[rk.Candidate.ID] = i
 	}
-	bf := newBackfill(len(ranked), r.req.MaxResults[sources.Image])
+	had, total := len(r.outcomes.Images), r.req.MaxResults[sources.Image]
+	r.mu.Unlock()
+	bf := newBackfill(len(ranked), want)
 	stopWatch := context.AfterFunc(ctx, bf.stop)
 	defer stopWatch()
 	var wg sync.WaitGroup
@@ -761,7 +949,7 @@ func (r *run) imageBranch(ctx context.Context, ranked []score.Ranked) error {
 			bf.stop()
 		}
 	}
-	for w := 0; w < max(1, cfg.FetchConcurrency); w++ {
+	for w := 0; w < max(1, r.p.d.Cfg.FetchConcurrency); w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -771,51 +959,69 @@ func (r *run) imageBranch(ctx context.Context, ranked []score.Ranked) error {
 					return
 				}
 				rk := ranked[i]
-				im, err := r.p.fetcher.Image(ctx, r.params(sources.Image), rk.Candidate, r.p.d.Adapters[rk.Candidate.Source])
-				if err != nil {
-					bf.done(false)
-					fail(r.fetchDrop(rk.Candidate, err))
-					continue
-				}
-				bf.done(true)
-				im.Score, im.Reason = rk.Score.Score, rk.Score.Reason
-				r.mu.Lock()
-				r.outcomes.Images = append(r.outcomes.Images, im)
-				sort.SliceStable(r.outcomes.Images, func(a, b int) bool { return rank[r.outcomes.Images[a].AssetID] < rank[r.outcomes.Images[b].AssetID] })
-				r.outcomes.Downloaded[sources.Image]++
-				err = r.writeOutcomes()
-				if err == nil {
-					err = images.WriteCredits(r.dir, r.req.ID, r.outcomes.Images)
-				}
-				r.mu.Unlock()
+				ok, err := r.fetchImage(ctx, rk, rank)
+				bf.done(ok)
 				fail(err)
-				done, want := bf.progress()
-				r.status.SetProgress(done, want)
-				r.rebuild()
+				if ok {
+					r.mu.Lock()
+					n := len(r.outcomes.Images)
+					r.mu.Unlock()
+					r.setProgress(sources.Image, max(had, n), total)
+					r.rebuild()
+				}
 			}
 		}()
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return firstErr
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.outcomes.Downloaded[sources.Image] == 0 {
-		r.note(request.Info, request.CodeNoMatches, "No images could be downloaded.")
-		r.mu.Lock()
-		err := images.WriteCredits(r.dir, r.req.ID, nil)
-		r.mu.Unlock()
-		return err
+	return firstErr
+}
+
+// fetchImage downloads and finishes one image and records it; false when it
+// was dropped.
+func (r *run) fetchImage(ctx context.Context, rk score.Ranked, rank map[string]int) (bool, error) {
+	c := rk.Candidate
+	if !r.try(c.ID) {
+		return false, r.addDrops(filter.NewDrop(c, fetch.ReasonImageCheck, "stopped the server twice"))
 	}
-	return nil
+	var im images.ImageResult
+	err := safe.Do(r.p.log, "image", func() (err error) {
+		im, err = r.p.fetcher.Image(ctx, r.params(sources.Image), c, r.p.d.Adapters[c.Source])
+		return err
+	})
+	if ctx.Err() != nil {
+		if r.stopping() {
+			r.untry(c.ID)
+		}
+		return false, ctx.Err()
+	}
+	if err != nil {
+		var de *fetch.DropError
+		if errors.As(err, &de) {
+			return false, r.fetchDrop(c, err)
+		}
+		if err := r.fault("image", c.ID, err); err != nil {
+			return false, err
+		}
+		return false, r.addDrops(filter.NewDrop(c, fetch.ReasonDownloadFailed, "internal"))
+	}
+	im.Score, im.Reason = rk.Score.Score, rk.Score.Reason
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.outcomes.Images = append(r.outcomes.Images, im)
+	sort.SliceStable(r.outcomes.Images, func(a, b int) bool { return rank[r.outcomes.Images[a].AssetID] < rank[r.outcomes.Images[b].AssetID] })
+	r.outcomes.Downloaded[sources.Image]++
+	if err := r.writeOutcomes(); err != nil {
+		return true, err
+	}
+	return true, images.WriteCredits(r.dir, r.req.ID, r.outcomes.Images)
 }
 
 // SourceDisplay returns clipcut's display name for a source.
 func SourceDisplay(source string) string { return credits.SourceName(source) }
 
-// capFirst upper-cases the first letter of s.
 // joinNames joins names as "A", "A and B" or "A, B and C".
 func joinNames(names []string) string {
 	if len(names) < 2 {
@@ -824,6 +1030,7 @@ func joinNames(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
+// capFirst upper-cases the first letter of s.
 func capFirst(s string) string {
 	if s == "" {
 		return s

@@ -36,6 +36,9 @@ printf '%s' "$hdrs" | grep -qi '^strict-transport-security: max-age=31536000' &&
 public=$(ss -Htln | awk '{print $4}' | grep -vE '^(127\.[0-9.]+|\[::1\]|::1)(%[A-Za-z0-9]+)?:[0-9]+$' | grep -vE '[:.]22$' || true)
 [ -z "$public" ] && ok "nothing but SSH listens on a public interface" || bad "listening on a public interface: $public"
 
+# What a small VM has to work with, for the log.
+free -m | awk '/^Mem:/ {m=$2; a=$7} /^Swap:/ {s=$2} END {printf "ok    memory: %d MB, %d MB available, %d MB swap\n", m, a, s}'
+
 systemctl is-active --quiet iris && ok "iris.service is active" || bad "iris.service is not active"
 systemctl is-active --quiet cloudflared && ok "cloudflared is active" || bad "cloudflared is not active"
 

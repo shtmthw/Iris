@@ -24,6 +24,42 @@ type ScenesResult struct {
 	Threshold float64      `json:"threshold"`
 	Cuts      []Cut        `json:"cuts"`
 	Shots     [][2]float64 `json:"shots"`
+	// Approximate: only the keyframes were compared, so some cuts are
+	// missing. CutsNear finds the ones around a given time.
+	Approximate bool `json:"approximate,omitempty"`
+}
+
+// quickScenes is the length in seconds above which a low-memory server looks
+// for cuts at keyframes only. Every frame of a four-minute 1080p video took
+// 27 s on two fast CPUs, the keyframes under 1 s; they show about half of the
+// cuts, and CutsNear finds the rest where it matters.
+const quickScenes = 60.0
+
+// CutsNear lists the hard cuts within the given number of seconds of time t
+// in an asset, comparing every frame there. It is for callers that adjust a
+// clip's ends after an Approximate detect_scenes; the model has no such tool.
+func (s *Service) CutsNear(ctx context.Context, requestID, assetID string, t, within float64) ([]float64, error) {
+	a, err := s.resolve(ctx, requestID, assetID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.probeAsset(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if !finite(t) || !finite(within) || within <= 0 || within > 10 || t < 0 || t > p.durationRaw {
+		return nil, toolErr(CodeBadArgument, "no such time in asset %s", a.ID)
+	}
+	from := max(0, floorMS(t-within))
+	out, err := s.run(ctx, s.cfg.FFmpegPath, ffmpeg.ScdetNearArgs(a.path, s.cfg.SceneThreshold, from, t+within-from), s.cfg.Timeouts.Frames, "asset", a.ID)
+	if err != nil {
+		return nil, err
+	}
+	var times []float64
+	for _, c := range ParseScdet(out) {
+		times = append(times, roundMS(from+c.Time))
+	}
+	return times, nil
 }
 
 // DetectScenes lists hard cuts in an asset. threshold 0 means
@@ -53,7 +89,18 @@ func (s *Service) DetectScenes(ctx context.Context, requestID, assetID string, t
 		return r, nil
 	}
 
-	out, err := s.run(ctx, s.cfg.FFmpegPath, ffmpeg.ScdetArgs(a.path, threshold), s.cfg.Timeouts.Scenes, "asset", a.ID)
+	args := ffmpeg.ScdetArgs(a.path, threshold)
+	quick := s.cfg.LowMemory && p.durationRaw > quickScenes
+	if s.cfg.LowMemory {
+		args = ffmpeg.ScdetQuickArgs(a.path, threshold, quick)
+	}
+	out, err := s.run(ctx, s.cfg.FFmpegPath, args, s.cfg.Timeouts.Scenes, "asset", a.ID)
+	var te *ToolError
+	if errors.As(err, &te) && te.Code == CodeTimeout && !quick {
+		// Too long to look at every frame: the keyframes will do.
+		quick = true
+		out, err = s.run(ctx, s.cfg.FFmpegPath, ffmpeg.ScdetQuickArgs(a.path, threshold, true), s.cfg.Timeouts.Scenes, "asset", a.ID)
+	}
 	if err != nil {
 		var ee *ffmpeg.ExitError
 		if errors.As(err, &ee) {
@@ -67,6 +114,8 @@ func (s *Service) DetectScenes(ctx context.Context, requestID, assetID string, t
 		Threshold: threshold,
 		Cuts:      cuts,
 		Shots:     BuildShots(cuts, p.Duration),
+
+		Approximate: quick,
 	}
 	s.mu.Lock()
 	s.scenes[key] = r

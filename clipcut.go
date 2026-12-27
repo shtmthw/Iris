@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,6 +49,15 @@ type Config struct {
 	Concurrency       int     // max ffmpeg processes at once
 	Timeouts          Timeouts
 	Exact             ExactOptions
+
+	// LowMemory is for a server with about 1 GB of memory: ffmpeg runs in
+	// the ffmpeg.Low profile, so clips are at most 1080 pixels on the short
+	// side. Quality (CRF) stays the same.
+	LowMemory bool
+	// Gate, when set, is held during each ffmpeg run, so the program can keep
+	// its own memory-hungry work from running at the same time. It returns
+	// the release function. Waiting for it does not count as ffmpeg's time.
+	Gate func(context.Context) (func(), error)
 
 	OnClip func(ClipResult) // optional, called after each successful cut
 	Logger *slog.Logger
@@ -150,6 +160,7 @@ type requestState struct {
 	cuts       int // clips in the manifest
 	inflight   int // cuts running now
 	frameNext  map[string]int
+	assets     map[string]bool // probed for this request; CloseRequest forgets them
 }
 
 // MinFFmpegMajor is the oldest ffmpeg/ffprobe major version accepted.
@@ -255,7 +266,7 @@ func (s *Service) request(id string) *requestState {
 	defer s.mu.Unlock()
 	r := s.requests[id]
 	if r == nil {
-		r = &requestState{frameNext: map[string]int{}}
+		r = &requestState{frameNext: map[string]int{}, assets: map[string]bool{}}
 		s.requests[id] = r
 	}
 	return r
@@ -265,8 +276,10 @@ func (s *Service) requestDir(requestID string) string {
 	return filepath.Join(s.outputRoot, requestID)
 }
 
-// CloseRequest deletes the frames sampled for a request. Clips, thumbnails,
-// the manifest and credits stay.
+// CloseRequest deletes the frames sampled for a request and forgets what was
+// probed for it, so a server running for months doesn't grow. Clips,
+// thumbnails, the manifest and credits stay, and the request can still be
+// used: its files are probed again.
 func (s *Service) CloseRequest(requestID string) error {
 	if !ValidID(requestID) {
 		return fmt.Errorf("clipcut: invalid request id %q", requestID)
@@ -275,6 +288,17 @@ func (s *Service) CloseRequest(requestID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.frameNext = map[string]int{}
+	s.mu.Lock()
+	for id := range r.assets {
+		delete(s.probes, id)
+		for key := range s.scenes {
+			if strings.HasPrefix(key, id+"\x00") {
+				delete(s.scenes, key)
+			}
+		}
+	}
+	s.mu.Unlock()
+	r.assets = map[string]bool{}
 	return os.RemoveAll(filepath.Join(s.requestDir(requestID), "frames"))
 }
 
@@ -372,6 +396,13 @@ func licenseLabel(l License) string {
 // run runs a binary, logs failures with the stderr tail, and maps timeouts to
 // a TIMEOUT tool error.
 func (s *Service) run(ctx context.Context, bin string, args []string, timeout time.Duration, attrs ...any) ([]byte, error) {
+	if s.cfg.Gate != nil {
+		release, err := s.cfg.Gate(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	stdout, tail, err := s.runner.Run(ctx, bin, args, timeout)
 	if err == nil {
 		return stdout, nil
@@ -381,6 +412,26 @@ func (s *Service) run(ctx context.Context, bin string, args []string, timeout ti
 		return nil, toolErr(CodeTimeout, "processing took longer than %s and was stopped", timeout)
 	}
 	return nil, err
+}
+
+// profile is the memory profile ffmpeg starts with.
+func (s *Service) profile() ffmpeg.Profile {
+	if s.cfg.LowMemory {
+		return ffmpeg.Low
+	}
+	return ffmpeg.Normal
+}
+
+// runLean runs ffmpeg with the arguments build makes for the service's
+// profile and, when that run was killed for its memory, once more with the
+// smallest one.
+func (s *Service) runLean(ctx context.Context, build func(ffmpeg.Profile) []string, timeout time.Duration, attrs ...any) error {
+	_, err := s.run(ctx, s.cfg.FFmpegPath, build(s.profile()), timeout, attrs...)
+	if err != nil && ffmpeg.OutOfMemory(err) && ctx.Err() == nil {
+		s.log.Warn("clipcut: ffmpeg ran out of memory; trying again with less", attrs...)
+		_, err = s.run(ctx, s.cfg.FFmpegPath, build(ffmpeg.Tiny), timeout, attrs...)
+	}
+	return err
 }
 
 // reserve creates path exclusively so ffmpeg can overwrite it with -y.

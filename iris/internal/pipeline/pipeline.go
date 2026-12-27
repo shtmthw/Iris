@@ -25,6 +25,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/httpx"
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/llm"
+	"github.com/shtmthw/Iris/iris/internal/memory"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/store"
@@ -54,6 +55,8 @@ type Deps struct {
 	// 2.6); nil means no cap and no disk check, as on a local install.
 	Caps *caps.Caps
 	Disk *diskfree.Guard
+	// Gate is set in low-memory mode: heavy work then takes turns.
+	Gate *memory.Gate
 }
 
 // Pipeline queues and runs requests.
@@ -68,7 +71,7 @@ type Pipeline struct {
 	queue     chan string
 	cancelled map[string]bool // cancelled while queued
 	wg        sync.WaitGroup
-	stop      context.CancelFunc
+	stop      context.CancelCauseFunc
 	baseCtx   context.Context
 	daily     []func(context.Context)            // extra daily janitors (the lead refresh)
 	hourly    []func(context.Context, time.Time) // extra hourly janitors (retention of scripts and niche files)
@@ -99,7 +102,7 @@ func New(d Deps) *Pipeline {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	return &Pipeline{d: d, log: d.Log, runs: map[string]*run{}, queue: make(chan string, 1024),
 		cancelled: map[string]bool{}, stop: cancel, baseCtx: ctx, now: time.Now}
 }
@@ -113,7 +116,10 @@ func (p *Pipeline) SetClipcut(c Clipcut) {
 		InputRoot: cfg.InputRoot, OutputRoot: cfg.OutputRoot,
 		VideoMaxBytes: cfg.VideoBytesCap(), ImageMaxBytes: cfg.MaxImageBytes, MaxImagePixels: cfg.MaxImagePixels,
 		TargetShortSide: cfg.TargetShortSide, MaxSourceDuration: cfg.MaxSourceDuration, ThumbSize: cfg.ThumbSize,
-		Log: p.d.Log, DiskLow: p.d.Disk.Low,
+		Log: p.d.Log, DiskLow: p.d.Disk.Low, Gate: p.d.Gate, RetryPause: 2 * time.Second,
+	}
+	if p.d.Gate != nil {
+		p.fetcher.DecodeBudget = memory.DecodeBudget
 	}
 }
 
@@ -136,14 +142,19 @@ func (p *Pipeline) Start() {
 	}
 }
 
-// Shutdown cancels running requests and waits for the workers.
+// Shutdown stops running requests and waits for the workers. The next start
+// goes on with them (Resume); with max_resumes 0 they are cancelled.
 func (p *Pipeline) Shutdown() {
+	cause := errShutdown
+	if p.d.Cfg.MaxResumes <= 0 {
+		cause = context.Canceled
+	}
 	p.mu.Lock()
 	for _, r := range p.runs {
-		r.cancel(context.Canceled)
+		r.cancel(cause)
 	}
 	p.mu.Unlock()
-	p.stop()
+	p.stop(cause)
 	p.wg.Wait()
 }
 
@@ -310,6 +321,8 @@ func (p *Pipeline) SubmitFrom(f request.Form, origin *request.Origin) (string, r
 	case p.queue <- req.ID:
 	default:
 		p.d.Caps.Return(caps.Requests)
+		p.forget(req.ID)
+		p.Delete(req.ID) // nothing would ever run it
 		return "", nil, errors.New("queue full")
 	}
 	return req.ID, nil, nil
@@ -352,21 +365,46 @@ func (p *Pipeline) newRun(req request.Request) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancelCause(p.baseCtx)
-	r := &run{p: p, req: req, dir: dir, status: st, ctx: ctx, cancel: cancel,
-		exact: map[string]int{},
-		outcomes: store.Outcomes{RequestID: req.ID, Kept: map[sources.MediaType]int{}, Downloaded: map[sources.MediaType]int{},
-			VideoSources: []store.VideoSource{}, Images: nil, Discovery: []store.Discovery{}}}
-	p.mu.Lock()
-	p.runs[req.ID] = r
-	p.mu.Unlock()
+	r := p.makeRun(req, dir)
+	r.status = st
 	if err := r.writeOutcomes(); err != nil {
 		return nil, err
 	}
+	p.mu.Lock()
+	p.runs[req.ID] = r
+	p.mu.Unlock()
 	return r, nil
 }
 
+func emptyOutcomes(id string) store.Outcomes {
+	return store.Outcomes{RequestID: id, Kept: map[sources.MediaType]int{}, Downloaded: map[sources.MediaType]int{},
+		VideoSources: []store.VideoSource{}, Images: nil, Discovery: []store.Discovery{}}
+}
+
+// Pauses before a failed model call is made again, and the longest a request
+// waits in all for rate-limited keys [DEFAULT].
+var llmPauses = []time.Duration{5 * time.Second, 20 * time.Second}
+
+const llmKeyWait = 10 * time.Minute
+
+// makeRun builds a request's run without its status file.
+func (p *Pipeline) makeRun(req request.Request, dir string) *run {
+	ctx, cancel := context.WithCancelCause(p.baseCtx)
+	r := &run{p: p, req: req, dir: dir, ctx: ctx, cancel: cancel, exact: map[string]int{}, outcomes: emptyOutcomes(req.ID),
+		plan: newPlan(), tries: map[string]int{}, progress: map[sources.MediaType]request.Progress{}}
+	r.model = &llm.Patient{Model: p.d.Model, Pauses: llmPauses, KeyWait: llmKeyWait, OnWait: func(until time.Time) {
+		r.waitOnce.Do(func() {
+			r.note(request.Info, request.CodeLLMWait, "The AI model's free limit was reached, so this search waited for it to come back.")
+		})
+		p.log.Info("waiting for an LLM key", "request", req.ID, "until", until)
+	}}
+	return r
+}
+
 func (p *Pipeline) runQueued(id string) {
+	if p.baseCtx.Err() != nil {
+		return // stopping: it stays queued for the next start
+	}
 	p.mu.Lock()
 	r := p.runs[id]
 	skip := p.cancelled[id]
@@ -434,7 +472,7 @@ func (p *Pipeline) OnClip(c clipcut.ClipResult) {
 }
 
 // Recover marks every request left unfinished by a previous process as
-// failed ("interrupted"); there is no resume in v1.
+// failed ("interrupted"), for max_resumes 0; Resume goes on with them.
 func Recover(outputRoot string, log *slog.Logger) int {
 	entries, err := os.ReadDir(outputRoot)
 	if err != nil {
@@ -450,17 +488,25 @@ func Recover(outputRoot string, log *slog.Logger) int {
 		if err != nil || st.State.Terminal() {
 			continue
 		}
-		st.State = request.Failed
-		st.UpdatedAt = time.Now().UTC()
-		st.Notes = append(st.Notes, request.Notef(request.Error, request.CodeInterrupted, "The server stopped while this request was running."))
-		if err := request.WriteStatus(dir, st); err != nil {
-			log.Error("recover: status write failed", "request", e.Name(), "err", err)
-			continue
+		if interrupted(outputRoot, e.Name(), st, log) {
+			n++
 		}
-		store.Rebuild(outputRoot, e.Name())
-		n++
 	}
 	return n
+}
+
+// writeFinal writes the last status of a request that is not running.
+func writeFinal(outputRoot, id string, st request.Status, log *slog.Logger) bool {
+	dir := filepath.Join(outputRoot, id)
+	st.UpdatedAt = time.Now().UTC()
+	if err := request.WriteStatus(dir, st); err != nil {
+		log.Error("recover: status write failed", "request", id, "err", err)
+		return false
+	}
+	store.Rebuild(outputRoot, id)
+	os.Remove(filepath.Join(dir, planFile))
+	os.Remove(filepath.Join(dir, triesFile))
+	return true
 }
 
 // Delete removes a finished request's files from all three roots through os.Root.

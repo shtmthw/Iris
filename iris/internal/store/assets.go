@@ -75,6 +75,23 @@ func (s *AssetStore) DropRequest(requestID string) {
 	}
 }
 
+// Restore registers a request's assets from its assets.json again, after a
+// restart, leaving out those keep refuses (their file is gone).
+func (s *AssetStore) Restore(requestID string, keep func(clipcut.Asset) bool) error {
+	list, err := s.ReadAssets(requestID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range list {
+		if a.RequestID == requestID && keep(a) {
+			s.assets[a.ID] = a
+		}
+	}
+	return s.persist(requestID)
+}
+
 // persist writes the request's assets; the caller holds mu.
 func (s *AssetStore) persist(requestID string) error {
 	list := []clipcut.Asset{}

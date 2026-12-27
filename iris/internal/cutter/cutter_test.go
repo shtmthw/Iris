@@ -127,11 +127,11 @@ func TestPrechecks(t *testing.T) {
 	if err != nil || out.Stop != StopNoToolCalls || out.Rounds != 2 {
 		t.Fatal(out, err)
 	}
-	if len(cc.calls) != 2 || !strings.Contains(cc.calls[1], `"mode":"fast"`) {
+	if len(cc.calls) != 1 { // the overview only: every call was answered here
 		t.Fatalf("dispatch calls %v", cc.calls)
 	}
 	rs := lastResults(m)
-	want := []string{"use asset_id a_x", "CLIP_TOO_SHORT", "CLIP_TOO_LONG", "clp_1", "arguments were not valid JSON"}
+	want := []string{"use asset_id a_x", "CLIP_TOO_SHORT", "CLIP_TOO_LONG", "CLIP_TOO_SHORT", "arguments were not valid JSON"}
 	for i, w := range want {
 		if !strings.Contains(rs[i].JSON, w) || rs[i].CallID != string(rune('1'+i)) {
 			t.Errorf("result %d: %s (want %q)", i, rs[i].JSON, w)
@@ -298,6 +298,30 @@ func TestStopAtClipTarget(t *testing.T) {
 	m := script(fake.ToolCalls(cut("1", 0)), fake.ToolCalls(cut("2", 5)), fake.ToolCalls(cut("3", 9)))
 	out, _ := loop(m, cc).Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count})
 	if out.Stop != StopClipTarget || out.Rounds != 2 || cc.exact["a_x"] != 2 {
+		t.Fatal(out, cc.exact)
+	}
+}
+
+// A reply with more cuts than the video may give, the same moment twice, or
+// a preview still ends with exactly the clips asked for.
+func TestNeverMoreClipsThanAsked(t *testing.T) {
+	cc := &fakeClipcut{exact: map[string]int{}}
+	cut := func(id string, s, e float64, mode string) llm.ToolCall {
+		return fake.Call(id, "cut_clip", map[string]any{"asset_id": "a_x", "start": s, "end": e, "mode": mode})
+	}
+	m := script(fake.ToolCalls(cut("1", 0, 4, "fast"), cut("2", 0.5, 4, "exact"), cut("3", 5, 9, "exact"), cut("4", 9, 13, "exact")))
+	out, err := loop(m, cc).Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count})
+	if err != nil || out.Stop != StopClipTarget || cc.exact["a_x"] != 2 || out.Rounds != 1 {
+		t.Fatal(out, err, cc.exact)
+	}
+	if len(cc.calls) != 3 || !strings.Contains(cc.calls[1], `"mode":"exact"`) || !strings.Contains(cc.calls[2], `"start":5`) {
+		t.Fatalf("%v", cc.calls)
+	}
+	// One clip of a video asked for one.
+	l := loop(script(fake.ToolCalls(cut("1", 0, 4, "exact"), cut("2", 5, 9, "exact"))), &fakeClipcut{exact: map[string]int{}})
+	l.ClipsPerAsset = 1
+	cc = l.Clipcut.(*fakeClipcut)
+	if out, _ := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count}); out.Stop != StopClipTarget || cc.exact["a_x"] != 1 {
 		t.Fatal(out, cc.exact)
 	}
 }

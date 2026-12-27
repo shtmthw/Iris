@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/jpeg"
 	_ "image/png"
 	"io"
 	"os"
 
-	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
 	"github.com/shtmthw/Iris/iris/internal/atomicfile"
@@ -69,55 +67,62 @@ func fit(w, h, size int) (int, int) {
 	return max(1, w*size/long), max(1, h*size/long)
 }
 
-// scaleWhite scales src to w x h onto white, flattening transparency.
-func scaleWhite(src image.Image, w, h int) *image.RGBA {
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(dst, dst.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
-	return dst
-}
-
 // Thumbnail decodes src (only after Verify passed), scales its longest side
 // to size, applies the EXIF orientation, flattens onto white and writes a
-// quality-80 JPEG to dst atomically. The original is left untouched.
-func Thumbnail(src, dst string, size int) error {
-	data, err := os.ReadFile(src)
+// quality-80 JPEG to dst atomically. The original is left untouched. A
+// picture that needs more than budget bytes to decode gives ErrTooHeavy;
+// budget 0 means no limit.
+func Thumbnail(src, dst string, size int, budget int64) error {
+	f, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	defer f.Close()
+	return thumbnail(f, dst, size, budget)
+}
+
+// ThumbnailFrom is Thumbnail for a picture in memory: the source's own small
+// version of a photo too heavy to decode here.
+func ThumbnailFrom(data []byte, dst string, size int, budget int64) error {
+	return thumbnail(bytes.NewReader(data), dst, size, budget)
+}
+
+func thumbnail(r io.Reader, dst string, size int, budget int64) error {
+	img, orient, err := open(r, budget)
 	if err != nil {
-		return ErrUndecodable
+		return err
 	}
 	b := img.Bounds()
 	w, h := fit(b.Dx(), b.Dy(), size)
-	out := Orient(scaleWhite(img, w, h), ExifOrientation(data))
+	return writeJPEG(dst, Orient(scaleWhite(img, w, h), orient))
+}
+
+func writeJPEG(dst string, img image.Image) error {
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: 80}); err != nil {
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
 		return err
 	}
 	return atomicfile.Write(dst, buf.Bytes(), 0o644)
 }
 
 // ForModel turns a downloaded thumbnail into a JPEG width px wide, for
-// scoring with thumbnails.
-func ForModel(data []byte, kind httpx.Kind, width int, maxPixels int64) ([]byte, error) {
+// scoring with thumbnails. budget is Thumbnail's.
+func ForModel(data []byte, kind httpx.Kind, width int, maxPixels, budget int64) ([]byte, error) {
 	cfg, err := verify(bytes.NewReader(data), kind, maxPixels, 0)
 	if err != nil {
 		return nil, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, orient, err := open(bytes.NewReader(data), budget)
 	if err != nil {
-		return nil, ErrUndecodable
+		return nil, err
 	}
 	w, h := cfg.Width, cfg.Height
 	if w > width {
 		h = max(1, h*width/w)
 		w = width
 	}
-	out := Orient(scaleWhite(img, w, h), ExifOrientation(data))
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: 80}); err != nil {
+	if err := jpeg.Encode(&buf, Orient(scaleWhite(img, w, h), orient), &jpeg.Options{Quality: 80}); err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
 	return buf.Bytes(), nil

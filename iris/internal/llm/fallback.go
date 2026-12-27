@@ -74,11 +74,14 @@ func (f *Fallback) Chat(ctx context.Context, r Request) (Response, error) {
 	// Both failed: the primary's error, which decides what the request does
 	// next (wait for its key, stop), with the fallback's words added.
 	pe := asError(err)
-	msg := pe.Message
+	msg, until := pe.Message, pe.Until
 	if se := asError(serr); se != nil {
 		msg += "; fallback " + f.Secondary.Name(r.Purpose) + ": " + se.Message
+		if !se.Until.IsZero() && se.Until.Before(until) {
+			until = se.Until // whichever is back first will do
+		}
 	}
-	return Response{}, &Error{Code: pe.Code, Status: pe.Status, Message: textx.Plain(msg, 600)}
+	return Response{}, &Error{Code: pe.Code, Status: pe.Status, Message: textx.Plain(msg, 600), Until: until}
 }
 
 func (f *Fallback) switched(purpose string, err error) {

@@ -47,6 +47,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	llmPauses = []time.Duration{time.Millisecond, time.Millisecond}
 	code := func() int {
 		if _, err := exec.LookPath("ffmpeg"); err != nil {
 			ffSkip = "ffmpeg not installed"
@@ -202,6 +203,9 @@ var assetRe = regexp.MustCompile(`"asset_id":"(a_[a-z2-7]{20})"`)
 // steers clipcut through a fixed script.
 func llmFake(t *testing.T) *fake.Model {
 	return &fake.Model{VisionOK: true, Func: func(ctx context.Context, r llm.Request) (llm.Response, error) {
+		if r.SchemaName == "other_searches" {
+			return fake.Text(`{"searches":[]}`), nil
+		}
 		if r.Purpose == llm.PurposeScore {
 			txt := r.Messages[0].Text
 			body := txt[strings.Index(txt, "<candidates>\n")+len("<candidates>\n") : strings.LastIndex(txt, "\n</candidates>")]
@@ -428,8 +432,10 @@ func ptr[T any](v T) *T { return &v }
 
 // Walkthrough 15.1, adapted to fixtures.
 func TestAccept14VideoWalkthrough(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
-	id, res := e.run(t, request.Form{Description: "drone shot over rice fields at sunrise", MediaTypes: []string{"video"}, Orientation: ptr("landscape")})
+	id, res := e.run(t, request.Form{Description: "drone shot over rice fields at sunrise", MediaTypes: []string{"video"}, Orientation: ptr("landscape"),
+		MaxResults: map[string]int{"video": 4}})
 	if res.State != request.Done {
 		t.Fatalf("state %s, notes %+v", res.State, res.Notes)
 	}
@@ -503,6 +509,7 @@ func TestAccept14VideoWalkthrough(t *testing.T) {
 
 // Walkthrough 15.2, adapted to fixtures.
 func TestAccept14ImageWalkthrough(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, res := e.run(t, request.Form{Description: "red bicycle leaning against a painted wall", MediaTypes: []string{"image"}})
 	if res.State != request.Done || res.Image == nil || res.Video != nil || res.Discovery != nil {
@@ -535,6 +542,7 @@ func TestAccept14ImageWalkthrough(t *testing.T) {
 
 // 15.3: both media types in one request.
 func TestAccept01BothSections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, res := e.run(t, request.Form{Description: "rice fields and a red bicycle", SearchTerms: "rice bicycle", MediaTypes: []string{"video", "image"}})
 	if res.State != request.Done || res.Video == nil || res.Image == nil || len(res.Image.Images) == 0 || len(res.Video.Clips) == 0 {
@@ -542,7 +550,7 @@ func TestAccept01BothSections(t *testing.T) {
 	}
 	// Scoring batches never mix media types.
 	for _, r := range e.model.Calls() {
-		if r.Purpose == llm.PurposeScore {
+		if r.Purpose == llm.PurposeScore && r.SchemaName == "candidate_scores" {
 			txt := r.System
 			if strings.Contains(txt, "candidate videos") == strings.Contains(txt, "candidate images") {
 				t.Fatal("mixed or unknown media type in a scoring batch")
@@ -552,6 +560,7 @@ func TestAccept01BothSections(t *testing.T) {
 }
 
 func TestAccept13Cancel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// Point the Pexels-free path at a download that never finishes.
 	e.p.d.Adapters = map[string]sources.Adapter{sources.Commons: &fakeAdapter{name: sources.Commons, types: []sources.MediaType{sources.Video}, hosts: []string{e.media.host()},
@@ -620,6 +629,7 @@ var _ = atomic.Int32{}
 // A source that finds nothing for the derived terms is searched again with
 // fewer words; typed terms are searched only as typed.
 func TestRelaxedSearch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	commons := e.p.d.Adapters[sources.Commons].(*fakeAdapter)
 	commons.maxWords = 2

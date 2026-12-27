@@ -106,7 +106,14 @@ type Status struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 	Progress  Progress       `json:"progress"`
 	Notes     []request.Note `json:"notes"`
+	// Resumes counts the times the script was started again because the
+	// server had stopped while it was being worked on.
+	Resumes int `json:"resumes,omitempty"`
 }
+
+// maxResumes is how often a script is started again after a restart. One
+// that keeps stopping the server is marked interrupted instead [DEFAULT].
+const maxResumes = 2
 
 // TextDoc is text.json (TOPICS.md 3.4).
 type TextDoc struct {
@@ -372,10 +379,12 @@ func (s *Service) Available() (bool, string) {
 	return true, ""
 }
 
-func (s *Service) enqueue(id string, rerun bool) error {
+func (s *Service) enqueue(id string, rerun bool) error { return s.enqueueResumed(id, rerun, 0) }
+
+func (s *Service) enqueueResumed(id string, rerun bool, resumes int) error {
 	ctx, cancel := context.WithCancel(s.baseCtx)
 	j := &job{id: id, rerun: rerun, ctx: ctx, cancel: cancel,
-		st: Status{ScriptID: id, State: Queued, Notes: []request.Note{}}}
+		st: Status{ScriptID: id, State: Queued, Notes: []request.Note{}, Resumes: resumes}}
 	if rerun {
 		// Earlier notes about reading the file still hold.
 		if st, err := s.status(id); err == nil {
@@ -481,6 +490,9 @@ func (s *Service) runQueued(j *job) {
 }
 
 func (s *Service) finishCancelled(j *job, msg string) {
+	if s.baseCtx.Err() != nil {
+		return // the server is stopping: Recover starts it again
+	}
 	s.addNotes(j, request.Notef(request.Info, request.CodeCancelled, "%s", msg))
 	s.setState(j, Cancelled)
 }
@@ -618,8 +630,10 @@ func (s *Service) findTopics(j *job, sc Script, text TextDoc) (topics.Doc, []req
 	return topics.Doc{ScriptID: sc.ID, Model: s.o.Model.Name(llm.PurposeTopics), CreatedAt: s.now().UTC(), Topics: ts}, out.Notes, nil
 }
 
-// Recover marks every script left unfinished by a previous process as
-// failed ("interrupted").
+// Recover queues every script left unfinished by a previous process again,
+// or marks it failed ("interrupted") when that has happened maxResumes times
+// or its files are gone. It returns how many were marked failed. Call it
+// before Start.
 func (s *Service) Recover() int {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -634,6 +648,10 @@ func (s *Service) Recover() int {
 		if err != nil || st.State.Terminal() {
 			continue
 		}
+		if st.Resumes < maxResumes && s.exists(e.Name()) && s.restart(e.Name(), st.Resumes+1) == nil {
+			s.log.Info("script resumed", "script", e.Name(), "resumes", st.Resumes+1)
+			continue
+		}
 		st.State = Failed
 		st.UpdatedAt = s.now().UTC()
 		st.Notes = append(st.Notes, request.Notef(request.Error, request.CodeInterrupted, "The server stopped while this script was being worked on."))
@@ -644,6 +662,12 @@ func (s *Service) Recover() int {
 		n++
 	}
 	return n
+}
+
+// restart queues a script again from the step it had reached.
+func (s *Service) restart(id string, resumes int) error {
+	_, err := os.Stat(s.path(id, TextFile))
+	return s.enqueueResumed(id, err == nil, resumes)
 }
 
 // Script reads script.json.

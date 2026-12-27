@@ -33,6 +33,7 @@ type step struct {
 // totals adds up the per-media-type counts.
 type totals struct {
 	Candidates, Dropped, Scored, Kept, Downloaded, Clips, Images int
+	WantClips, WantImages                                        int // 0 = not known
 	Video, Image                                                 bool
 }
 
@@ -46,9 +47,11 @@ func sumCounts(r store.Results) totals {
 		t.Downloaded += c.Downloaded
 		if c.Clips != nil {
 			t.Clips += *c.Clips
+			t.WantClips = c.Wanted
 		}
 		if mt == sources.Image {
 			t.Images += c.Downloaded
+			t.WantImages = c.Wanted
 		}
 	}
 	for _, mt := range r.Request.MediaTypes {
@@ -80,6 +83,17 @@ func resultWords(t totals, n int) string {
 	return plural(n, "clip", "clips")
 }
 
+// ofWanted puts "of N" before the words for n results when that is fewer
+// than the request asked for: 3 "of 4 clips".
+func ofWanted(n, want int, words func(int) string) string {
+	if n < want {
+		return "of " + itoa(want) + " " + words(want)
+	}
+	return words(n)
+}
+
+func clipWords(n int) string { return plural(n, "clip", "clips") }
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // signTitleMax caps the description quoted on the sign, so a long request
@@ -101,10 +115,10 @@ func signFor(r store.Results) sign {
 	if t.Video {
 		after = "Cut clips"
 	}
-	delivered := t.Clips + t.Images
+	delivered, wanted := t.Clips+t.Images, t.WantClips+t.WantImages
 	switch r.State {
 	case request.Queued:
-		return sign{Icon: "queued", Title: "Waiting to start " + q, Detail: "Requests run one at a time.", Next: "Search the sources"}
+		return sign{Icon: "queued", Title: "Waiting to start " + q, Detail: "It starts when the searches before it are done.", Next: "Search the sources"}
 	case request.Searching:
 		return sign{Icon: "search", Title: "Searching sources for " + q, Big: itoa(t.Candidates), Unit: "found", Next: "Check licences"}
 	case request.Filtering:
@@ -114,9 +128,22 @@ func signFor(r store.Results) sign {
 	case request.Fetching:
 		return sign{Icon: "download", Title: "Downloading the best matches", Detail: q, Big: itoa(t.Downloaded), Unit: "downloaded", Next: after}
 	case request.Cutting:
-		// The numeral counts source videos, not clips: one video can give
-		// up to five clips, and the route strip already counts clips.
+		// The numeral counts clips against the number asked for; how many
+		// videos that has taken is in the detail.
 		s := sign{Icon: "cut", Title: "Cutting clips for " + q, Next: "Review and download"}
+		if t.WantClips > 0 {
+			s.Big, s.Unit = itoa(t.Clips), "of "+itoa(t.WantClips)+" "+clipWords(t.WantClips)
+			if r.Video != nil && len(r.Video.Sources) > 0 {
+				done := 0
+				for _, v := range r.Video.Sources {
+					if v.Outcome != store.OutcomePending {
+						done++
+					}
+				}
+				s.Detail = itoa(done) + " " + plural(done, "video", "videos") + " checked so far."
+			}
+			return s
+		}
 		if r.Video != nil && len(r.Video.Sources) > 0 {
 			done, n := 0, len(r.Video.Sources)
 			for _, v := range r.Video.Sources {
@@ -135,7 +162,8 @@ func signFor(r store.Results) sign {
 		if delivered == 0 {
 			return sign{Icon: "done", Title: "Nothing usable found for " + q, Detail: "Try other words, or widen the sources or sizes."}
 		}
-		return sign{Icon: "done", Title: "Ready: " + q, Detail: "Download below. Every item carries its licence; the credits are at the end.", Big: itoa(delivered), Unit: resultWords(t, delivered), Next: "Copy the credits", Href: "#credits"}
+		return sign{Icon: "done", Title: "Ready: " + q, Detail: "Download below. Every item carries its licence; the credits are at the end.", Big: itoa(delivered),
+			Unit: ofWanted(delivered, wanted, func(n int) string { return resultWords(t, n) }), Next: "Copy the credits", Href: "#credits"}
 	case request.Cancelled:
 		return sign{Icon: "cancelled", Title: "Cancelled: " + q, Detail: "Anything finished before the cancel is below.", Big: itoa(delivered), Unit: resultWords(t, delivered), Closed: true}
 	case request.Failed:
@@ -159,7 +187,7 @@ func routeFor(r store.Results) []step {
 		{"Download", itoa(t.Downloaded) + " downloaded", request.Fetching},
 	}
 	if t.Video {
-		stops = append(stops, stop{"Cut", itoa(t.Clips) + " " + plural(t.Clips, "clip", "clips"), request.Cutting})
+		stops = append(stops, stop{"Cut", itoa(t.Clips) + " " + ofWanted(t.Clips, t.WantClips, clipWords), request.Cutting})
 	}
 	stops = append(stops, stop{"Finish", "", request.Finishing})
 	order := map[request.State]int{request.Queued: 0, request.Searching: 1, request.Filtering: 2, request.Scoring: 3, request.Fetching: 4, request.Cutting: 5, request.Finishing: 6}

@@ -17,9 +17,25 @@ const StderrTailBytes = 4096
 var ErrTimeout = errors.New("ffmpeg: timed out")
 
 // ExitError is returned when the process ran and exited non-zero.
-type ExitError struct{ Code int }
+type ExitError struct {
+	Code int // -1 when a signal ended it
+	// OutOfMemory: something outside killed the process (on a small server
+	// that is the kernel's OOM killer), or it said it could not get memory.
+	OutOfMemory bool
+}
 
-func (e *ExitError) Error() string { return fmt.Sprintf("ffmpeg: exit status %d", e.Code) }
+func (e *ExitError) Error() string {
+	if e.OutOfMemory {
+		return fmt.Sprintf("ffmpeg: ran out of memory (exit status %d)", e.Code)
+	}
+	return fmt.Sprintf("ffmpeg: exit status %d", e.Code)
+}
+
+// OutOfMemory reports whether err is an *ExitError for lack of memory.
+func OutOfMemory(err error) bool {
+	var ee *ExitError
+	return errors.As(err, &ee) && ee.OutOfMemory
+}
 
 // Runner runs ffmpeg/ffprobe with a cap on concurrent processes.
 type Runner struct {
@@ -56,7 +72,11 @@ func (r *Runner) Run(ctx context.Context, bin string, args []string, timeout tim
 	cmd.Stderr = tail
 	cmd.WaitDelay = 2 * time.Second
 
-	runErr := cmd.Run()
+	runErr := cmd.Start()
+	if runErr == nil {
+		yield(cmd.Process.Pid)
+		runErr = cmd.Wait()
+	}
 	switch {
 	case runErr == nil:
 		return out.Bytes(), tail.Bytes(), nil
@@ -67,7 +87,8 @@ func (r *Runner) Run(ctx context.Context, bin string, args []string, timeout tim
 	}
 	var ee *exec.ExitError
 	if errors.As(runErr, &ee) {
-		return out.Bytes(), tail.Bytes(), &ExitError{Code: ee.ExitCode()}
+		return out.Bytes(), tail.Bytes(), &ExitError{Code: ee.ExitCode(),
+			OutOfMemory: ee.ExitCode() < 0 || bytes.Contains(tail.Bytes(), []byte("Cannot allocate memory"))}
 	}
 	return out.Bytes(), tail.Bytes(), runErr // could not start, etc.
 }

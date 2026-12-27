@@ -34,8 +34,8 @@
         <div class="mrow" data-media="video">
           <label class="tog"><input type="checkbox" id="mt-video" name="media_types" value="video" checked><span>{{template "icon" "done"}}Video</span></label>
           <div class="count"><span class="muted">up to</span>
-            <span class="stepper"><button type="button" class="step" data-for="max-video" data-d="-1" aria-label="Fewer videos">−</button><input type="number" id="max-video" min="1" max="50" inputmode="numeric" aria-label="Number of videos" value="{{index .Defaults.MaxResults (mt "video")}}"><button type="button" class="step" data-for="max-video" data-d="1" aria-label="More videos">+</button></span>
-            <span class="muted">videos</span></div>
+            <span class="stepper"><button type="button" class="step" data-for="max-video" data-d="-1" aria-label="Fewer clips">−</button><input type="number" id="max-video" min="1" max="50" inputmode="numeric" aria-label="Number of clips" value="{{index .Defaults.MaxResults (mt "video")}}"><button type="button" class="step" data-for="max-video" data-d="1" aria-label="More clips">+</button></span>
+            <span class="muted">clips</span></div>
         </div>
         <div class="mrow" data-media="image">
           <label class="tog"><input type="checkbox" id="mt-image" name="media_types" value="image"><span>{{template "icon" "done"}}Images</span></label>

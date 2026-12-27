@@ -3,7 +3,11 @@
 # with no TTY, so it can be pasted into Azure Run command:
 #
 #   curl -fsSL https://github.com/shtmthw/Iris/releases/download/TAG/install-vm.sh -o /root/install-vm.sh
-#   sh /root/install-vm.sh TAG PUBLIC_HOST
+#   sh /root/install-vm.sh TAG PUBLIC_HOST [--clean-runs]
+#
+# --clean-runs also deletes every footage search (clips, images and source
+# videos) and every lead run. Scripts, niche files, the found leads with
+# their Follow up picks, and the list of mailed creators stay.
 #
 # It downloads the release's Linux binary for this VM's CPU (amd64 or
 # arm64), the systemd unit, check.sh
@@ -11,7 +15,8 @@
 # SHA256SUMS, installs the binary to /usr/local/bin/iris, writes
 # /etc/iris/iris.json with public_host filled in (only if it doesn't exist),
 # installs and enables the unit, restarts Iris and runs check.sh. Re-running
-# it with a newer tag updates the binary and keeps the config.
+# it with a newer tag updates the binary and keeps the config. On a VM with
+# under 2 GB of memory and no swap it adds a 2 GB swap file, /swapfile-iris.
 #
 # /etc/iris/keyserver.env is written by hand and never created or printed
 # here; without it Iris is installed but not started.
@@ -19,11 +24,13 @@ set -eu
 REPO=shtmthw/Iris
 TAG=${1:-}
 HOST=${2:-}
+CLEAN=${3:-}
 die() { echo "install-vm: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 
 echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: install-vm.sh vX.Y.Z PUBLIC_HOST (tag missing or malformed)"
 echo "$HOST" | grep -Eiq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || die "PUBLIC_HOST must be a bare hostname such as iris.example.org"
+[ -z "$CLEAN" ] || [ "$CLEAN" = --clean-runs ] || die "unknown option $CLEAN (only --clean-runs)"
 [ "$(id -u)" = 0 ] || die "run as root"
 case "$(uname -m)" in
   x86_64 | amd64) BIN=iris-linux-amd64 ;;
@@ -90,6 +97,36 @@ if [ ! -f /etc/iris/keyserver.env ]; then
 fi
 perm=$(stat -c %a /etc/iris/keyserver.env)
 [ "$perm" = 600 ] || echo "warning: /etc/iris/keyserver.env is mode $perm; it should be 600"
+
+# A small VM with no swap has nowhere to put a short peak, so the kernel
+# kills something. Failing to add swap is not a reason to stop.
+mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+swap_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)
+if [ "$mem_kb" -lt 2000000 ] && [ "$swap_kb" -eq 0 ]; then
+  free_kb=$(df -Pk / | awk 'NR == 2 {print $4}')
+  if [ -e /swapfile-iris ]; then
+    swapon /swapfile-iris && say "Swap is on again" || echo "warning: /swapfile-iris could not be used"
+  elif [ "$free_kb" -lt 12000000 ]; then
+    echo "warning: no swap added: under 12 GB free on /"
+  else
+    say "Adding a 2 GB swap file"
+    if (umask 077 && dd if=/dev/zero of=/swapfile-iris bs=1M count=2048 status=none) \
+      && mkswap /swapfile-iris >/dev/null && swapon /swapfile-iris; then
+      grep -q '^/swapfile-iris ' /etc/fstab || echo '/swapfile-iris none swap sw 0 0' >> /etc/fstab
+    else
+      swapoff /swapfile-iris 2>/dev/null || true
+      rm -f /swapfile-iris
+      echo "warning: the swap file could not be made; Iris works without it"
+    fi
+  fi
+fi
+
+if [ "$CLEAN" = --clean-runs ]; then
+  say "Deleting the old footage searches and lead runs"
+  systemctl stop iris.service
+  runuser -u iris -- /usr/local/bin/iris clean -config /etc/iris/iris.json -requests -lead-runs \
+    || echo "warning: not everything was deleted (see above); starting Iris all the same"
+fi
 
 say "Restarting Iris"
 systemctl restart iris.service

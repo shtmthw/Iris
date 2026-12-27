@@ -16,7 +16,7 @@ const CodeRateLimited = "llm_rate_limited"
 func FromKeys(err error) *Error {
 	var al *keys.AllLimitedError
 	if errors.As(err, &al) {
-		return &Error{Code: CodeRateLimited, Message: al.Error()}
+		return &Error{Code: CodeRateLimited, Message: al.Error(), Until: al.Until}
 	}
 	var nk *keys.NoKeysError
 	if errors.As(err, &nk) {

@@ -60,6 +60,10 @@ func (s *Service) ProbeAsset(ctx context.Context, requestID, assetID string) (Pr
 }
 
 func (s *Service) probeAsset(ctx context.Context, a resolved) (probeInfo, error) {
+	rs := s.request(a.RequestID)
+	rs.mu.Lock()
+	rs.assets[a.ID] = true
+	rs.mu.Unlock()
 	s.mu.Lock()
 	p, ok := s.probes[a.ID]
 	s.mu.Unlock()

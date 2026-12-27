@@ -93,8 +93,10 @@ func (s *Service) CutClip(ctx context.Context, requestID string, req CutRequest)
 
 	transcode := mode == ffmpeg.ModeFast && !ffmpeg.CanCopyToMP4(p.videoCodec, p.audioCodec)
 	accurate := mode == ffmpeg.ModeExact || transcode
-	args := ffmpeg.CutArgs(mode, a.path, start, end, clipPath, s.cfg.Exact, transcode)
-	if _, err := s.run(ctx, s.cfg.FFmpegPath, args, s.cfg.Timeouts.Cut, "asset", a.ID, "clip", clipID); err != nil {
+	args := func(p ffmpeg.Profile) []string {
+		return p.Limit(ffmpeg.CutArgs(mode, a.path, start, end, clipPath, p.Exact(s.cfg.Exact), transcode))
+	}
+	if err := s.runLean(ctx, args, s.cfg.Timeouts.Cut, "asset", a.ID, "clip", clipID); err != nil {
 		var ee *ffmpeg.ExitError
 		if errors.As(err, &ee) {
 			return ClipResult{}, toolErr(CodeFFmpegFailed, "cutting asset %s failed", a.ID)

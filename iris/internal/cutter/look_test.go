@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -148,5 +149,46 @@ func TestLoopWithoutPictures(t *testing.T) {
 	cc.fail = true
 	if _, err := loop(script(), cc).Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{}); err == nil {
 		t.Fatal("a failing clipcut ends the request")
+	}
+}
+
+// nearClipcut knows a cut at 5.3 s that the keyframes don't show.
+type nearClipcut struct {
+	*fakeClipcut
+	rough bool
+}
+
+func (n nearClipcut) Dispatch(ctx context.Context, req, name string, args json.RawMessage) (clipcut.ToolResult, error) {
+	if name == clipcut.ToolDetectScenes {
+		b, _ := json.Marshal(clipcut.ScenesResult{Shots: [][2]float64{{0, 14}}, Approximate: n.rough})
+		return clipcut.ToolResult{JSON: string(b)}, nil
+	}
+	return n.fakeClipcut.Dispatch(ctx, req, name, args)
+}
+
+func (n nearClipcut) CutsNear(_ context.Context, _, _ string, t, within float64) ([]float64, error) {
+	if math.Abs(t-5.3) <= within {
+		return []float64{5.3}, nil
+	}
+	return nil, nil
+}
+
+// With cuts from keyframes only, the ends of a clip are looked at closely
+// before it is cut.
+func TestLooksCloserBeforeACut(t *testing.T) {
+	for rough, want := range map[bool]float64{true: 5.35, false: 5} {
+		cc := &fakeClipcut{exact: map[string]int{}}
+		l := loop(script(fake.ToolCalls(fake.Call("1", "cut_clip", map[string]any{"asset_id": "a_x", "start": 5, "end": 10, "mode": "exact"}))), cc)
+		l.Clipcut = nearClipcut{cc, rough}
+		if _, err := l.Run(context.Background(), "req_1", "rice", asset("a_x"), &Shared{ExactClips: cc.count}); err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Start float64 }
+		if len(cc.calls) == 1 {
+			json.Unmarshal([]byte(strings.TrimPrefix(cc.calls[0], "cut_clip ")), &got)
+		}
+		if got.Start != want {
+			t.Errorf("rough %v: %v", rough, cc.calls)
+		}
 	}
 }

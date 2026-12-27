@@ -6,6 +6,8 @@
 //	Iris supervise -config iris.json   (run serve and restart it whenever it exits; the Windows installer uses it)
 //	Iris keyserver-token -config iris.json [-keys keys.json]
 //	    (write IRIS_KEYSERVER_TOKEN into the keys file; the installers use it)
+//	Iris clean -config iris.json [-requests] [-lead-runs]
+//	    (delete every footage request, or every lead run, while Iris is stopped)
 //
 // API keys come from the key server (keys.server_url), else the keys file
 // (-keys, IRIS_KEYS_FILE, keys.file, or ~/.config/iris/keys.json),
@@ -25,6 +27,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -36,6 +39,7 @@ import (
 	"github.com/shtmthw/Iris/iris/internal/keys"
 	"github.com/shtmthw/Iris/iris/internal/leads"
 	"github.com/shtmthw/Iris/iris/internal/logx"
+	"github.com/shtmthw/Iris/iris/internal/memory"
 	"github.com/shtmthw/Iris/iris/internal/pipeline"
 	"github.com/shtmthw/Iris/iris/internal/request"
 	"github.com/shtmthw/Iris/iris/internal/script"
@@ -45,7 +49,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: iris serve -config FILE [-keys KEYS.json]\n       iris run -config FILE -request REQUEST.json [-keys KEYS.json]\n       iris check -config FILE\n       iris supervise -config FILE [-keys KEYS.json]\n       iris keyserver-token -config FILE [-keys KEYS.json]")
+	fmt.Fprintln(os.Stderr, "usage: iris serve -config FILE [-keys KEYS.json]\n       iris run -config FILE -request REQUEST.json [-keys KEYS.json]\n       iris check -config FILE\n       iris supervise -config FILE [-keys KEYS.json]\n       iris keyserver-token -config FILE [-keys KEYS.json]\n       iris clean -config FILE [-requests] [-lead-runs]")
 	os.Exit(2)
 }
 
@@ -58,7 +62,16 @@ func main() {
 	cfgPath := fs.String("config", "iris.json", "config file (JSON)")
 	reqPath := fs.String("request", "", "request form JSON (run only)")
 	keysPath := fs.String("keys", os.Getenv("IRIS_KEYS_FILE"), "API keys file (default: keys.file in the config, else the user config dir)")
+	cleanRequests := fs.Bool("requests", false, "clean only: delete every footage request with its clips, images and source videos")
+	cleanLeadRuns := fs.Bool("lead-runs", false, "clean only: delete every lead run; the found leads, Follow up picks and mailed list stay")
 	fs.Parse(os.Args[2:])
+	if cmd == "clean" {
+		if err := clean(os.Stdout, *cfgPath, *cleanRequests, *cleanLeadRuns); err != nil {
+			fmt.Fprintln(os.Stderr, "iris:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if cmd == "check" {
 		if err := check(*cfgPath); err != nil {
 			fmt.Fprintln(os.Stderr, "iris:", err)
@@ -135,6 +148,14 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	if model == nil {
 		log.Warn(modelErr)
 	}
+	// Low-memory mode (package memory): decided once, before anything big.
+	total := memory.Total()
+	var gate *memory.Gate
+	if memory.Low(cfg.LowMemory, total) {
+		gate = memory.NewGate()
+		memory.Tune(total)
+		log.Info("low-memory mode is on: heavy work takes turns", "total_mb", total>>20, "go_limit_mb", debug.SetMemoryLimit(-1)>>20)
+	}
 	assets := store.NewAssetStore(cfg.DataRoot)
 	// HOSTING.md 2.3 and 2.6: nil (no cap, no check) on a local install.
 	var disk *diskfree.Guard
@@ -143,21 +164,24 @@ func run(cmd, cfgPath, reqPath, keysPath string) error {
 	}
 	p := pipeline.New(pipeline.Deps{Cfg: &cfg, Adapters: adapters, Sources: infos, Model: model, ModelErr: modelErr, Keys: reg,
 		Assets: assets, Downloader: setup.Downloader(&cfg, log), Log: log,
-		Caps: caps.New(cfg.DataRoot, cfg.Caps), Disk: disk})
+		Caps: caps.New(cfg.DataRoot, cfg.Caps), Disk: disk, Gate: gate})
 	cc := cfg.ClipcutConfig()
 	cc.OnClip = p.OnClip
 	cc.Logger = log
+	if gate != nil {
+		cc.LowMemory, cc.Gate = true, gate.Enter
+	}
 	svc, err := clipcut.New(cc, assets)
 	if err != nil {
 		return err
 	}
 	p.SetClipcut(svc)
-	if n := pipeline.Recover(cfg.OutputRoot, log); n > 0 {
-		log.Info("marked interrupted requests as failed", "count", n)
-	}
-
 	if cmd == "run" {
+		// The requests in OutputRoot may belong to a server that is running.
 		return runOnce(ctx, p, cfg.OutputRoot, reqPath)
+	}
+	if resumed, ended := p.Resume(); resumed+ended > 0 {
+		log.Info("requests left from before the restart", "resumed", resumed, "ended", ended)
 	}
 
 	p.Start()

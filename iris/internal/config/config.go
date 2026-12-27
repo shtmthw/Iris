@@ -297,11 +297,26 @@ type Config struct {
 	CutMaxFrames        int   `json:"cut_max_frames"`
 	CutMaxFramesPerCall int   `json:"cut_max_frames_per_call"` // images in one steering request; 0 = no limit [DEFAULT 8]
 	FetchConcurrency    int   `json:"fetch_concurrency"`
-	// Extra videos fetched and cut, per request, to replace videos whose cut
-	// loop found nothing that matched (outcome no_clips); 0 = never
-	// [DEFAULT 3]. As many videos a little under keep_threshold are kept in
-	// reserve for it.
+	// Extra videos fetched and cut, per request, to replace videos that gave
+	// no clip; 0 = never [DEFAULT 10]. As many videos a little under
+	// keep_threshold are kept in reserve for it. A request ends when it has
+	// the clips it asked for, so these are used only while it is short.
 	NoClipsBackfill int `json:"no_clips_backfill"`
+	// WidenSearches is how many other searches the scoring model may suggest,
+	// once per request and media type, when the first search is short of what
+	// was asked for; 0 = never [DEFAULT 3].
+	WidenSearches int `json:"widen_searches"`
+	// MaxResumes is how many times a request is picked up again after the
+	// server stopped in the middle of it without being asked to (a crash, or
+	// killed for memory). After that it ends with what it has. A normal
+	// restart doesn't count. 0 = never: unfinished requests are marked
+	// failed at startup, and a stop cancels them [DEFAULT 3].
+	MaxResumes int `json:"max_resumes"`
+	// LowMemory is "on", "off" or "auto": on when the machine, or the
+	// service's cgroup, has less than 2 GiB [DEFAULT "auto"]. One picture
+	// decode or ffmpeg run at a time, clips at most 1080 pixels on the short
+	// side, and a limit on the Go heap (iris/README.md).
+	LowMemory string `json:"low_memory"`
 
 	// SOURCES-US-GOV.md 7 and 8.1.
 	CacheDisabled   []string `json:"cache_disabled"`    // sources whose API responses are never cached [DEFAULT ["national_archives"]]
@@ -358,7 +373,10 @@ func Default() Config {
 		CutMaxFrames:          32,
 		CutMaxFramesPerCall:   8,
 		FetchConcurrency:      2,
-		NoClipsBackfill:       3,
+		NoClipsBackfill:       10,
+		WidenSearches:         3,
+		MaxResumes:            3,
+		LowMemory:             "auto",
 		CacheDisabled:         []string{sources.NationalArchive}, // NARA: "Please do not cache or store any content returned by the API"
 		NaraMonthlyStop:       9500,
 		DVIDSSyncHour:         3,
@@ -564,6 +582,14 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.CheckThumbnails < 0 || c.CheckThumbnails > 16 {
 		problems = append(problems, "check_thumbnails must be 0 to 16")
+	}
+	switch c.LowMemory {
+	case "auto", "on", "off":
+	default:
+		problems = append(problems, `low_memory must be "auto", "on" or "off"`)
+	}
+	if c.NoClipsBackfill < 0 || c.WidenSearches < 0 || c.WidenSearches > 5 || c.MaxResumes < 0 {
+		problems = append(problems, "no_clips_backfill and max_resumes must not be negative, and widen_searches must be 0 to 5")
 	}
 	if c.CutMaxFramesPerCall < 0 {
 		problems = append(problems, "cut_max_frames_per_call must not be negative (0 means no limit)")

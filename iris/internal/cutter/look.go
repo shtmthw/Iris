@@ -35,9 +35,11 @@ const (
 
 // view is what a loop knows about its video beyond the conversation.
 type view struct {
-	cuts   []float64 // shot boundaries
-	seen   []float64 // times of the frames the model was shown
-	looked bool      // an unseen stretch was shown since the last cut
+	cuts   []float64    // shot boundaries
+	rough  bool         // cuts came from keyframes only; look closer before a cut
+	seen   []float64    // times of the frames the model was shown
+	looked bool         // an unseen stretch was shown since the last cut
+	made   [][2]float64 // the clips cut so far
 }
 
 func roundTime(t float64) float64 { return math.Round(t*100) / 100 }
@@ -108,7 +110,7 @@ func (l *Loop) overview(ctx context.Context, requestID string, a Asset, v *view)
 	}
 	var sr clipcut.ScenesResult
 	if !res.IsError && json.Unmarshal([]byte(res.JSON), &sr) == nil {
-		shots = sr.Shots
+		shots, v.rough = sr.Shots, sr.Approximate
 		for _, s := range shots[min(1, len(shots)):] {
 			v.cuts = append(v.cuts, s[0])
 		}
@@ -212,6 +214,28 @@ func (v *view) snap(start, end, lo, hi float64) (float64, float64) {
 	return s, e
 }
 
+// closeLooker is clipcut's CutsNear.
+type closeLooker interface {
+	CutsNear(ctx context.Context, requestID, assetID string, t, within float64) ([]float64, error)
+}
+
+// lookCloser finds the shot boundaries around a clip's ends when the ones
+// known came from keyframes only. A failure leaves them as they are.
+func (l *Loop) lookCloser(ctx context.Context, requestID, assetID string, v *view, ends ...float64) {
+	c, ok := l.Clipcut.(closeLooker)
+	if !v.rough || !ok {
+		return
+	}
+	for _, t := range ends {
+		cuts, err := c.CutsNear(ctx, requestID, assetID, t, snapWithin+0.2)
+		if err == nil {
+			v.cuts = append(v.cuts, cuts...)
+		}
+	}
+	slices.Sort(v.cuts)
+	v.cuts = slices.Compact(v.cuts)
+}
+
 // beforeCut handles an exact cut_clip call on its way to clipcut: it
 // adjusts the times, or answers with frames of a stretch the model has not
 // seen (once per cut: a second ask goes through). Failures let the call
@@ -224,6 +248,7 @@ func (l *Loop) beforeCut(ctx context.Context, requestID, assetID string, call *l
 		json.Unmarshal(fields["start"], &start) != nil || json.Unmarshal(fields["end"], &end) != nil || end <= start {
 		return nil, 0, nil
 	}
+	l.lookCloser(ctx, requestID, assetID, v, start, end)
 	if s, e := v.snap(start, end, l.ClipMin, l.ClipMax); s != start || e != end {
 		start, end = s, e
 		fields["start"], fields["end"] = json.RawMessage(strconv.FormatFloat(s, 'f', -1, 64)), json.RawMessage(strconv.FormatFloat(e, 'f', -1, 64))

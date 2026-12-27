@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/shtmthw/Iris/iris/internal/keys"
 )
@@ -129,6 +130,8 @@ type Error struct {
 	Code    string
 	Status  int
 	Message string // short, safe to show: no keys, no request bodies
+	// Until is when the first key is back, for CodeRateLimited.
+	Until time.Time
 }
 
 func (e *Error) Error() string {

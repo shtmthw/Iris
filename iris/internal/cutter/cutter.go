@@ -209,6 +209,7 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 	}
 	var out Outcome
 	var v view
+	mine := 0 // clips this loop has cut, counted by the calls that worked
 	first, n, err := l.overview(ctx, requestID, a, &v)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -284,6 +285,7 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 		roundFrames := 0 // images added this round, for MaxFramesPerCall
 		for _, call := range resp.Message.ToolCalls {
 			tr := llm.ToolResult{CallID: call.ID, Name: call.Name}
+			exactOnly(&call)
 			if js, answered := l.precheck(call, a.ID); answered {
 				tr.JSON, tr.IsError = js, true
 				results = append(results, tr)
@@ -291,6 +293,11 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			}
 			if limitHit || sh.LimitReached() {
 				tr.JSON, tr.IsError = errJSON(clipcut.CodeLimitReached, "this request has reached its cut limit"), true
+				results = append(results, tr)
+				continue
+			}
+			if js, answered := l.settled(call, a.ID, sh, mine, v.made); answered {
+				tr.JSON, tr.IsError = js, true
 				results = append(results, tr)
 				continue
 			}
@@ -319,6 +326,10 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 				return out, fmt.Errorf("%w: %v", ErrInternal, err)
 			}
 			tr.JSON, tr.IsError = res.JSON, res.IsError
+			if start, end, ok := exactCut(call); ok && !res.IsError {
+				mine++
+				v.made = append(v.made, [2]float64{start, end})
+			}
 			if res.IsError && errorCode(res.JSON) == clipcut.CodeLimitReached {
 				sh.SetLimit()
 				limitHit = true
@@ -354,13 +365,61 @@ func (l *Loop) Run(ctx context.Context, requestID, description string, a Asset, 
 			out.Stop = StopLimit
 			return out, nil
 		}
-		if sh.ExactClips != nil && sh.ExactClips(a.ID) >= l.ClipsPerAsset {
+		if mine >= l.ClipsPerAsset || sh.ExactClips != nil && sh.ExactClips(a.ID) >= l.ClipsPerAsset {
 			out.Stop = StopClipTarget
 			return out, nil
 		}
 	}
 	out.Stop = StopRoundCap
 	return out, nil
+}
+
+// exactOnly turns a cut in "fast" mode into an exact one. A fast cut is a
+// preview for someone who watches it; the model can't, so the video ended
+// with previews and no clip.
+func exactOnly(call *llm.ToolCall) {
+	var fields map[string]json.RawMessage
+	if call.Name != clipcut.ToolCutClip || json.Unmarshal(call.Args, &fields) != nil || string(fields["mode"]) != `"fast"` {
+		return
+	}
+	fields["mode"] = json.RawMessage(`"exact"`)
+	if b, err := json.Marshal(fields); err == nil {
+		call.Args = b
+	}
+}
+
+// exactCut returns the times of an exact cut_clip call.
+func exactCut(call llm.ToolCall) (start, end float64, ok bool) {
+	var a struct {
+		Mode       string
+		Start, End *float64
+	}
+	if call.Name != clipcut.ToolCutClip || json.Unmarshal(call.Args, &a) != nil || a.Mode != "exact" || a.Start == nil || a.End == nil {
+		return 0, 0, false
+	}
+	return *a.Start, *a.End, true
+}
+
+// settled answers an exact cut that would give more clips than asked for, or
+// the same moment again. The models send several cuts in one reply, so
+// counting between replies is not enough.
+func (l *Loop) settled(call llm.ToolCall, assetID string, sh *Shared, mine int, made [][2]float64) (string, bool) {
+	start, end, ok := exactCut(call)
+	if !ok {
+		return "", false
+	}
+	if sh.ExactClips != nil {
+		mine = max(mine, sh.ExactClips(assetID))
+	}
+	if mine >= l.ClipsPerAsset {
+		return errJSON(clipcut.CodeBadArgument, fmt.Sprintf("this video already gave its %d clips; stop here", l.ClipsPerAsset)), true
+	}
+	for _, m := range made {
+		if min(end, m[1])-max(start, m[0]) > 0.5*min(end-start, m[1]-m[0]) {
+			return errJSON(clipcut.CodeBadArgument, fmt.Sprintf("%s to %s is already a clip; choose another moment or stop", fmtSec(m[0]), fmtSec(m[1]))), true
+		}
+	}
+	return "", false
 }
 
 // frameWindow returns the conversation to send, holding at most limit images

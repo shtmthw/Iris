@@ -148,8 +148,8 @@ export function MediaRows({ st, set, per = '', errors }: { st: SettingsState; se
         </label>
         <span className="count">
           <span className="muted">up to</span>
-          <Stepper value={st.maxVideo} onChange={(n) => set({ ...st, maxVideo: n })} label="videos" disabled={!st.video} />
-          <span className="muted">videos{per}</span>
+          <Stepper value={st.maxVideo} onChange={(n) => set({ ...st, maxVideo: n })} label="clips" disabled={!st.video} />
+          <span className="muted">clips{per}</span>
         </span>
       </div>
       <div className={'mrow' + (st.image ? '' : ' off')}>

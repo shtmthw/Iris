@@ -101,7 +101,8 @@ func (s *Service) writeFrame(ctx context.Context, in string, t float64, path str
 	if err := reserve(path); err != nil {
 		return nil, fmt.Errorf("clipcut: reserving frame file: %w", err)
 	}
-	_, err := s.run(ctx, s.cfg.FFmpegPath, ffmpeg.FrameArgs(in, t, s.cfg.FrameWidth, path), s.cfg.Timeouts.Frames, attrs...)
+	err := s.runLean(ctx, func(p ffmpeg.Profile) []string { return p.Limit(ffmpeg.FrameArgs(in, t, s.cfg.FrameWidth, path)) },
+		s.cfg.Timeouts.Frames, attrs...)
 	if err != nil {
 		os.Remove(path)
 		var ee *ffmpeg.ExitError

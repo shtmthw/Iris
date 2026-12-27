@@ -185,6 +185,8 @@ export interface Counts {
   kept: number
   downloaded: number
   clips?: number
+  /** Clips or images the request asked for. */
+  wanted?: number
 }
 
 export interface Origin {

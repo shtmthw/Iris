@@ -338,7 +338,7 @@ function ScriptPage({ d, reload, failed }: { d: ScriptData; reload: () => Promis
 
 function settingsLine(st: SettingsState, d: ScriptData): string {
   const parts: string[] = []
-  if (st.video) parts.push(`up to ${st.maxVideo} videos`)
+  if (st.video) parts.push(`up to ${st.maxVideo} clips`)
   if (st.image) parts.push(`up to ${st.maxImage} images`)
   if (!st.video && !st.image) parts.push('no media chosen')
   const n = toSettings(st, d.Sources).sources.length

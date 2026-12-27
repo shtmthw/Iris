@@ -41,6 +41,10 @@ const (
 	CodeCutterInternalError = "cutter_internal_error"
 	CodeLimitReached        = "limit_reached"
 	CodeInterrupted         = "interrupted"
+	CodeResumed             = "resumed"          // the server restarted and the request went on
+	CodeSearchWidened       = "search_widened"   // too few matches, so other words were searched too
+	CodeFewerThanAsked      = "fewer_than_asked" // finished with fewer clips or images than asked for
+	CodeLLMWait             = "llm_wait"         // waited for a rate-limited key
 	CodeCancelled           = "cancelled"
 	CodeInternalError       = "internal_error"
 	CodeSearchTermsDerived  = "search_terms_derived"

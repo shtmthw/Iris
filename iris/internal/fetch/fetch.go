@@ -12,12 +12,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"time"
 
 	clipcut "github.com/shtmthw/Iris"
 	"github.com/shtmthw/Iris/iris/internal/filter"
 	"github.com/shtmthw/Iris/iris/internal/httpx"
 	"github.com/shtmthw/Iris/iris/internal/images"
+	"github.com/shtmthw/Iris/iris/internal/memory"
+	"github.com/shtmthw/Iris/iris/internal/safe"
 	"github.com/shtmthw/Iris/iris/internal/sources"
 	"github.com/shtmthw/Iris/iris/internal/store"
 )
@@ -70,6 +74,14 @@ type Fetcher struct {
 	// DiskLow, when set, is checked before each download; true skips the
 	// candidate with ReasonDiskLow (HOSTING.md 2.6).
 	DiskLow func() bool
+	// Gate, when set, is held while a picture is decoded, and DecodeBudget
+	// is the most memory that may take (0 = no limit): over it the
+	// thumbnail is made from the source's own small picture instead.
+	Gate         *memory.Gate
+	DecodeBudget int64
+	// RetryPause is the wait before a download that broke off is tried once
+	// more; 0 means it is not.
+	RetryPause time.Duration
 }
 
 // notify sends the source's download notice (Unsplash, Coverr), if it has
@@ -91,7 +103,14 @@ type Params struct {
 	MinShortSide int
 	ClipMin      float64
 	ClientMode   bool
+	// Hurry: other candidates are waiting, so a download that would take
+	// more than hurryTime is left for the next one.
+	Hurry bool
 }
+
+// hurryTime is the longest a video may still need when others are waiting
+// [DEFAULT].
+const hurryTime = 4 * time.Minute
 
 // PickVideo orders renditions to try: the smallest whose short side is at
 // least max(minShort, target); else the largest at least minShort; renditions
@@ -173,6 +192,8 @@ func downloadDrop(err error) error {
 		return drop(ReasonDownloadFailed, "blocked address")
 	case errors.Is(err, httpx.ErrNotHTTPS):
 		return drop(ReasonDownloadFailed, "not https")
+	case errors.Is(err, httpx.ErrTooSlow):
+		return drop(ReasonDownloadFailed, "too slow")
 	}
 	var se *httpx.StatusError
 	if errors.As(err, &se) {
@@ -183,7 +204,7 @@ func downloadDrop(err error) error {
 
 // download tries renditions in order, moving on only when one is too large.
 // It returns the index in rs of the rendition it saved.
-func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.Adapter, rs []sources.Rendition, root *os.Root, kinds []httpx.Kind, maxBytes int64) (httpx.Result, int, error) {
+func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.Adapter, rs []sources.Rendition, root *os.Root, kinds []httpx.Kind, maxBytes int64, patience time.Duration) (httpx.Result, int, error) {
 	src := c.Source
 	if c.Source == sources.Commons {
 		src = "wikimedia_commons_media"
@@ -193,7 +214,15 @@ func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.A
 	}
 	var last error
 	for i, r := range rs {
-		res, err := f.DL.Download(ctx, httpx.Target{Source: src, URL: r.URL, Hosts: a.DownloadHosts(), MaxBytes: maxBytes, Kinds: kinds, Dir: root, Name: c.ID})
+		t := httpx.Target{Source: src, URL: r.URL, Hosts: a.DownloadHosts(), MaxBytes: maxBytes, Kinds: kinds, Dir: root, Name: c.ID, Patience: patience}
+		res, err := f.DL.Download(ctx, t)
+		if err != nil && f.RetryPause > 0 && brokeOff(err) && ctx.Err() == nil {
+			select {
+			case <-time.After(f.RetryPause):
+				res, err = f.DL.Download(ctx, t)
+			case <-ctx.Done():
+			}
+		}
 		if err == nil {
 			return res, i, nil
 		}
@@ -203,6 +232,21 @@ func (f *Fetcher) download(ctx context.Context, c sources.Candidate, a sources.A
 		}
 	}
 	return httpx.Result{}, -1, downloadDrop(last)
+}
+
+// brokeOff reports a download failure that may pass: the connection, or a
+// server that was busy. A refused host, type or size is final.
+func brokeOff(err error) bool {
+	var se *httpx.StatusError
+	if errors.As(err, &se) {
+		return se.Status == 429 || se.Status >= 500
+	}
+	for _, final := range []error{httpx.ErrUnsupportedFile, httpx.ErrTooLarge, httpx.ErrHostNotAllowed, httpx.ErrBlockedAddress, httpx.ErrNotHTTPS, httpx.ErrTooManyRedirect, httpx.ErrTooSlow} {
+		if errors.Is(err, final) {
+			return false
+		}
+	}
+	return true
 }
 
 func openDir(path string) (*os.Root, error) {
@@ -281,7 +325,11 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		return VideoResult{}, err
 	}
 	defer root.Close()
-	res, _, err := f.download(ctx, c, a, rs, root, httpx.VideoKinds, f.VideoMaxBytes)
+	var patience time.Duration
+	if p.Hurry {
+		patience = hurryTime
+	}
+	res, _, err := f.download(ctx, c, a, rs, root, httpx.VideoKinds, f.VideoMaxBytes, patience)
 	if err != nil {
 		return VideoResult{}, err
 	}
@@ -298,20 +346,10 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 		root.Remove(res.Name)
 		return VideoResult{}, err
 	}
-	args, _ := json.Marshal(map[string]string{"asset_id": c.ID})
-	tr, err := f.Clipcut.Dispatch(ctx, p.RequestID, clipcut.ToolProbeAsset, args)
+	probe, err := f.probe(ctx, p, c.ID)
 	if err != nil {
 		cleanup()
 		return VideoResult{}, err
-	}
-	if tr.IsError {
-		cleanup()
-		return VideoResult{}, drop(ReasonProbeFailed, ErrorCode(tr.JSON))
-	}
-	var probe clipcut.ProbeResult
-	if err := json.Unmarshal([]byte(tr.JSON), &probe); err != nil {
-		cleanup()
-		return VideoResult{}, drop(ReasonProbeFailed, "bad probe result")
 	}
 	// Sizes and durations were often unknown before download.
 	if reason := postProbe(probe, p, f.MaxSourceDuration); reason != "" {
@@ -320,6 +358,45 @@ func (f *Fetcher) Video(ctx context.Context, p Params, c sources.Candidate, a so
 	}
 	f.notify(ctx, a, c)
 	return VideoResult{Asset: asset, Probe: probe, Candidate: c}, nil
+}
+
+func (f *Fetcher) probe(ctx context.Context, p Params, assetID string) (clipcut.ProbeResult, error) {
+	var probe clipcut.ProbeResult
+	args, _ := json.Marshal(map[string]string{"asset_id": assetID})
+	tr, err := f.Clipcut.Dispatch(ctx, p.RequestID, clipcut.ToolProbeAsset, args)
+	if err != nil {
+		return probe, err
+	}
+	if tr.IsError {
+		return probe, drop(ReasonProbeFailed, ErrorCode(tr.JSON))
+	}
+	if err := json.Unmarshal([]byte(tr.JSON), &probe); err != nil {
+		return probe, drop(ReasonProbeFailed, "bad probe result")
+	}
+	return probe, nil
+}
+
+// Downloaded returns a video this request fetched before the server
+// restarted, probed again; false when it has to be fetched.
+func (f *Fetcher) Downloaded(ctx context.Context, p Params, c sources.Candidate) (VideoResult, bool) {
+	a, err := f.Assets.Get(ctx, c.ID)
+	if err != nil || a.RequestID != p.RequestID {
+		return VideoResult{}, false
+	}
+	probe, err := f.probe(ctx, p, c.ID)
+	if err != nil {
+		if ctx.Err() == nil { // unreadable: fetch it afresh
+			f.Assets.Delete(c.ID)
+			if root, err := os.OpenRoot(filepath.Join(f.InputRoot, p.RequestID)); err == nil {
+				root.Remove(filepath.Base(a.LocalPath))
+				root.Close()
+			}
+		}
+		return VideoResult{}, false
+	}
+	// Resolve filled the credits before the restart (DVIDS).
+	c.Creator, c.CreatorURL, c.License = a.Creator, a.CreatorURL, a.License
+	return VideoResult{Asset: a, Probe: probe, Candidate: c}, true
 }
 
 func postProbe(pr clipcut.ProbeResult, p Params, maxDur float64) string {
@@ -351,6 +428,64 @@ func ErrorCode(js string) string {
 	return e.Error.Code
 }
 
+// maxSmallPicture caps the source's own small version of a photo.
+const maxSmallPicture = 5_000_000
+
+// thumbnail makes the thumbnail of the photo at path. One that would take
+// more than DecodeBudget to decode is left as it is, and its thumbnail comes
+// from the source's own small version.
+func (f *Fetcher) thumbnail(ctx context.Context, c sources.Candidate, a sources.Adapter, path, dst string) error {
+	if f.DecodeBudget > 0 && images.Heavy(path, f.DecodeBudget) {
+		for _, u := range smallVersions(c, f.ThumbSize) {
+			data, _, err := f.DL.Fetch(ctx, httpx.Target{Source: c.Source + "_thumbs", URL: u, Hosts: a.DownloadHosts(), MaxBytes: maxSmallPicture, Kinds: httpx.ImageKinds})
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				continue
+			}
+			if err := f.decode(ctx, func() error { return images.ThumbnailFrom(data, dst, f.ThumbSize, f.DecodeBudget) }); err == nil || ctx.Err() != nil {
+				return err
+			}
+		}
+		return images.ErrTooHeavy
+	}
+	return f.decode(ctx, func() error { return images.Thumbnail(path, dst, f.ThumbSize, f.DecodeBudget) })
+}
+
+// decode runs do while holding the gate. A picture that breaks a decoder
+// counts as undecodable.
+func (f *Fetcher) decode(ctx context.Context, do func() error) error {
+	leave, err := f.Gate.Enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	err = safe.Do(f.Log, "image decoder", do)
+	if errors.Is(err, safe.ErrPanic) {
+		return images.ErrUndecodable
+	}
+	return err
+}
+
+// smallVersions lists URLs of a photo's smaller versions: the source's
+// thumbnail, then its renditions of known size from the smallest that is at
+// least size pixels long.
+func smallVersions(c sources.Candidate, size int) []string {
+	var out []string
+	if c.ThumbnailURL != "" {
+		out = append(out, c.ThumbnailURL)
+	}
+	rs := slices.DeleteFunc(slices.Clone(c.Renditions), func(r sources.Rendition) bool {
+		return max(r.Width, r.Height) < size || r.Width*r.Height > 8_000_000
+	})
+	slices.SortStableFunc(rs, func(x, y sources.Rendition) int { return x.Width*x.Height - y.Width*y.Height })
+	for _, r := range rs[:min(len(rs), 2)] {
+		out = append(out, r.URL)
+	}
+	return out
+}
+
 // Image fetches, verifies and thumbnails one image candidate. Images are
 // never registered in clipcut's AssetStore.
 func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a sources.Adapter) (images.ImageResult, error) {
@@ -374,7 +509,7 @@ func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a so
 	var path string
 	for {
 		var used int
-		res, used, err = f.download(ctx, c, a, rs, root, httpx.ImageKinds, f.ImageMaxBytes)
+		res, used, err = f.download(ctx, c, a, rs, root, httpx.ImageKinds, f.ImageMaxBytes, 0)
 		if err != nil {
 			return images.ImageResult{}, err
 		}
@@ -390,9 +525,9 @@ func (f *Fetcher) Image(ctx context.Context, p Params, c sources.Candidate, a so
 		rs = rs[used+1:]
 	}
 	thumbName := c.ID + ".jpg"
-	if err := images.Thumbnail(path, filepath.Join(reqDir, "image_thumbs", thumbName), f.ThumbSize); err != nil {
+	if err := f.thumbnail(ctx, c, a, path, filepath.Join(reqDir, "image_thumbs", thumbName)); err != nil {
 		root.Remove(res.Name)
-		if errors.Is(err, images.ErrUndecodable) {
+		if errors.Is(err, images.ErrUndecodable) || errors.Is(err, images.ErrTooHeavy) {
 			return images.ImageResult{}, drop(ReasonImageCheck, err.Error())
 		}
 		return images.ImageResult{}, err

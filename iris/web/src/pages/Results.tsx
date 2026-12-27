@@ -9,10 +9,15 @@ import { Arrow, Icon } from '../ui/icons'
 import { Disclosure, InView, Item, Reveal } from '../ui/motion'
 import { Big, Eyebrow, Loading, Missing, Notes, Offline, Route, Ticker } from '../ui/shell'
 
+/** outOf is "3 of 4", or "4" when that is all of them or the number asked for is unknown. */
+function outOf(n: number, wanted?: number): string {
+  return wanted && n < wanted ? `${n} of ${wanted}` : String(n)
+}
+
 function countsLine(c: Counts | undefined, video: boolean): string {
   if (!c) return ''
   const parts = [`${c.candidates} found`, `${c.dropped} dropped`, `${c.scored} scored`, `${c.kept} kept`, `${c.downloaded} ${video ? 'source videos downloaded' : 'downloaded'}`]
-  if (video && c.clips) parts.push(`${c.clips} clips cut`)
+  if (video && c.clips != null) parts.push(`${outOf(c.clips, c.wanted)} clips cut`)
   return parts.join(' · ')
 }
 
@@ -214,7 +219,7 @@ function ResultsPage({ d, reload, failed }: { d: ResultsData; reload: () => Prom
           <section className="sec" aria-labelledby="h-clips">
             <div className="sh">
               <Eyebrow live={running && R.state === 'cutting'}>Video clips</Eyebrow>
-              <span className="end small muted">{exact.length} ready</span>
+              <span className="end small muted">{outOf(exact.length, R.counts.video?.wanted)} ready</span>
             </div>
             <p className="counts-line">{countsLine(R.counts.video, true)}</p>
             <h2 id="h-clips" className="vh">
@@ -225,7 +230,7 @@ function ResultsPage({ d, reload, failed }: { d: ResultsData; reload: () => Prom
                 {exact.map((c, i) => (
                   <ClipCard key={c.clip_id} c={c} n={i + 1} d={d} />
                 ))}
-                {running && <Skeletons n={exact.length ? 1 : 3} />}
+                {running && <Skeletons n={Math.min(3, Math.max(1, (R.counts.video?.wanted ?? 3) - exact.length))} />}
               </AnimatePresence>
             </div>
             {running ? (
@@ -321,7 +326,7 @@ function ResultsPage({ d, reload, failed }: { d: ResultsData; reload: () => Prom
           <section className="sec" aria-labelledby="h-images">
             <div className="sh">
               <Eyebrow>Images</Eyebrow>
-              <span className="end small muted">{images.length} ready</span>
+              <span className="end small muted">{outOf(images.length, R.counts.image?.wanted)} ready</span>
             </div>
             <p className="counts-line">{countsLine(R.counts.image, false)}</p>
             <h2 id="h-images" className="vh">

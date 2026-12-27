@@ -32,6 +32,24 @@ func TestSignCutting(t *testing.T) {
 	if !strings.Contains(s.Title, "“rainy days”") {
 		t.Fatal(s.Title)
 	}
+	// Once the number asked for is known, it counts clips against that.
+	c := res.Counts[sources.Video]
+	*c.Clips, c.Wanted = 1, 4
+	res.Counts[sources.Video] = c
+	if s := signFor(res); s.Big != "1" || s.Unit != "of 4 clips" || s.Detail != "3 videos checked so far." {
+		t.Fatalf("%+v", s)
+	}
+	if r := routeFor(res); r[4].Detail != "1 of 4 clips" {
+		t.Fatalf("%+v", r[4])
+	}
+	res.State = request.Done
+	if s := signFor(res); s.Big != "1" || s.Unit != "of 4 clips" {
+		t.Fatalf("%+v", s)
+	}
+	*c.Clips = 4
+	if s := signFor(res); s.Big != "4" || s.Unit != "clips" {
+		t.Fatalf("%+v", s)
+	}
 	r := routeFor(results(request.Cutting, 4))
 	want := []string{"done", "done", "done", "done", "current", "todo"}
 	if len(r) != len(want) {

@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "searches": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "required": ["searches"],
+  "additionalProperties": false
+}

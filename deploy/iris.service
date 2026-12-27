@@ -5,6 +5,8 @@
 Description=Iris hosted server (behind Cloudflare Tunnel)
 After=network-online.target
 Wants=network-online.target
+# Never give up restarting: unfinished searches go on after a restart.
+StartLimitIntervalSec=0
 
 [Service]
 User=iris
@@ -14,10 +16,18 @@ Group=iris
 #   IRIS_KEYSERVER_TOKEN=<the key server's bearer token>
 EnvironmentFile=/etc/iris/keyserver.env
 ExecStart=/usr/local/bin/iris serve -config /etc/iris/iris.json
-Restart=on-failure
+Restart=always
 RestartSec=5
-# A graceful stop marks running requests cancelled; give it time.
+# A graceful stop saves running searches, and the next start goes on with
+# them; give it time.
 TimeoutStopSec=30
+
+# When memory runs out the kernel should take one ffmpeg run, which Iris
+# repeats with less memory, and not Iris with every search in it. Iris marks
+# its ffmpeg processes as the first to go; "continue" keeps systemd from
+# stopping the whole service when one of them is killed.
+OOMPolicy=continue
+OOMScoreAdjust=-500
 
 # Hardening
 NoNewPrivileges=yes

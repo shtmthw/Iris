@@ -25,7 +25,7 @@
 {{if .Notes}}<ul class="notes" aria-label="Notes">{{range .Notes}}<li class="note-{{.Level}}">{{.Message}}{{if gt .Count 1}} ({{.Count}} times){{end}}</li>{{end}}</ul>{{end}}
 
 {{with .R.Video}}
-<h2>Video clips <span class="muted">{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} source videos downloaded{{with .Clips}} · {{.}} clips cut{{end}}{{end}}</span></h2>
+<h2>Video clips <span class="muted">{{with index $.R.Counts (mt "video")}}{{.Candidates}} found · {{.Dropped}} dropped · {{.Scored}} scored · {{.Kept}} kept · {{.Downloaded}} source videos downloaded{{if .Clips}} · {{.Clips}}{{if .Wanted}} of {{.Wanted}}{{end}} clips cut{{end}}{{end}}</span></h2>
 <div class="grid">
 {{$n := 0}}{{range .Clips}}{{if eq .Mode "exact"}}{{$n = inc $n}}<article class="item">
   <div class="media">{{if .File}}<video controls preload="metadata" src="{{.File}}" {{if .Thumbnail}}poster="{{.Thumbnail}}"{{end}} aria-label="Clip {{$n}}: {{if .Label}}{{.Label}}{{else}}{{.Title}}{{end}}"></video>{{end}}<span class="tag">{{$n}}</span></div>

@@ -97,7 +97,7 @@ func TestThumbnailOrientation(t *testing.T) {
 	}
 	src := write(t, "o.jpg", data)
 	dst := filepath.Join(filepath.Dir(src), "thumbs", "o.jpg")
-	if err := Thumbnail(src, dst, 480); err != nil {
+	if err := Thumbnail(src, dst, 480, 0); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := os.Open(dst)
@@ -123,7 +123,7 @@ func TestThumbnailFlattensAndScales(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1000, 500)) // fully transparent
 	src := write(t, "t.png", pngBytes(img))
 	dst := filepath.Join(filepath.Dir(src), "t.jpg")
-	if err := Thumbnail(src, dst, 480); err != nil {
+	if err := Thumbnail(src, dst, 480, 0); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := os.Open(dst)
